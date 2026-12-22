@@ -11,7 +11,10 @@ The inventory check cannot detect changes to embedded dependencies with
 unchanged package versions or prove that a license grant covers a use.
 
 Check the files inside each final package separately against the root LICENSE
-and LICENSES directory. On macOS set `COPYFILE_DISABLE=1` when creating tar
+and LICENSES directory. Shipped notices use LF line endings (`text eol=lf` in
+`.gitattributes`), and `scripts/release/notices.py` compares packaged notices
+byte-for-byte against the committed `HEAD` blobs whenever the checkout differs
+only by CRLF conversion. On macOS set `COPYFILE_DISABLE=1` when creating tar
 archives to prevent extra AppleDouble files. Recheck bytes after signing.
 
 ## Evidence

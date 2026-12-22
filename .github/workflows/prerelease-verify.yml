@@ -88,9 +88,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Preserve original notice bytes
-        shell: bash
-        run: git archive HEAD LICENSE LICENSES | tar -xf -
+      - name: Restore original notice bytes from HEAD
+        run: python -B scripts/release/notices.py --restore
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

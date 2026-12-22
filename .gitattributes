@@ -1,0 +1,13 @@
+# Shipped license and notice texts must match their LF git blobs on every OS,
+# including Windows builders configured with core.autocrlf=true.
+/LICENSE text eol=lf
+/LICENSES/** text eol=lf
+
+# Unix shell scripts run under bash even on Windows runners.
+*.sh text eol=lf
+/android/gradlew text eol=lf
+
+# Preserve Windows script bytes regardless of core.autocrlf.
+*.bat -text
+*.cmd -text
+*.ps1 -text

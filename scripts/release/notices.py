@@ -7,13 +7,52 @@ import tempfile
 import zipfile
 
 
-def expected_files():
+def worktree_files():
     files = {"LICENSE": Path("LICENSE").read_bytes()}
     files.update({p.as_posix(): p.read_bytes() for p in Path("LICENSES").rglob("*") if p.is_file()})
     if not files["LICENSE"].startswith(b"MIT License") or "LICENSES/README.md" not in files \
             or len(files) < 3 or not all(files.values()):
         raise ValueError("Incomplete source notices")
     return files
+
+
+def committed_files():
+    try:
+        tracked = subprocess.run(["git", "ls-files", "-z", "--", "LICENSE", "LICENSES"],
+                                 check=True, capture_output=True).stdout
+        names = sorted(p.decode("utf-8") for p in tracked.split(b"\0") if p)
+        if "LICENSE" not in names:
+            return None
+        return {name: subprocess.run(["git", "show", f"HEAD:{name}"],
+                                     check=True, capture_output=True).stdout
+                for name in names}
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError):
+        return None
+
+
+def matches_commit(files, committed):
+    return committed is not None and files.keys() == committed.keys() and all(
+        data == committed[name] or data.replace(b"\r\n", b"\n") == committed[name]
+        for name, data in files.items())
+
+
+def expected_files():
+    files = worktree_files()
+    committed = committed_files()
+    return committed if matches_commit(files, committed) else files
+
+
+def restore():
+    files = worktree_files()
+    committed = committed_files()
+    if not matches_commit(files, committed):
+        raise ValueError("Working tree notices differ from HEAD beyond CRLF conversion")
+    for name, data in committed.items():
+        path = Path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.read_bytes() != data:
+            path.write_bytes(data)
+    print(f"Restored {len(committed)} notice files from HEAD")
 
 
 def compare(entries, prefix):
@@ -71,8 +110,13 @@ def verify(path):
 
 
 if __name__ == "__main__":
-    for pattern in sys.argv[1:]:
-        matches = list(Path().glob(pattern))
-        if len(matches) != 1:
-            sys.exit(f"Expected exactly one package matching {pattern}")
-        verify(matches[0])
+    if sys.argv[1:] == ["--restore"]:
+        restore()
+    elif not sys.argv[1:]:
+        sys.exit("Usage: notices.py --restore | <package glob>...")
+    else:
+        for pattern in sys.argv[1:]:
+            matches = list(Path().glob(pattern))
+            if len(matches) != 1:
+                sys.exit(f"Expected exactly one package matching {pattern}")
+            verify(matches[0])

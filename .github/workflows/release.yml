@@ -91,10 +91,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Preserve original notice bytes on Windows
+      - name: Restore original notice bytes from HEAD on Windows
         if: runner.os == 'Windows'
-        shell: bash
-        run: git archive HEAD LICENSE LICENSES | tar -xf -
+        run: python -B scripts/release/notices.py --restore
 
       - name: Install system dependencies (Ubuntu)
         if: runner.os == 'Linux'
@@ -178,10 +177,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Preserve original notice bytes on Windows
+      - name: Restore original notice bytes from HEAD on Windows
         if: runner.os == 'Windows'
-        shell: bash
-        run: git archive HEAD LICENSE LICENSES | tar -xf -
+        run: python -B scripts/release/notices.py --restore
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
