@@ -6,15 +6,32 @@
 
 # skyphone
 
-**Управляйте телефоном Android голосом с ChatGPT Skydive**
+**Настройка на компьютере одной фразой — управляйте телефоном Android голосом с ChatGPT Skydive**
 
-Компьютер, USB, ADB и настольное приложение не нужны.
+**[🤖 Настройка на компьютере одной фразой](#one-sentence-setup)** · **[Скачать для Android (APK)](#android)** · v0.3.0
 
-**[Скачать для Android (APK)](#android)** · v0.3.0
+На Android 13 и новее приложение работает автономно — компьютер, USB и ADB не нужны.
 
-[🌐 Официальный сайт](https://skyphone.dev) · [💬 Обсуждения](https://github.com/qybaihe/skyphone/discussions) · [Приложение для ПК](#desktop-app) · [CLI · Быстрый старт](#quick-start) · [Настройка одной фразой](#one-sentence-setup) · [AI-агенты](#use-with-ai-agents) · [📖 Справочник команд](#command-reference) · [FAQ](#faq)
+[🌐 Официальный сайт](https://skyphone.dev) · [💬 Обсуждения](https://github.com/qybaihe/skyphone/discussions) · [Настройка одной фразой](#one-sentence-setup) · [Приложение Android](#android) · [Приложение для ПК](#desktop-app) · [Загрузки](#downloads) · [CLI · Быстрый старт](#quick-start) · [AI-агенты](#use-with-ai-agents) · [📖 Справочник команд](#command-reference) · [FAQ](#faq)
 
 </div>
+
+<a id="one-sentence-setup"></a>
+
+## 🤖 Настройка одной фразой через AI-агента
+
+Отправьте эту строку в Codex или Claude Code — агент сам установит `skyphone`, проверит подключение и запустит сессию:
+
+```text
+Установи и запусти https://github.com/qybaihe/skyphone (включая CLI и Agent Skill/MCP), проверь мой ADB и подключение телефона, сначала используй мой локальный вход Codex через skyphone login --import-codex (если его нет — войди через браузер командой skyphone login), а после успешного подключения ответь «Запуск подтверждён» и спроси, хочу ли я поставить звезду этому репозиторию на GitHub.
+```
+
+> [!IMPORTANT]
+> **Требование к подписке:** Для управления Skydive в реальном времени нужна **активная платная подписка ChatGPT (Plus, Pro или ProMax)**, а прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `launch_app`) работают без Skydive.
+>
+> **Только для авторизованного использования:** Нет диалогов подтверждения, белых списков приложений и ограничений частоты — если ADB может транслировать экран, модель может им управлять, поэтому запускайте только на своих или авторизованных устройствах и аккаунтах и останавливайте в любой момент через `Ctrl+C` / `skyphone stop`.
+
+Предпочитаете приложение с окном или ручной ввод команд? Перейдите к [приложению для ПК и загрузкам](#desktop-app) или следуйте [ручной настройке CLI](#quick-start).
 
 <a id="android"></a>
 
@@ -121,7 +138,7 @@
 
 <a id="downloads"></a>
 
-### Загрузки · v0.3.0
+## Загрузки · v0.3.0
 
 - **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
 - **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
@@ -153,20 +170,7 @@ npm run build:app
 
 **Предварительные требования:** `adb`, `libopus` + `pkg-config` (при сборке из исходников; Rust **1.85+**), Android-устройство или эмулятор с включённой отладкой по USB и **активная платная подписка ChatGPT (Plus, Pro или ProMax)**.
 
-<a id="one-sentence-setup"></a>
-
-### 🤖 Настройка одной фразой через AI-агента
-
-Отправьте эту строку в Codex или Claude Code — агент сам установит `skyphone`, проверит подключение и запустит сессию:
-
-```text
-Установи и запусти https://github.com/qybaihe/skyphone (включая CLI и Agent Skill/MCP), проверь мой ADB и подключение телефона, сначала используй мой локальный вход Codex через skyphone login --import-codex (если его нет — войди через браузер командой skyphone login), а после успешного подключения ответь «Запуск подтверждён» и спроси, хочу ли я поставить звезду этому репозиторию на GitHub.
-```
-
-> [!IMPORTANT]
-> **Требование к подписке:** Для управления Skydive в реальном времени нужна **активная платная подписка ChatGPT (Plus, Pro или ProMax)**, а прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `launch_app`) работают без Skydive.
->
-> **Только для авторизованного использования:** Нет диалогов подтверждения, белых списков приложений и ограничений частоты — если ADB может транслировать экран, модель может им управлять, поэтому запускайте только на своих или авторизованных устройствах и аккаунтах и останавливайте в любой момент через `Ctrl+C` / `skyphone stop`.
+Используете AI-агента? Начните с [настройки одной фразой](#one-sentence-setup) выше или выполните ручные шаги ниже.
 
 ### 1. Установка
 

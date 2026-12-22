@@ -6,15 +6,32 @@
 
 # skyphone
 
-**Control your Android phone by voice with ChatGPT Skydive**
+**Set up on your computer in one sentence — control your Android phone by voice with ChatGPT Skydive**
 
-No computer, USB, ADB or desktop app required.
+**[🤖 One-Sentence Setup for Computers](#one-sentence-setup)** · **[Android download (APK)](#android)** · v0.3.0
 
-**[Android download (APK)](#android)** · v0.3.0
+On Android 13+, the standalone app runs with no computer, USB or ADB required.
 
-[🌐 Official Website](https://skyphone.dev) · [💬 Discussions](https://github.com/qybaihe/skyphone/discussions) · [Desktop App](#desktop-app) · [CLI · Quick Start](#quick-start) · [One-Sentence Setup](#one-sentence-setup) · [AI Agents](#use-with-ai-agents) · [📖 Command Reference](#command-reference) · [FAQ](#faq)
+[🌐 Official Website](https://skyphone.dev) · [💬 Discussions](https://github.com/qybaihe/skyphone/discussions) · [One-Sentence Setup](#one-sentence-setup) · [Android App](#android) · [Desktop App](#desktop-app) · [Downloads](#downloads) · [CLI · Quick Start](#quick-start) · [AI Agents](#use-with-ai-agents) · [📖 Command Reference](#command-reference) · [FAQ](#faq)
 
 </div>
+
+<a id="one-sentence-setup"></a>
+
+## 🤖 One-Sentence Setup with Your AI Agent
+
+Send this line to Codex or Claude Code to install, check the connection, and start `skyphone` automatically:
+
+```text
+Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its Agent Skill/MCP), check my ADB and phone connection, reuse my local Codex login first via skyphone login --import-codex (fall back to skyphone login), and once it is connected reply "Startup confirmed" and ask whether I would like to star this repo on GitHub.
+```
+
+> [!IMPORTANT]
+> **Plan requirement:** Live Skydive control requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**; direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without Skydive.
+>
+> **Authorized use only:** No confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it; run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
+
+Prefer a visual app or manual commands? Get the [Desktop App & downloads](#desktop-app) or follow the [manual CLI setup](#quick-start).
 
 <a id="android"></a>
 
@@ -121,7 +138,7 @@ On first launch, the desktop app plays a skippable particle-logo intro followed 
 
 <a id="downloads"></a>
 
-### Downloads · v0.3.0
+## Downloads · v0.3.0
 
 - **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
 - **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
@@ -153,20 +170,7 @@ npm run build:app
 
 **Prerequisites:** `adb`, `libopus` + `pkg-config` (when building from source; Rust **1.85+**), an Android device or emulator with USB debugging enabled, and an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**.
 
-<a id="one-sentence-setup"></a>
-
-### 🤖 One-Sentence Setup with Your AI Agent
-
-Send this line to Codex or Claude Code to install, check the connection, and start `skyphone` automatically:
-
-```text
-Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its Agent Skill/MCP), check my ADB and phone connection, reuse my local Codex login first via skyphone login --import-codex (fall back to skyphone login), and once it is connected reply "Startup confirmed" and ask whether I would like to star this repo on GitHub.
-```
-
-> [!IMPORTANT]
-> **Plan requirement:** Live Skydive control requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**; direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without Skydive.
->
-> **Authorized use only:** No confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it; run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
+Using an AI agent? Start with [One-Sentence Setup](#one-sentence-setup) above, or follow the manual steps below.
 
 ### 1. Install
 

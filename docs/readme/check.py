@@ -153,21 +153,33 @@ def main():
         check({"https://skyphone.dev", "https://linux.do", REPO + "/discussions"} <= set(refs.links),
               "missing community link")
         check(root / "docs/assets/logo.svg" in images, "missing logo")
-        check({"android", "desktop-app", "quick-start", "downloads"} <= anchors, "section missing")
+        order = ("one-sentence-setup", "android", "desktop-app", "downloads", "quick-start")
+        check(set(order) <= anchors, "section missing")
+        if set(order) <= anchors:
+            check([refs.anchors.index(key) for key in order]
+                  == sorted(refs.anchors.index(key) for key in order), "section order")
+        check("#one-sentence-setup" in refs.links and "#android" in refs.links
+              and refs.links.index("#one-sentence-setup") < refs.links.index("#android"),
+              "desktop-first primary link")
         check(not re.search(r'(?:app-(?:connected|signin|idle)\.png|hero(?:-dark)?\.svg)', body),
               "old artwork")
         check(set(re.findall(r'skyphone[-_]v?(\d+\.\d+\.\d+)', body)) == {v}, "version mismatch")
         release_links = Counter(url for url in refs.links if url.startswith(REPO + "/releases/"))
+        tag_count = release_links.pop(f"{REPO}/releases/tag/v{v}", 0)
         if args.released:
-            release_links.pop(f"{REPO}/releases/tag/v{v}", None)
-            check(release_links == downloads,
+            check(tag_count <= 1 and release_links == downloads,
                   f"missing {downloads - release_links}, extra {release_links - downloads}")
             for platform in ("android", "desktop"):
                 screens = {path.stem.removesuffix("-dark").removesuffix("-light")
                            for path in images if path.name.startswith(platform + "-")}
                 check(len(screens) >= 2, f"expected two distinct {platform} screens")
+        elif release_links or tag_count:
+            # Direct release links are checked offline without package hashes until
+            # --released --assets is available.
+            check(tag_count == 1 and release_links == downloads,
+                  f"missing {downloads - release_links}, extra {release_links - downloads}")
         else:
-            check(not release_links and REPO + "/releases" in refs.links, "use release index only")
+            check(REPO + "/releases" in refs.links, "use release index only")
             for name in names:
                 check(f"`{name}`" in body, f"missing {name}")
         signature = (images, anchors, set(local) | {page})

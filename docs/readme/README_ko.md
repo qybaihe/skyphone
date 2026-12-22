@@ -6,15 +6,32 @@
 
 # skyphone
 
-**ChatGPT Skydive로 안드로이드 폰을 음성으로 제어하세요**
+**컴퓨터에서는 한 문장으로 설정 — ChatGPT Skydive로 안드로이드 폰을 음성으로 제어하세요**
 
-컴퓨터, USB, ADB, 데스크톱 앱이 필요 없습니다.
+**[🤖 컴퓨터용 한 문장 설정](#one-sentence-setup)** · **[Android 다운로드 (APK)](#android)** · v0.3.0
 
-**[Android 다운로드 (APK)](#android)** · v0.3.0
+Android 13 이상에서는 단독으로 실행되며 컴퓨터, USB, ADB가 필요 없습니다.
 
-[🌐 공식 웹사이트](https://skyphone.dev) · [💬 토론](https://github.com/qybaihe/skyphone/discussions) · [데스크톱 앱](#desktop-app) · [CLI · 빠른 시작](#quick-start) · [한 문장 설정](#one-sentence-setup) · [AI 에이전트 연동](#use-with-ai-agents) · [📖 명령어 레퍼런스](#command-reference) · [FAQ](#faq)
+[🌐 공식 웹사이트](https://skyphone.dev) · [💬 토론](https://github.com/qybaihe/skyphone/discussions) · [한 문장 설정](#one-sentence-setup) · [Android 앱](#android) · [데스크톱 앱](#desktop-app) · [다운로드](#downloads) · [CLI · 빠른 시작](#quick-start) · [AI 에이전트 연동](#use-with-ai-agents) · [📖 명령어 레퍼런스](#command-reference) · [FAQ](#faq)
 
 </div>
+
+<a id="one-sentence-setup"></a>
+
+## 🤖 AI 에이전트에 한 문장으로 설정 맡기기
+
+아래 한 문장을 Codex나 Claude Code에 붙여넣으면 설치, 연결 확인, 실행까지 자동으로 완료됩니다:
+
+```text
+https://github.com/qybaihe/skyphone 을 설치하고 시작해 줘(CLI와 Agent Skill/MCP 설치 포함). 내 ADB와 휴폰 연결 상태를 확인하고, 먼저 skyphone login --import-codex 로 내 로컬 Codex 로그인 정보를 재사용해 줘(없으면 skyphone login 으로 브라우저 로그인). 연결되면 "시작 확인"이라고 답하고, 이 GitHub 저장소에 Star를 누를지 물어봐 줘.
+```
+
+> [!IMPORTANT]
+> **요금제 요구 사항:** 실시간 Skydive 제어에는 **유효한 ChatGPT 유료 구독(Plus / Pro / ProMax 모두 사용 가능)**이 필요하며, 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `launch_app`)는 Skydive 없이 작동합니다.
+>
+> **승인된 용도로만 사용하세요:** 확인 프롬프트, 앱 허용 목록, 요청 속도 제한 없이 ADB로 화면을 미러링할 수 있으면 모델이 바로 조작할 수 있으므로, 본인 소유 또는 권한을 받은 기기와 계정에서만 실행하고 `Ctrl+C` / `skyphone stop`으로 언제든 중단하세요.
+
+화면 기반 앱이나 수동 설치를 원하시나요? [데스크톱 앱 및 다운로드](#desktop-app)를 확인하거나 [수동 CLI 설정](#quick-start)을 따라 진행하세요.
 
 <a id="android"></a>
 
@@ -121,7 +138,7 @@ Android 13 이상에서는 서명된 APK가 컴퓨터, USB 또는 ADB 없이 독
 
 <a id="downloads"></a>
 
-### 다운로드 · v0.3.0
+## 다운로드 · v0.3.0
 
 - **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
 - **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
@@ -153,20 +170,7 @@ npm run build:app
 
 **사전 준비:** `adb`, `libopus` + `pkg-config`(소스에서 빌드할 때 필요, Rust **1.85+** 포함), USB 디버깅이 켜진 안드로이드 기기 또는 에뮬레이터, 그리고 **유효한 ChatGPT 유료 구독(Plus / Pro / ProMax)**.
 
-<a id="one-sentence-setup"></a>
-
-### 🤖 AI 에이전트에 한 문장으로 설정 맡기기
-
-아래 한 문장을 Codex나 Claude Code에 붙여넣으면 설치, 연결 확인, 실행까지 자동으로 완료됩니다:
-
-```text
-https://github.com/qybaihe/skyphone 을 설치하고 시작해 줘(CLI와 Agent Skill/MCP 설치 포함). 내 ADB와 휴폰 연결 상태를 확인하고, 먼저 skyphone login --import-codex 로 내 로컬 Codex 로그인 정보를 재사용해 줘(없으면 skyphone login 으로 브라우저 로그인). 연결되면 "시작 확인"이라고 답하고, 이 GitHub 저장소에 Star를 누를지 물어봐 줘.
-```
-
-> [!IMPORTANT]
-> **요금제 요구 사항:** 실시간 Skydive 제어에는 **유효한 ChatGPT 유료 구독(Plus / Pro / ProMax 모두 사용 가능)**이 필요하며, 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `launch_app`)는 Skydive 없이 작동합니다.
->
-> **승인된 용도로만 사용하세요:** 확인 프롬프트, 앱 허용 목록, 요청 속도 제한 없이 ADB로 화면을 미러링할 수 있으면 모델이 바로 조작할 수 있으므로, 본인 소유 또는 권한을 받은 기기와 계정에서만 실행하고 `Ctrl+C` / `skyphone stop`으로 언제든 중단하세요.
+AI 에이전트를 사용한다면 위의 [한 문장 설정](#one-sentence-setup)부터 시작하거나, 아래 수동 단계를 따라 하세요.
 
 ### 1. 설치
 

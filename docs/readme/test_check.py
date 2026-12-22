@@ -45,7 +45,8 @@ class ReleaseCheck(unittest.TestCase):
             lines = [f"[lang]({prefix}{other.relative_to(self.root)})" for other in pages if page != other]
             lines += [f'[link]({url})' for url in ("https://skyphone.dev", "https://linux.do",
                                                    check.REPO + "/discussions")]
-            lines += [f'<a id="{key}"></a>' for key in ("android", "desktop-app", "quick-start", "downloads")]
+            lines += ['[setup](#one-sentence-setup) · [android](#android)']
+            lines += [f'<a id="{key}"></a>' for key in ("one-sentence-setup", "android", "desktop-app", "downloads", "quick-start")]
             lines += [f"![image]({prefix}{img.relative_to(self.root)})" for img in pictures.iterdir()]
             lines += [f"[file]({self.base}{name})" for name in [*self.packages, check.SUMS]]
             page.write_text("\n\n".join(lines))
@@ -92,6 +93,37 @@ class ReleaseCheck(unittest.TestCase):
     def test_missing_desktop(self):
         self.page.write_text(self.page.read_text().replace("desktop-2.png", "android-0.png"))
         self.run_check("expected two distinct desktop")
+
+    def test_desktop_first_order(self):
+        body = self.page.read_text()
+        self.page.write_text(body.replace('<a id="one-sentence-setup"></a>\n\n<a id="android"></a>',
+                                          '<a id="android"></a>\n\n<a id="one-sentence-setup"></a>'))
+        self.run_check("section order")
+        self.page.write_text(body.replace('<a id="one-sentence-setup"></a>', ""))
+        self.run_check("section missing")
+        self.page.write_text(body.replace('[setup](#one-sentence-setup) · [android](#android)',
+                                          '[android](#android) · [setup](#one-sentence-setup)'))
+        self.run_check("desktop-first primary link")
+
+    def test_offline_direct_and_index_links(self):
+        body = self.page.read_text()
+        tag = f"[release]({check.REPO}/releases/tag/v0.3.0)"
+        self.page.write_text(body + "\n\n" + tag)
+        direct = subprocess.run([sys.executable, self.script, "0.3.0"], capture_output=True, text=True)
+        self.assertNotEqual(direct.returncode, 0)  # other locales still lack the tag link
+        for other in (self.root / "docs/readme").glob("README_*.md"):
+            other.write_text(other.read_text() + "\n\n" + tag)
+        direct = subprocess.run([sys.executable, self.script, "0.3.0"], capture_output=True, text=True)
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+
+        for page in [self.page, *(self.root / "docs/readme").glob("README_*.md")]:
+            lines = [line for line in page.read_text().splitlines()
+                     if not line.startswith("[file](") and line != tag]
+            lines += [f"[releases]({check.REPO}/releases)",
+                      *(f"`{name}`" for name in [*self.packages, check.SUMS])]
+            page.write_text("\n\n".join(lines))
+        preview = subprocess.run([sys.executable, self.script, "0.3.0"], capture_output=True, text=True)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
 
     def test_picture_color_scheme_sources(self):
         pictures = self.root / "docs/assets"

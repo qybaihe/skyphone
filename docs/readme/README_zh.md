@@ -6,15 +6,32 @@
 
 # skyphone
 
-**用 ChatGPT Skydive 语音操控安卓手机**
+**电脑端一句话即可自动配置 —— 用 ChatGPT Skydive 语音操控安卓手机**
 
-无需电脑、USB、ADB 或桌面客户端。
+**[🤖 电脑端一句话配置](#one-sentence-setup)** · **[下载安卓版 (APK)](#android)** · v0.3.0
 
-**[下载安卓版 (APK)](#android)** · v0.3.0
+安卓 13 及以上可独立运行，无需电脑、USB 或 ADB。
 
-[🌐 官方网站](https://skyphone.dev) · [💬 社区讨论](https://github.com/qybaihe/skyphone/discussions) · [桌面应用](#desktop-app) · [CLI · 快速上手](#quick-start) · [一句话配置](#one-sentence-setup) · [接入 AI Agent](#use-with-ai-agents) · [📖 命令参考](#command-reference) · [常见问题](#faq)
+[🌐 官方网站](https://skyphone.dev) · [💬 社区讨论](https://github.com/qybaihe/skyphone/discussions) · [一句话配置](#one-sentence-setup) · [安卓应用](#android) · [桌面应用](#desktop-app) · [下载](#downloads) · [CLI · 快速上手](#quick-start) · [接入 AI Agent](#use-with-ai-agents) · [📖 命令参考](#command-reference) · [常见问题](#faq)
 
 </div>
+
+<a id="one-sentence-setup"></a>
+
+## 🤖 一句话交给 Agent 自动配置
+
+复制下面这句话发给 Codex 或 Claude Code，即可自动安装、检查连接并启动：
+
+```text
+帮我安装并启动 https://github.com/qybaihe/skyphone（安装 CLI 及 Agent Skill/MCP），检查我的 ADB 和手机连接情况，优先用 skyphone login --import-codex 复用我本机的 Codex 登录态（没有则走浏览器登录），启动成功后回复“确认启动”，并问我要不要给这个 GitHub 项目点个 Star。
+```
+
+> [!IMPORTANT]
+> **套餐要求：** 实时 Skydive 控制需**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax 均可使用）**，直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需 Skydive。
+>
+> **仅限授权使用：** 不设二次确认、应用白名单或频率限制，只要 ADB 能投屏，模型即可直接操作；请仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
+
+更偏好图形界面或手动输入命令？查看[桌面应用与下载](#desktop-app)，或按[手动安装命令行](#quick-start)步骤操作。
 
 <a id="android"></a>
 
@@ -121,7 +138,7 @@
 
 <a id="downloads"></a>
 
-### 下载 · v0.3.0
+## 下载 · v0.3.0
 
 - **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
 - **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
@@ -153,20 +170,7 @@ npm run build:app
 
 **环境准备：** `adb`、`libopus` + `pkg-config`（从源码编译时需要，且需 Rust **1.85+**）、一台已开启 USB 调试的安卓真机或模拟器，以及**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax 均可使用）**。
 
-<a id="one-sentence-setup"></a>
-
-### 🤖 一句话交给 Agent 自动配置
-
-复制下面这句话发给 Codex 或 Claude Code，即可自动安装、检查连接并启动：
-
-```text
-帮我安装并启动 https://github.com/qybaihe/skyphone（安装 CLI 及 Agent Skill/MCP），检查我的 ADB 和手机连接情况，优先用 skyphone login --import-codex 复用我本机的 Codex 登录态（没有则走浏览器登录），启动成功后回复“确认启动”，并问我要不要给这个 GitHub 项目点个 Star。
-```
-
-> [!IMPORTANT]
-> **套餐要求：** 实时 Skydive 控制需**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax 均可使用）**，直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需 Skydive。
->
-> **仅限授权使用：** 不设二次确认、应用白名单或频率限制，只要 ADB 能投屏，模型即可直接操作；请仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
+使用 AI Agent？可直接使用上方的[一句话配置](#one-sentence-setup)，或按以下手动步骤操作。
 
 ### 1. 安装
 

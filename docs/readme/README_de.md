@@ -6,15 +6,32 @@
 
 # skyphone
 
-**Dein Android-Smartphone per Sprache mit ChatGPT Skydive steuern**
+**Am Computer mit einem Satz einrichten — dein Android-Smartphone per Sprache mit ChatGPT Skydive steuern**
 
-Du brauchst weder Computer noch USB, ADB oder Desktop-App.
+**[🤖 Ein-Satz-Setup für den Computer](#one-sentence-setup)** · **[Android-Download (APK)](#android)** · v0.3.0
 
-**[Android-Download (APK)](#android)** · v0.3.0
+Unter Android 13+ läuft die eigenständige App ganz ohne Computer, USB oder ADB.
 
-[🌐 Offizielle Website](https://skyphone.dev) · [💬 Diskussionen](https://github.com/qybaihe/skyphone/discussions) · [Desktop-App](#desktop-app) · [CLI · Schnellstart](#quick-start) · [Ein-Satz-Setup](#one-sentence-setup) · [KI-Agenten](#use-with-ai-agents) · [📖 Befehlsreferenz](#command-reference) · [FAQ](#faq)
+[🌐 Offizielle Website](https://skyphone.dev) · [💬 Diskussionen](https://github.com/qybaihe/skyphone/discussions) · [Ein-Satz-Setup](#one-sentence-setup) · [Android-App](#android) · [Desktop-App](#desktop-app) · [Downloads](#downloads) · [CLI · Schnellstart](#quick-start) · [KI-Agenten](#use-with-ai-agents) · [📖 Befehlsreferenz](#command-reference) · [FAQ](#faq)
 
 </div>
+
+<a id="one-sentence-setup"></a>
+
+## 🤖 Ein-Satz-Setup mit Ihrem KI-Agenten
+
+Senden Sie diese Zeile an Codex oder Claude Code, um `skyphone` automatisch zu installieren, die Verbindung zu prüfen und zu starten:
+
+```text
+Richte https://github.com/qybaihe/skyphone ein und starte es (installiere das CLI sowie dessen Agent Skill/MCP), prüfe meine ADB- und Telefonverbindung, nutze zuerst meinen lokalen Codex-Login über skyphone login --import-codex (falls nicht vorhanden, melde dich per Browser mit skyphone login an) und antworte nach erfolgreicher Verbindung mit "Start bestätigt" und frage mich, ob ich diesem Repository auf GitHub einen Stern geben möchte.
+```
+
+> [!IMPORTANT]
+> **Abo-Voraussetzung:** Die Live-Steuerung mit Skydive erfordert ein **aktives kostenpflichtiges ChatGPT-Abo (Plus, Pro oder ProMax)**; direkte MCP-Gerätetools (`screenshot`, `tap`, `swipe`, `launch_app`) funktionieren ohne Skydive.
+>
+> **Nur für autorisierte Nutzung:** Keine Bestätigungsdialoge, App-Allowlists oder Ratenlimits — was ADB spiegeln kann, kann das Modell bedienen; nutzen Sie es nur auf eigenen oder autorisierten Geräten und Konten und stoppen Sie jederzeit mit `Ctrl+C` / `skyphone stop`.
+
+Du bevorzugst eine App mit Fenster oder manuelle Befehle? Sieh dir die [Desktop-App & Downloads](#desktop-app) an oder folge dem [manuellen CLI-Setup](#quick-start).
 
 <a id="android"></a>
 
@@ -121,7 +138,7 @@ Beim ersten Start zeigt die Desktop-App ein überspringbares Partikel-Logo-Intro
 
 <a id="downloads"></a>
 
-### Downloads · v0.3.0
+## Downloads · v0.3.0
 
 - **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
 - **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
@@ -153,20 +170,7 @@ npm run build:app
 
 **Voraussetzungen:** `adb`, `libopus` + `pkg-config` (beim Kompilieren aus dem Quellcode; Rust **1.85+**), ein Android-Gerät oder -Emulator mit aktiviertem USB-Debugging sowie ein **aktives kostenpflichtiges ChatGPT-Abo (Plus, Pro oder ProMax)**.
 
-<a id="one-sentence-setup"></a>
-
-### 🤖 Ein-Satz-Setup mit Ihrem KI-Agenten
-
-Senden Sie diese Zeile an Codex oder Claude Code, um `skyphone` automatisch zu installieren, die Verbindung zu prüfen und zu starten:
-
-```text
-Richte https://github.com/qybaihe/skyphone ein und starte es (installiere das CLI sowie dessen Agent Skill/MCP), prüfe meine ADB- und Telefonverbindung, nutze zuerst meinen lokalen Codex-Login über skyphone login --import-codex (falls nicht vorhanden, melde dich per Browser mit skyphone login an) und antworte nach erfolgreicher Verbindung mit "Start bestätigt" und frage mich, ob ich diesem Repository auf GitHub einen Stern geben möchte.
-```
-
-> [!IMPORTANT]
-> **Abo-Voraussetzung:** Die Live-Steuerung mit Skydive erfordert ein **aktives kostenpflichtiges ChatGPT-Abo (Plus, Pro oder ProMax)**; direkte MCP-Gerätetools (`screenshot`, `tap`, `swipe`, `launch_app`) funktionieren ohne Skydive.
->
-> **Nur für autorisierte Nutzung:** Keine Bestätigungsdialoge, App-Allowlists oder Ratenlimits — was ADB spiegeln kann, kann das Modell bedienen; nutzen Sie es nur auf eigenen oder autorisierten Geräten und Konten und stoppen Sie jederzeit mit `Ctrl+C` / `skyphone stop`.
+Mit einem KI-Agenten? Beginne oben mit dem [Ein-Satz-Setup](#one-sentence-setup) oder folge den manuellen Schritten unten.
 
 ### 1. Installation
 
