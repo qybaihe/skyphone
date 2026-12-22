@@ -3,175 +3,320 @@ package com.skyphone.overlay.net
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.pm.verify.domain.DomainVerificationManager
-import android.content.pm.verify.domain.DomainVerificationUserState
 import android.net.Uri
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
+import android.os.Handler
+import android.os.Looper
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
-import com.skyphone.overlay.BuildConfig
-import kotlinx.coroutines.*
-import org.json.JSONObject
-import java.security.KeyStore
-import java.util.Base64
-import java.util.concurrent.TimeUnit
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import com.skyphone.overlay.OverlayLog
+import com.skyphone.overlay.service.SignInService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import kotlin.coroutines.resume
 
-private const val ALIAS = "skyphone.oidc"
-private const val PENDING = "pending"
-private const val SESSION = "identity"
-
-// A single encrypted attempt survives browser process eviction. Never persist the callback or tokens.
-private class Vault(context: Context, private val binding: String) {
-    private val prefs = context.getSharedPreferences(ALIAS, Context.MODE_PRIVATE)
-    private val key by lazy {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        store.getKey(ALIAS, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
-            generateKey()
-        }
-    }
-
-    fun save(name: String, json: JSONObject) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        cipher.updateAAD("$binding:$name".toByteArray())
-        val bytes = cipher.iv + cipher.doFinal(json.toString().toByteArray())
-        check(prefs.edit().putString(name, Base64.getEncoder().encodeToString(bytes)).commit())
-    }
-
-    fun read(name: String): JSONObject? {
-        val raw = prefs.getString(name, null) ?: return null
-        return runCatching {
-            val bytes = Base64.getDecoder().decode(raw)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
-            cipher.updateAAD("$binding:$name".toByteArray())
-            JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12)))
-        }.getOrNull()
-    }
-
-    fun remove(name: String) = prefs.edit().remove(name).commit()
-}
-
-// Main-thread state shared across activity recreation. Only network/verification work runs on IO.
 class SignIn private constructor(private val context: Context) {
     companion object {
-        private var instance: SignIn? = null
-        fun get(context: Context) = instance ?: SignIn(context.applicationContext).also { instance = it }
-    }
+        const val ACTION_RETURN = "com.skyphone.overlay.SIGN_IN_RETURN"
+        const val CALLBACK_SCHEME = "skyphone"
+        const val CALLBACK_HOST = "auth"
 
-    private val oidc = ChatGptOidc(BuildConfig.CHATGPT_CLIENT_ID, BuildConfig.CHATGPT_REDIRECT)
-    private val vault = Vault(context, oidc.clientId + "|" + oidc.redirect)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var exchange: Job? = null
-    private val pending = PendingLogin(oidc, vault.read(PENDING)) { record ->
-        if (record == null) vault.remove(PENDING) else {
-            vault.save(PENDING, record)
-            true
+        private var instance: SignIn? = null
+        fun get(context: Context): SignIn = instance ?: SignIn(context.applicationContext).also { instance = it }
+        fun peek(): SignIn? = instance
+
+        fun isAuthReturn(intent: Intent?): Boolean {
+            if (intent == null) return false
+            if (intent.action == ACTION_RETURN) return true
+            val data = intent.data
+            return intent.action == Intent.ACTION_VIEW && data != null &&
+                data.scheme == CALLBACK_SCHEME && data.host == CALLBACK_HOST
         }
     }
-    private var expires = vault.read(SESSION)?.optLong("expires") ?: 0L
-    val signedIn get() = expires > System.currentTimeMillis()
-    val expired get() = expires > 0 && !signedIn
-    val waiting get() = pending.current != null
-    val exchanging get() = exchange?.isActive == true
-    val configured get() = oidc.clientId.isNotEmpty()
-    var message = ""
+
+    private val store = TokenStore.create(context)
+    private val prefs = context.getSharedPreferences("skyphone_prefs", Context.MODE_PRIVATE)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val refresher = SessionRefresher()
+    private var pending: OAuthAttempt? = store.loadPending()
+    private var loopback: LoopbackServer? = null
+    private var exchangeJob: Job? = null
+    private var refreshJob: Job? = null
+    private val refreshWaiters = mutableListOf<(RefreshOutcome) -> Unit>()
+    private var completed: Boolean = false
+    private var completedValue: Boolean = false
+
+    val waiting: Boolean get() = pending != null
+    val exchanging: Boolean get() = exchangeJob?.isActive == true
+    val refreshing: Boolean get() = refreshJob?.isActive == true
+    val loopbackActive: Boolean get() = loopback?.let { !it.isClosed } == true
+
+    var message: String = ""
         private set
-    private var completed = false
+
     var onResult: ((Boolean) -> Unit)? = null
         set(value) {
             field = value
             if (completed && value != null) {
+                val result = completedValue
                 completed = false
-                value(signedIn)
+                value(result)
             }
         }
 
-    private fun verified() = configured && runCatching {
-        val manager = context.getSystemService(DomainVerificationManager::class.java)
-        val links = manager.getDomainVerificationUserState(context.packageName)
-        links != null && links.isLinkHandlingAllowed &&
-            links.hostToStateMap[Uri.parse(oidc.redirect).host] == DomainVerificationUserState.DOMAIN_STATE_VERIFIED
-    }.getOrDefault(false)
+    var onStateChanged: (() -> Unit)? = null
 
-    fun expirePending() {
-        if (pending.current?.valid(System.currentTimeMillis()) == false) cancel("登录请求已过期，请重试")
+    private fun notifyState() {
+        onStateChanged?.invoke()
     }
 
-    fun start(activity: Activity) {
+    private fun currentProxy(): String = prefs.getString("http_proxy", "").orEmpty()
+
+    fun start(activity: Activity, selectAccount: Boolean = false) {
         if (exchanging) return
-        if (!verified()) {
-            message = if (configured) "无法验证登录链接，请稍后重试" else "当前版本尚未开放登录"
+        closeLoopback()
+        SignInService.stop(context)
+        completed = false
+        val attempt = ChatGptOAuth.newAttempt(selectAccount = selectAccount)
+        val persisted = runCatching {
+            store.clearPending()
+            store.savePending(attempt)
+        }.onFailure {
+            OverlayLog.e("保存待处理登录请求失败")
+        }.isSuccess
+        if (!persisted) {
+            message = "无法访问系统安全存储，请检查设备锁屏设置后重试"
+            notifyState()
             return
         }
+        pending = attempt
+        message = ""
+        runCatching { SignInService.start(context) }.onFailure {
+            OverlayLog.w("登录前台服务未能启动，继续使用回环与手动粘贴")
+        }
+        try {
+            val server = LoopbackServer(
+                expectedState = attempt.state,
+                onResult = { result -> mainHandler.post { onLoopbackResult(result) } },
+                onTimeout = { mainHandler.post { expirePending() } },
+            )
+            loopback = server
+            server.start()
+        } catch (_: IOException) {
+            loopback = null
+            message = "本机 ${ChatGptOAuth.DEFAULT_PORT} 端口被占用，已切换为手动粘贴：完成浏览器授权后，复制地址栏完整链接到下方提交。"
+        }
+        notifyState()
         runCatching {
-            val attempt = pending.start(System.currentTimeMillis())
-            message = ""
-            val uri = Uri.parse(oidc.authorize(attempt))
+            val uri = Uri.parse(ChatGptOAuth.buildAuthorizeUrl(attempt))
             val browser = CustomTabsClient.getPackageName(activity, emptyList())
-            if (browser == null || runCatching {
+            if (browser != null) {
+                runCatching {
                     val tab = CustomTabsIntent.Builder().build()
                     tab.intent.setPackage(browser)
                     tab.launchUrl(activity, uri)
-                }.isFailure) {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-                    .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT))
+                }.onFailure {
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                }
+            } else {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
             }
-        }.onFailure { cancel("无法打开登录页，请重试") }
+        }.onFailure {
+            cancel("无法打开浏览器，请确认已安装可用浏览器后重试")
+        }
+    }
+
+    fun submitManual(raw: String) {
+        if (exchanging) return
+        val attempt = pending
+        if (attempt == null) {
+            message = "请先点击「使用 ChatGPT 登录」发起授权"
+            notifyState()
+            return
+        }
+        if (!attempt.isValid(System.currentTimeMillis())) {
+            expirePending()
+            return
+        }
+        when (val result = ChatGptOAuth.parseManualCallback(raw, attempt.state)) {
+            is CallbackResult.Code -> beginExchange(attempt, result.value)
+            is CallbackResult.Error -> finishAttempt(describeError(result))
+            is CallbackResult.StateMismatch -> {
+                message = "回调校验失败：${result.reason}"
+                notifyState()
+            }
+            is CallbackResult.Invalid -> {
+                message = result.reason
+                notifyState()
+            }
+        }
+    }
+
+    private fun onLoopbackResult(result: CallbackResult) {
+        closeLoopback()
+        val attempt = pending ?: return
+        if (!attempt.isValid(System.currentTimeMillis())) {
+            expirePending()
+            return
+        }
+        when (result) {
+            is CallbackResult.Code -> beginExchange(attempt, result.value)
+            is CallbackResult.Error -> finishAttempt(describeError(result))
+            else -> Unit
+        }
+    }
+
+    private fun beginExchange(attempt: OAuthAttempt, code: String) {
+        closeLoopback()
+        pending = null
+        runCatching { store.clearPending() }
+        message = "正在完成登录…"
+        notifyState()
+        val proxy = currentProxy()
+        exchangeJob = scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val client = SessionRefresher.authHttpClient(proxy)
+                        ChatGptOAuth.exchangeCode(client, attempt, code)
+                    }
+                }
+                ensureActive()
+                exchangeJob = null
+                SignInService.stop(context)
+                val creds = result.getOrNull()
+                val saved = creds != null && AuthManager.saveSession(context, creds)
+                message = when {
+                    saved -> "已登录 ChatGPT"
+                    creds != null -> "无法加密保存登录凭据，请检查设备锁屏设置后重试"
+                    else -> describeExchangeFailure(result.exceptionOrNull())
+                }
+                deliverResult(saved)
+        }
+    }
+
+    private fun describeExchangeFailure(error: Throwable?): String {
+        OverlayLog.e("浏览器登录兑换失败 (${error?.javaClass?.simpleName ?: "unknown"})")
+        return when (error) {
+            is OAuthException -> when (error.failure) {
+                OAuthFailure.REAUTH_REQUIRED -> "授权已失效，请重新登录"
+                else -> error.message ?: "登录失败，请检查网络后重试"
+            }
+            is IllegalArgumentException -> "代理地址无效，请检查网络设置"
+            else -> "登录失败，请检查网络后重试"
+        }
+    }
+
+    private fun describeError(result: CallbackResult.Error): String {
+        if (result.error == "access_denied") return "已取消授权"
+        val detail = result.description
+            ?.replace(Regex("[\\p{Cntrl}]"), " ")
+            ?.trim()
+            ?.take(200)
+        val safeError = result.error.take(100)
+        return if (detail.isNullOrEmpty()) "授权失败：$safeError" else "授权失败：$safeError（$detail）"
+    }
+
+    private fun deliverResult(success: Boolean) {
+        val callback = onResult
+        if (callback != null) {
+            completed = false
+            callback(success)
+        } else {
+            completedValue = success
+            completed = true
+        }
+        notifyState()
     }
 
     fun cancel(reason: String = "已取消登录") {
         completed = false
-        exchange?.cancel()
-        exchange = null
-        pending.cancel()
+        exchangeJob?.cancel()
+        exchangeJob = null
+        closeLoopback()
+        SignInService.stop(context)
+        pending = null
+        runCatching { store.clearPending() }
         message = reason
+        notifyState()
+    }
+
+    private fun finishAttempt(reason: String) {
+        completed = false
+        closeLoopback()
+        SignInService.stop(context)
+        pending = null
+        runCatching { store.clearPending() }
+        message = reason
+        notifyState()
+    }
+
+    private fun closeLoopback() {
+        loopback?.close()
+        loopback = null
+    }
+
+    fun expirePending() {
+        val attempt = pending
+        if (attempt != null && !exchanging && !attempt.isValid(System.currentTimeMillis())) {
+            finishAttempt("登录请求已过期，请重新点击「使用 ChatGPT 登录」")
+        }
+    }
+
+    fun onServiceTimeout() {
+        expirePending()
+    }
+
+    fun onServiceDestroyed() {
+        if (pending != null && !exchanging && loopback != null) {
+            closeLoopback()
+            message = "后台回调监听已停止。若已完成授权，请复制浏览器地址栏完整链接在下方手动粘贴。"
+            notifyState()
+        }
     }
 
     fun logout(): Boolean {
         cancel("")
-        val cleared = vault.remove(SESSION)
-        if (cleared) expires = 0
-        return cleared
+        message = ""
+        return AuthManager.clearSession(context)
     }
 
-    fun receive(raw: String) {
-        if (exchanging || !verified()) return
-        val attempt = pending.current
-        val result = pending.receive(raw, System.currentTimeMillis())
-        message = when (result) {
-            Return.Invalid -> "登录链接无效，请重试"
-            Return.Denied -> "已拒绝授权"
-            Return.Expired -> "登录请求已过期，请重试"
-            is Return.Code -> "正在验证登录…"
-            else -> "登录失败，请重试"
+    suspend fun awaitFreshSession(): RefreshOutcome = suspendCancellableCoroutine { continuation ->
+        ensureFreshSession { outcome ->
+            if (continuation.isActive) continuation.resume(outcome)
         }
-        if (result !is Return.Code || attempt == null) return
-        val proxy = context.getSharedPreferences("skyphone_prefs", Context.MODE_PRIVATE).getString("http_proxy", "")
-        exchange = scope.launch {
-            val success = runCatching {
-                val identity = withContext(Dispatchers.IO) {
-                    val client = SkydiveApi.buildClient(proxy).newBuilder().retryOnConnectionFailure(false)
-                        .callTimeout(20, TimeUnit.SECONDS).build()
-                    oidc.exchange(client, attempt, result)
+    }
+
+    fun ensureFreshSession(onComplete: (RefreshOutcome) -> Unit) {
+        refreshWaiters.add(onComplete)
+        if (refreshJob?.isActive == true) return
+        val proxy = currentProxy()
+        refreshJob = scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    refresher.ensureFresh(
+                        load = { AuthManager.load(context) },
+                        save = { AuthManager.saveSession(context, it) },
+                        proxy = proxy,
+                    )
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    RefreshOutcome.TransientFailure("刷新登录状态失败，请稍后重试")
                 }
-                check(attempt.valid(System.currentTimeMillis()))
-                vault.save(SESSION, JSONObject().put("sub", identity.subject).put("expires", identity.expires))
-                expires = identity.expires
-            }.isSuccess
+            }
             ensureActive()
-            exchange = null
-            message = if (success) "已登录 ChatGPT" else "登录验证失败，请重试"
-            completed = onResult == null
-            onResult?.invoke(success)
+            refreshJob = null
+            val waiters = refreshWaiters.toList()
+            refreshWaiters.clear()
+            for (waiter in waiters) waiter(outcome)
+            notifyState()
         }
     }
 }

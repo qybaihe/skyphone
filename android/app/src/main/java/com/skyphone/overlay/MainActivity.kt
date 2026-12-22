@@ -18,6 +18,7 @@ import android.widget.*
 import com.skyphone.overlay.input.SkyAccessibilityService
 import com.skyphone.overlay.net.AuthManager
 import com.skyphone.overlay.net.FastestAccess
+import com.skyphone.overlay.net.RefreshOutcome
 import com.skyphone.overlay.net.SignIn
 import com.skyphone.overlay.service.OverlayService
 import com.skyphone.overlay.ui.*
@@ -112,16 +113,15 @@ class MainActivity : Activity() {
 
     private fun handle(intent: Intent) {
         launchPending = false
-        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
-            val raw = intent.dataString.orEmpty()
+        if (SignIn.isAuthReturn(intent)) {
             intent.data = null
             resumingVoice = false
             waiting = null
             capturing = false
             grant = null
-            signIn.receive(raw)
+            signIn.expirePending()
             refreshAccount()
-            show(Page.ACCOUNT)
+            show(if (!signIn.waiting && !signIn.exchanging && account == Account.READY) Page.HOME else Page.ACCOUNT)
             return
         }
         if (status.active || intent.action == Intent.ACTION_VIEW) {
@@ -140,12 +140,19 @@ class MainActivity : Activity() {
     }
 
     fun refreshAccount() {
-        val creds = AuthManager.load(this)
-        account = when {
-            creds != null && !creds.isExpired() && !OverlayService.accountRejected -> Account.READY
-            signIn.signedIn -> Account.IDENTITY
-            creds == null && !signIn.expired -> Account.MISSING
-            else -> Account.EXPIRED
+        account = resolveAccount(AuthManager.load(this), OverlayService.accountRejected)
+    }
+
+    private fun maybeRefreshAccount() {
+        val creds = AuthManager.load(this) ?: return
+        if (account != Account.READY || !creds.isExpired() || creds.refreshToken.isNullOrBlank() || signIn.refreshing) return
+        signIn.ensureFreshSession { outcome ->
+            if (outcome is RefreshOutcome.ReauthRequired) {
+                OverlayService.markAccountRejected()
+                signIn.cancel(outcome.message)
+            }
+            refreshAccount()
+            if (resumed && page in setOf(Page.HOME, Page.ACCOUNT, Page.SETTINGS)) show(page)
         }
     }
 
@@ -173,18 +180,29 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         signIn.onResult = { success ->
-            OverlayService.accountReplaced()
-            refreshAccount()
             if (success) {
+                if (status.active) OverlayService.instance?.stopSession("account_login")
+                OverlayService.accountReplaced()
+                refreshAccount()
                 toast("已登录 ChatGPT")
                 show(Page.HOME)
-            } else show(Page.ACCOUNT)
+            } else {
+                refreshAccount()
+                show(Page.ACCOUNT)
+            }
+        }
+        signIn.onStateChanged = {
+            if (resumed) {
+                refreshAccount()
+                if (page == Page.ACCOUNT || (page == Page.HOME && !signIn.refreshing)) show(page)
+            }
         }
         signIn.expirePending()
         refreshAccount()
-        if (page == Page.HOME && signIn.waiting) show(Page.ACCOUNT)
+        if (page == Page.HOME && (signIn.waiting || signIn.exchanging)) show(Page.ACCOUNT)
         else if (page == Page.SETTINGS || page == Page.ACCOUNT ||
             (page == Page.HOME && status.active)) show(page)
+        maybeRefreshAccount()
         frame.removeCallbacks(refresh)
         refresh.run()
     }
@@ -229,6 +247,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         signIn.onResult = null
+        signIn.onStateChanged = null
         if (fastest.checking) {
             fastest.cancel()
             if (page == Page.HOME) show(Page.HOME)
@@ -375,8 +394,10 @@ class MainActivity : Activity() {
                 put(muteButton, 8)
             }
             val checking = fastest.checking && !status.active
+            val refreshing = signIn.refreshing && !status.active
             val action = when {
                 checking -> "正在检查 Fastest 资格…"
+                refreshing -> "正在刷新登录状态…"
                 capturing -> "等待授权…"
                 else -> current.action
             }
@@ -384,7 +405,7 @@ class MainActivity : Activity() {
                 if (sessionControls) {
                     if (status.active) OverlayService.instance?.stopSession("user_stop")
                 } else if (current == step() && !capturing) beginVoice()
-            }.apply { isEnabled = !capturing && !checking }, 16)
+            }.apply { isEnabled = !capturing && !checking && !refreshing }, 16)
         }
         if (wide) {
             put(stack(false).apply {
@@ -404,6 +425,36 @@ class MainActivity : Activity() {
         accessDeadline = 0
         opened = SystemClock.elapsedRealtime()
         permissionTime = 0
+        val creds = AuthManager.load(this)
+        if (account == Account.READY && creds != null && creds.isExpired()) {
+            if (creds.refreshToken.isNullOrBlank()) {
+                OverlayService.markAccountRejected()
+                refreshAccount()
+            } else if (!signIn.refreshing) {
+                show(Page.HOME)
+                signIn.ensureFreshSession { outcome ->
+                    when (outcome) {
+                        is RefreshOutcome.Fresh, is RefreshOutcome.Refreshed -> {
+                            refreshAccount()
+                            if (resumed && page == Page.HOME) proceed(step())
+                        }
+                        is RefreshOutcome.ReauthRequired -> {
+                            OverlayService.markAccountRejected()
+                            signIn.cancel(outcome.message)
+                            refreshAccount()
+                            if (resumed) show(Page.ACCOUNT)
+                        }
+                        is RefreshOutcome.TransientFailure -> {
+                            if (resumed) {
+                                show(Page.HOME)
+                                toast(outcome.message)
+                            }
+                        }
+                    }
+                }
+                return
+            } else return
+        }
         proceed(step())
     }
 
@@ -423,7 +474,6 @@ class MainActivity : Activity() {
                 if (!signIn.waiting && !signIn.exchanging) signIn.start(this)
                 show(Page.ACCOUNT)
             }
-            Step.IDENTITY -> show(Page.ACCOUNT)
             Step.MIC -> {
                 if (prefs.getBoolean("mic_asked", false) &&
                     !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {

@@ -77,10 +77,9 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
         put(View(context), w = dp(48), h = dp(48))
     })
     val accountLabel = when (account) {
-        Account.MISSING -> "未连接"
+        Account.MISSING -> "未登录"
         Account.EXPIRED -> "已过期"
-        Account.IDENTITY -> "已登录"
-        Account.READY -> "已连接"
+        Account.READY -> "已登录"
     }
     when (page) {
         Page.SETTINGS -> {
@@ -115,50 +114,78 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
         Page.ACCOUNT -> {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             put(Brand(context), 44, dp(72), dp(72))
-            val title = when (account) {
-                Account.READY, Account.IDENTITY -> "已登录 ChatGPT"
-                Account.EXPIRED -> "登录已失效"
-                Account.MISSING -> "使用 ChatGPT 登录"
+            val inProgress = signIn.waiting || signIn.exchanging
+            val creds = AuthManager.load(this@settingsPage)
+            val title = when {
+                inProgress -> "使用 ChatGPT 登录"
+                account == Account.READY -> "已登录 ChatGPT"
+                account == Account.EXPIRED -> "登录已失效"
+                else -> "使用 ChatGPT 登录"
             }
             put(label(title, 25, bold = true), 22)
+            if (account == Account.READY && creds != null) {
+                val summary = listOf(
+                    "邮箱：${creds.email?.takeIf { it.isNotBlank() } ?: "未公开"}",
+                    "套餐：${displayPlan(creds.planType)}",
+                    "有效期：${formatAccountExpiry(creds)}",
+                ).joinToString("\n")
+                put(label(summary, 16), 18)
+            }
             val description = when {
-                account == Account.READY -> "本机的实时会话授权有效。"
-                account == Account.IDENTITY -> "身份验证已完成。此登录方式暂不支持实时会话。"
-                !signIn.configured -> "当前版本尚未开放安卓登录。"
+                signIn.exchanging -> "正在完成登录…"
                 signIn.message.isNotEmpty() -> signIn.message
-                signIn.waiting -> "请在浏览器中完成登录。"
-                else -> "在浏览器中授权后会自动返回。当前仅支持身份验证。"
+                signIn.refreshing -> "正在刷新登录状态…"
+                signIn.waiting && signIn.loopbackActive ->
+                    "请在浏览器中完成 ChatGPT 授权，完成后会自动返回。若浏览器未跳回，可复制地址栏完整链接在下方手动粘贴。"
+                signIn.waiting ->
+                    "请在浏览器中完成授权，然后复制地址栏完整链接（或 code=...&state=... 参数）粘贴到下方。"
+                account == Account.READY -> "凭据已使用系统密钥加密保存在本机，可直接用于实时语音会话。"
+                account == Account.EXPIRED -> "登录凭据已过期或失效，请重新登录。"
+                else -> "直接调用手机浏览器登录 ChatGPT，无需电脑。授权完成后即可开始实时语音会话。"
             }
             put(label(description, 16, muted), 18)
-            if (signIn.configured && account in setOf(Account.EXPIRED, Account.MISSING)) {
-                if (!signIn.exchanging) {
-                    put(button(if (signIn.waiting || signIn.message.isNotEmpty()) "重新登录" else "使用 ChatGPT 登录", true) {
-                        signIn.start(this@settingsPage)
+            if (inProgress) {
+                if (signIn.waiting && !signIn.exchanging) {
+                    put(button("重新打开授权页", true) {
+                        signIn.start(this@settingsPage, selectAccount = account == Account.READY)
                         show(Page.ACCOUNT)
-                    }, 30)
-                }
-                if (signIn.waiting || signIn.exchanging) {
-                    put(button("取消登录") {
-                        signIn.cancel()
-                        back()
-                        toast("已取消登录")
+                    }, 24)
+                    val callbackInput = field(
+                        "手动粘贴回调链接（可选）",
+                        "http://localhost:1455/auth/callback?code=...&state=...",
+                    )
+                    put(button("提交回调链接") {
+                        val pasted = callbackInput.text.toString()
+                        callbackInput.text.clear()
+                        signIn.submitManual(pasted)
                     }, 12)
                 }
-            }
-            if (account != Account.MISSING) {
-                put(button("退出登录") {
-                    AlertDialog.Builder(context).setTitle("退出登录？")
-                        .setMessage("将结束当前会话并移除本机登录信息。当前版本无法恢复实时会话授权。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("退出登录") { _, _ ->
-                            OverlayService.instance?.stopSession("logout")
-                            val cleared = signIn.logout() and AuthManager.clearSession(filesDir)
-                            OverlayService.accountReplaced()
-                            refreshAccount()
-                            show(Page.ACCOUNT)
-                            toast(if (cleared) "已退出登录" else "退出失败，请重试")
-                        }.show()
-                }, 30)
+                put(button("取消登录") {
+                    signIn.cancel()
+                    show(Page.ACCOUNT)
+                }, 12)
+            } else if (account == Account.READY) {
+                put(button(if (OverlayService.status.active) "返回会话" else "开始语音控制", true) {
+                    show(Page.HOME)
+                    if (!OverlayService.status.active) beginVoice()
+                }, 24)
+                put(button("切换账号") {
+                    signIn.start(this@settingsPage, selectAccount = true)
+                    show(Page.ACCOUNT)
+                }, 12)
+                put(button("退出登录") { confirmLogout() }, 12)
+            } else {
+                put(button("使用 ChatGPT 登录", true) {
+                    signIn.start(this@settingsPage)
+                    show(Page.ACCOUNT)
+                }, 24)
+                put(button("切换账号") {
+                    signIn.start(this@settingsPage, selectAccount = true)
+                    show(Page.ACCOUNT)
+                }, 12)
+                if (account == Account.EXPIRED) {
+                    put(button("退出登录") { confirmLogout() }, 12)
+                }
             }
         }
         Page.NETWORK -> {
@@ -199,6 +226,20 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
             .ifBlank { "暂无记录" }, 15, muted).apply { gravity = Gravity.START }, 22)
         else -> error("Unexpected settings page")
     }
+}
+
+private fun MainActivity.confirmLogout() {
+    AlertDialog.Builder(this).setTitle("退出登录？")
+        .setMessage("将结束当前会话并清除本机保存的登录凭据与加密密钥。再次使用需重新登录。")
+        .setNegativeButton("取消", null)
+        .setPositiveButton("退出登录") { _, _ ->
+            OverlayService.instance?.stopSession("logout")
+            val cleared = signIn.logout()
+            OverlayService.accountReplaced()
+            refreshAccount()
+            show(Page.ACCOUNT)
+            toast(if (cleared) "已退出登录" else "退出失败，请重试")
+        }.show()
 }
 
 fun android.app.Activity.confirmSnapshot() {

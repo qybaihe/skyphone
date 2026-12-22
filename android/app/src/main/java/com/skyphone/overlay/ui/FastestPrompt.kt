@@ -9,7 +9,9 @@ import com.skyphone.overlay.net.Credentials
 import com.skyphone.overlay.net.Eligibility
 import com.skyphone.overlay.net.FastestAccess
 import com.skyphone.overlay.net.PlanLookup
+import com.skyphone.overlay.net.RefreshOutcome
 import com.skyphone.overlay.net.SkydiveApi
+import com.skyphone.overlay.service.OverlayService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -50,9 +52,31 @@ internal class FastestPrompt(
     fun request(start: ((String) -> Unit)? = null) {
         cancel()
         val creds = AuthManager.load(activity)
-        if (creds == null || creds.isExpired()) {
+        if (creds == null || (creds.isExpired() && creds.refreshToken.isNullOrBlank())) {
             activity.refreshAccount()
             activity.show(Page.HOME)
+            return
+        }
+        if (creds.isExpired()) {
+            checking = true
+            activity.show(Page.HOME)
+            activity.signIn.ensureFreshSession { outcome ->
+                checking = false
+                activity.refreshAccount()
+                when (outcome) {
+                    is RefreshOutcome.Fresh, is RefreshOutcome.Refreshed -> request(start)
+                    is RefreshOutcome.ReauthRequired -> {
+                        OverlayService.markAccountRejected()
+                        activity.refreshAccount()
+                        activity.show(Page.ACCOUNT)
+                        activity.toast(outcome.message)
+                    }
+                    is RefreshOutcome.TransientFailure -> {
+                        activity.show(Page.HOME)
+                        activity.toast(outcome.message)
+                    }
+                }
+            }
             return
         }
         val key = FastestAccess.accountKey(creds)
@@ -85,18 +109,30 @@ internal class FastestPrompt(
         job = scope.launch {
             val result = PlanLookup.refresh(creds, proxy)
             // Leave the persistent warning visible before automatic screen consent covers it.
-            if (start != null && result == Eligibility.MAX) delay(showUntil - SystemClock.elapsedRealtime())
+            if (start != null && result.eligibility == Eligibility.MAX && !result.unauthorized) {
+                delay(showUntil - SystemClock.elapsedRealtime())
+            }
             checking = false
+            if (result.unauthorized) OverlayService.markAccountRejected()
             activity.refreshAccount()
             activity.show(Page.HOME)
+            if (result.unauthorized) {
+                dialog = AlertDialog.Builder(activity)
+                    .setTitle("登录已失效")
+                    .setMessage("当前登录凭据已被拒绝，请重新使用 ChatGPT 登录。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("重新登录") { _, _ -> activity.show(Page.ACCOUNT) }
+                    .show()
+                return@launch
+            }
             if (!current(creds)) return@launch
-            if (result == Eligibility.MAX) {
+            if (result.eligibility == Eligibility.MAX) {
                 if (start == null) activity.toast("已确认 ChatGPT Pro Max 资格")
-                else FastestAccess.handoff.issue(creds, result, prefs.getString(FastestAccess.ACK, null))
+                else FastestAccess.handoff.issue(creds, result.eligibility, prefs.getString(FastestAccess.ACK, null))
                     ?.let(start)
                 return@launch
             }
-            val reason = if (result == Eligibility.OTHER) FastestAccess.OTHER else FastestAccess.UNKNOWN
+            val reason = if (result.eligibility == Eligibility.OTHER) FastestAccess.OTHER else FastestAccess.UNKNOWN
             dialog = AlertDialog.Builder(activity)
                 .setTitle("Fastest 暂不可用")
                 .setMessage("${FastestAccess.NOTICE}。\n\n$reason")

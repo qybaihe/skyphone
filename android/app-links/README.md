@@ -1,26 +1,38 @@
 # Android 账号接入与发布检查
 
-## 当前边界
+## 当前方案：手机浏览器 + 本机回环回调
 
-[原生应用指南](https://developers.openai.com/siwc/native-mobile)要求公开客户端、系统浏览器和精确注册的 HTTPS App Link。仓库没有 Skyphone 获批的客户端或重定向记录。未配置构建禁用 App Link，界面提示暂未开放。候选地址为 `https://skyphone.dev/oauth/android/callback`，域名来自 `website/index.html`。准备时访问候选地址和站点的 `/.well-known/assetlinks.json` 均返回 404。本目录是待审核材料，不在 `website/` 发布目录中。
+Android 端现已支持无需电脑、直接调用手机浏览器登录 ChatGPT，并将换取的凭据直接用于 Skydive 实时会话（`/realtime/sd`）。此前基于 SIWC 的身份验证（`ChatGptOidc.kt`、仅校验 `id_token` 的 Nimbus JWKS 流程，以及依赖自有 client_id 与已验证 HTTPS App Link 的 `.ChatGptCallback`）已移除：该流程既需要未获批的客户端注册，也无法获得 `/realtime/sd` 所需的访问令牌。本目录下的 `assetlinks.json`、`callback.html`、`headers.txt` 仅作为历史候选材料保留，当前 APK 不再声明该 App Link。
 
-桌面 `src/auth.rs` 在本机监听 `http://localhost:1455/auth/callback`。手机浏览器也能访问手机自己的回环监听器，但这不代表服务批准复用桌面客户端。[开源注册](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)指定 127.0.0.1 回调与 API 资源，[适用范围](https://developers.openai.com/siwc/token-sharing-open-source)为符合条件的 Responses API 请求。未找到用于 `https://chatgpt.com/realtime/sd` 的 Android 客户端授权、资源、刷新与撤销契约。上线实时功能前必须由服务方确认并独立实现与联调。
+> **声明**：当前登录使用 Codex 公开 OAuth 客户端 `app_EMoamEEZ73f0CkXaXp7hrann`（与桌面端 `src/auth.rs` 相同），本项目与 OpenAI 无隶属关系。真实账号登录、浏览器回跳、令牌刷新与实时会话必须在真机上完成实测验收后方可随版本发布。
 
-当前登录仅验证身份。按[身份令牌契约](https://developers.openai.com/siwc/website)，不依赖 access token 或 refresh token。应用检查[发现文档](https://auth.openai.com/.well-known/openid-configuration)、固定域名端点和 JWKS，用 Nimbus 校验 RS256、签发者、受众、时间和 nonce。每次生成新 state、nonce 和 S256 PKCE，五分钟内一次有效，兑换前同步删除待处理记录。Android Keystore 的 AES-GCM 密钥保护待处理记录与本地身份（仅 sub 和到期时间）。不保存回调、授权码或身份令牌，过期重新授权。仅在原有私有会话仍有效时允许实时请求。退出会停止会话并移除本机登录信息，不会退出浏览器账号。
+## 授权与回调流程
 
-## 发布前准备
+1. **授权请求**：`net/ChatGptOAuth.kt` 与桌面端 `src/auth.rs` 对齐：
+   - `authorize`：`https://auth.openai.com/oauth/authorize`
+   - `token`：`https://auth.openai.com/oauth/token`
+   - `client_id`：`app_EMoamEEZ73f0CkXaXp7hrann`
+   - `redirect_uri`：`http://localhost:1455/auth/callback`
+   - `scope`：`openid profile email offline_access`
+   - PKCE S256、随机 `state`、`id_token_add_issuer=true`、`id_token_add_organizations=true`、`codex_cli_simplified_flow=true`、`originator=codex_cli_rs`；「切换账号」额外附带 `prompt=select_account`。
+2. **前台服务保活**：`service/SignInService.kt` 声明 `FOREGROUND_SERVICE_SPECIAL_USE` 与 `foregroundServiceType="specialUse"`（含 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE=oauth_loopback_callback`），防止浏览器处于前台时系统冻结应用进程与回环监听。服务最长存活 5 分钟，收到回调、取消、完成或超时后自动停止。
+3. **本机回环监听**：`net/LoopbackServer.kt` 仅绑定 `127.0.0.1:1455`，仅接受 `Host` 为 `localhost:1455` 或 `127.0.0.1:1455` 的 `GET /auth/callback`，拒绝重复参数并校验 `state`、`error`/`error_description`。收到有效授权码或授权错误后，向浏览器返回带安全响应头（`no-store`、`no-referrer`、严格 CSP、HTML 转义）的 `302 Found`（`Location: skyphone://auth/done`）与友好结果页，Custom Tabs / 浏览器据此跳回 App；该内部深层链接不携带授权码或令牌。
+4. **先关监听再兑换**：收到回调后先关闭 `ServerSocket`，再使用 `SessionRefresher.authHttpClient(proxy)`（遵循「设置 → 网络」中的 HTTP 代理）向令牌端点兑换凭据，避免浏览器在前台时触发 Android 后台网络/DNS 限制。
+5. **手动粘贴兜底**：若 1455 端口被占用、浏览器/VPN 拦截回环或跳回，或浏览器期间应用进程被回收（待处理请求已加密持久化），用户可在账号页粘贴完整回调 URL（支持 `localhost` / `127.0.0.1`、`/auth/callback?...`、`?code=...&state=...` 或裸 `code=...&state=...`）。解析规则与桌面 `skyphone login --manual` 相同，仍严格校验 `state` 与 5 分钟有效期。
 
-1. 确认站点控制权和 OAuth 审批，在服务端为公开客户端逐字注册候选 HTTPS 地址。构建机通过 Gradle 属性 `skyphoneChatGptClientId` 和 `skyphoneChatGptRedirect` 同时提供公开 ID 与已注册地址。禁止客户端密钥。仅接受精确路径 `/oauth/android/callback`。
-2. 用 `apksigner verify --print-certs` 核对实际分发 APK 的签名。正式包名为 `com.skyphone.overlay`。`assetlinks.json` 使用项目提供的正式 SHA-256，如商店重签应核对分发证书。调试包另用测试域名、测试注册及独立签名，禁止将调试指纹写入正式站点。
-3. 确认 Worker、Pages 与自定义域名路由的先后顺序。将本目录 `assetlinks.json` 的声明合并进实际站点根的 `.well-known/assetlinks.json` 数组，保留已有声明。将 `callback.html` 放到站点的 `oauth/android/callback.html`，将 `headers.txt` 规则合并进站点 `_headers`。使用 [Pages 无扩展名路由](https://developers.cloudflare.com/pages/configuration/serving-pages/)或 [Workers 静态资源 auto-trailing-slash](https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/)。若 Worker 拦截，须优先对这两条精确路径直接返回静态响应并设置相同响应头，不允许 SPA、404、跨域跳转或尾斜杠重定向。
-4. 未装应用时回退页面只显示关闭页面并重试的说明。无脚本、外链、外部资源或参数回显。静态页面无法阻止边缘收到原始 URL。必须在 CDN、Worker、WAF、Logpush、源站与错误追踪禁用此路径的查询串记录或排除此路由，禁用 Web Analytics、自动脚本注入和缓存。不能保证时不要启用。禁止打印 URL、授权码、state、PKCE 或令牌。
-5. 经批准部署后用不含真实参数的请求检查两个地址均直接返回 200，关联文件为 JSON，回退响应具有 no-store、no-referrer、禁止脚本和嵌入的 CSP。用非敏感标记核对日志无查询串。检查 Android 域名验证结果为 verified 且允许打开链接。未验证时应用拒绝启动登录或兑换。核验浏览器授权、同意和拒绝、自动回跳、过期、进程重启、登出，再独立核验服务方批准的实时授权。
+## 凭据存储与续期
 
-## 隔离回归
+- `net/TokenStore.kt` 通过 `TokenCipher` 抽象使用 AndroidKeyStore AES-GCM（256 位密钥、12 字节 IV、按命名空间绑定的 AAD）加密保存 `access_token`、`refresh_token`、`id_token`、`account_id`、`expires_at`、`plan_type` 与 `email`。`Credentials.toString()` 与异常信息均脱敏，绝不向日志输出令牌。
+- 兼容既有应用目录内的 `auth.json` / `debug_auth.json`：无加密会话时仍可读取旧会话；新浏览器登录成功后写入加密存储并清理旧明文会话文件。
+- `net/SessionRefresher.kt` 在会话启动、重连与 Fastest 资格预检前检查 60 秒过期余量，必要时用 `refresh_token` 自动续期，并防止并发切换账号时覆盖新账号。遇到 401 或 `invalid_grant` 标记账号失效并提示重新登录，不静默重试。
+- 「退出登录」结束当前会话，清除加密凭据、待处理请求、旧 `auth.json` 以及 AndroidKeyStore 中的加密密钥（不会退出浏览器中的 ChatGPT 账号）。
 
-运行 `./gradlew testDebugUnitTest assembleDebug assembleRelease`。单元测试使用本地临时 RSA 密钥、测试域名和 OkHttp 拦截器，不访问账号或实时服务。在专用模拟器使用独立注册和测试域名执行以下检查，测试签名只配测试域名。
+## 发版待办与真机验收
 
-- 首次登录从首页进入系统浏览器，拒绝后有提示。重试产生新请求，返回后可取消，旧链接和重复回调均不能创建身份。
-- 打开浏览器后结束应用进程，五分钟内回跳应恢复待处理请求；超时应提示重试。身份验证通过后回首页，未获实时权限不得启用会话。
-- 重启检查身份保留，退出后再次重启显示未登录。已有有效私有会话升级不丢失，过期有提示。
-- 旧目标配置在首次启动移除，代理保留。保存与清空代理各重启一次验证。自定义地址和重定向都不得接收账号信息。
+- 发布脚本 `scripts/release/android_login.py` 与主 README 仍描述 v0.3.0 的 App Link 未开放状态，需在下次发版时同步更新发布门禁与 8 语言说明。
+- 在真机上完成以下验收（勿使用模拟器结果替代）：
+  1. 全新安装后从首页/账号页点击「使用 ChatGPT 登录」，确认 Custom Tabs 打开、授权后自动 302 跳回 App，账号页显示邮箱、套餐与有效期，不出现令牌。
+  2. 拒绝授权、`state` 不匹配、1455 端口占用、手动粘贴完整 URL 与裸 `code=...&state=...`、5 分钟超时均有明确提示且不泄露凭据。
+  3. 使用新登录凭据完成 Default 实时语音会话与实际操作；Pro Max 账号验证 Fastest 资格预检与会话。
+  4. 会话中断网后恢复网络，确认自动重连；令牌过期后确认自动续期，令牌被撤销/401 时提示重新登录。
+  5. 验证「切换账号」与「退出登录」（清除凭据与 Keystore 密钥，重启后保持未登录），以及已有有效 `auth.json` 升级不受影响。

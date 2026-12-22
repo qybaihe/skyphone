@@ -1,10 +1,31 @@
 package com.skyphone.overlay
 
+import com.skyphone.overlay.net.Credentials
 import com.skyphone.overlay.ui.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class HomeStateTest {
+    @Test
+    fun accountStateAllowsRefreshableSessionAndFlagsRejectedOrUnrefreshable() {
+        val now = 10_000L
+        val fresh = Credentials("at", "rt", "acct", now + 600, "plus", null)
+        val expiring = fresh.copy(expiresAt = now + 30)
+        val expiredNoRefresh = fresh.copy(expiresAt = now - 10, refreshToken = null)
+        assertEquals(Account.MISSING, resolveAccount(null, rejected = false, nowSec = now))
+        assertEquals(Account.READY, resolveAccount(fresh, rejected = false, nowSec = now))
+        assertEquals(Account.READY, resolveAccount(expiring, rejected = false, nowSec = now))
+        assertEquals(Account.EXPIRED, resolveAccount(expiring, rejected = true, nowSec = now))
+        assertEquals(Account.EXPIRED, resolveAccount(expiredNoRefresh, rejected = false, nowSec = now))
+        assertEquals("ChatGPT Pro Max", displayPlan("promax"))
+        assertEquals("ChatGPT Plus", displayPlan("Plus"))
+        assertEquals("未知套餐", displayPlan(null))
+        assertTrue(formatAccountExpiry(expiring, now, Locale.US).contains("自动续期"))
+        assertTrue(formatAccountExpiry(expiredNoRefresh, now, Locale.US).contains("已过期"))
+    }
+
     @Test
     fun eachGrantUnlocksOnlyTheNextStep() {
         val status = SessionStatus.DISCONNECTED

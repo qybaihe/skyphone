@@ -27,7 +27,10 @@ import com.skyphone.overlay.capture.ProjectionCapturer
 import com.skyphone.overlay.input.CommandExecutor
 import com.skyphone.overlay.input.SkyAccessibilityService
 import com.skyphone.overlay.net.AuthManager
+import com.skyphone.overlay.net.Credentials
 import com.skyphone.overlay.net.FastestAccess
+import com.skyphone.overlay.net.RefreshOutcome
+import com.skyphone.overlay.net.SignIn
 import com.skyphone.overlay.net.SkydiveApi
 import com.skyphone.overlay.net.SkydiveHttpException
 import com.skyphone.overlay.ui.SessionStatus
@@ -85,6 +88,10 @@ class OverlayService : Service() {
 
         fun accountReplaced() {
             accountRejected = false
+        }
+
+        fun markAccountRejected() {
+            accountRejected = true
         }
 
         var accountRejected = false
@@ -195,8 +202,11 @@ class OverlayService : Service() {
         muted = false
         created = false
         sampled = false
-        val creds = AuthManager.load(this)
-        if (creds == null || creds.isExpired()) return fail("请重新连接账号")
+        val loaded = AuthManager.load(this)
+        if (loaded == null || (loaded.isExpired() && loaded.refreshToken.isNullOrBlank())) {
+            return fail("请重新连接账号")
+        }
+        var creds: Credentials = loaded
         if (SkyAccessibilityService.instance == null) return fail("请开启无障碍服务")
         val prefs = getSharedPreferences("skyphone_prefs", Context.MODE_PRIVATE)
         val model = SkydiveApi.resolveModel(prefs.getString("speed_tier", "default"))
@@ -271,9 +281,32 @@ class OverlayService : Service() {
         )
 
         fun connect() {
-            if (creds.isExpired()) return fail("登录已失效")
             sessionJob = scope.launch {
                 try {
+                    if (creds.isExpired()) {
+                        if (creds.refreshToken.isNullOrBlank()) {
+                            accountRejected = true
+                            return@launch fail("登录已失效，请重新登录")
+                        }
+                        val outcome = SignIn.get(this@OverlayService).awaitFreshSession()
+                        if (rtcClient !== rtc) return@launch
+                        when (outcome) {
+                            is RefreshOutcome.Fresh -> creds = outcome.creds
+                            is RefreshOutcome.Refreshed -> creds = outcome.creds
+                            is RefreshOutcome.ReauthRequired -> {
+                                accountRejected = true
+                                return@launch fail("登录已失效，请重新登录")
+                            }
+                            is RefreshOutcome.TransientFailure -> {
+                                OverlayLog.w("刷新登录凭据遇到网络问题，进入重连策略")
+                                return@launch retry()
+                            }
+                        }
+                    }
+                    if (creds.isExpired()) {
+                        accountRejected = true
+                        return@launch fail("登录已失效，请重新登录")
+                    }
                     rtc.connect(creds, proxyUrl, model)
                 } catch (e: Exception) {
                     if (rtcClient !== rtc || e is kotlinx.coroutines.CancellationException) return@launch
@@ -282,7 +315,7 @@ class OverlayService : Service() {
                     accountRejected = code == 401
                     when {
                         ReconnectPolicy.transient(e) -> retry()
-                        accountRejected -> fail("登录已失效")
+                        accountRejected -> fail("登录已失效，请重新登录")
                         code == 429 -> fail("额度或请求频率受限，请稍后重试")
                         else -> fail("连接失败，请检查网络和账号")
                     }
