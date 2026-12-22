@@ -1,6 +1,7 @@
 #![cfg(feature = "ios")]
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +21,52 @@ use webrtc::data_channel::RTCDataChannel;
 use webrtc::interceptor::registry::Registry;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::rtp_transceiver::rtp_codec::RTPCodecType;
+
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct EnvGuard(Vec<(&'static str, Option<String>)>);
+
+impl EnvGuard {
+    fn set(vars: &[(&'static str, String)]) -> Self {
+        let saved = vars
+            .iter()
+            .map(|(k, _)| (*k, std::env::var(k).ok()))
+            .collect();
+        for (k, v) in vars {
+            std::env::set_var(k, v);
+        }
+        Self(saved)
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        for (k, v) in self.0.drain(..) {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+}
+
+fn on_dc_close(dc: &RTCDataChannel) -> mpsc::UnboundedReceiver<()> {
+    let (close_tx, close_rx) = mpsc::unbounded_channel();
+    dc.on_close(Box::new(move || {
+        let close_tx = close_tx.clone();
+        Box::pin(async move {
+            let _ = close_tx.send(());
+        })
+    }));
+    close_rx
+}
+
+async fn wait_client_close(close_rx: &mut mpsc::UnboundedReceiver<()>, dc: &RTCDataChannel) {
+    if dc.ready_state() == webrtc::data_channel::data_channel_state::RTCDataChannelState::Closed {
+        return;
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(10), close_rx.recv()).await;
+}
 
 fn test_creds() -> AuthCredentials {
     AuthCredentials {
@@ -181,10 +228,12 @@ fn async_stream_mjpeg(
 ) -> impl futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> {
     let (tx, rx) = mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(8);
     tokio::spawn(async move {
-        for i in 0..60usize {
+        let mut i = 0usize;
+        loop {
             if tx.send(Ok(frames[i % frames.len()].clone())).await.is_err() {
                 break;
             }
+            i = i.wrapping_add(1);
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     });
@@ -201,7 +250,42 @@ struct SkydiveLoopback {
     done: Arc<Notify>,
     acks: Arc<Mutex<Vec<Value>>>,
     video_rtp_packets: Arc<Mutex<usize>>,
+    encoded_frames: Arc<AtomicU64>,
+    video_ready: Arc<Notify>,
     commands: Value,
+}
+
+impl SkydiveLoopback {
+    fn new(commands: Value) -> Arc<Self> {
+        Arc::new(Self {
+            done: Arc::new(Notify::new()),
+            acks: Arc::new(Mutex::new(Vec::new())),
+            video_rtp_packets: Arc::new(Mutex::new(0)),
+            encoded_frames: Arc::new(AtomicU64::new(0)),
+            video_ready: Arc::new(Notify::new()),
+            commands,
+        })
+    }
+
+    fn observer(self: &Arc<Self>) -> Arc<dyn skyphone::skydive::SessionObserver> {
+        Arc::new(FrameObserver {
+            lb: Arc::clone(self),
+        })
+    }
+}
+
+struct FrameObserver {
+    lb: Arc<SkydiveLoopback>,
+}
+
+#[async_trait::async_trait]
+impl skyphone::skydive::SessionObserver for FrameObserver {
+    fn on_telemetry(&self, telemetry: &skyphone::skydive::SessionTelemetry) {
+        self.lb
+            .encoded_frames
+            .store(telemetry.frames_received, Ordering::SeqCst);
+        self.lb.video_ready.notify_waiters();
+    }
 }
 
 async fn start_mock_skydive(lb: Arc<SkydiveLoopback>) -> String {
@@ -253,14 +337,17 @@ async fn answer_webrtc(offer_sdp: String, lb: Arc<SkydiveLoopback>) -> Result<St
         })
     }));
     let video_packets = Arc::clone(&lb.video_rtp_packets);
+    let video_ready = Arc::clone(&lb.video_ready);
     pc.on_track(Box::new(move |track, _, _| {
         let video_packets = Arc::clone(&video_packets);
+        let video_ready = Arc::clone(&video_ready);
         tokio::spawn(async move {
             let is_video = track.kind() == RTPCodecType::Video;
             let mut buf = vec![0u8; 1500];
             while track.read(&mut buf).await.is_ok() {
                 if is_video {
                     *video_packets.lock().await += 1;
+                    video_ready.notify_waiters();
                 }
             }
         });
@@ -282,6 +369,7 @@ async fn answer_webrtc(offer_sdp: String, lb: Arc<SkydiveLoopback>) -> Result<St
 
     tokio::spawn(async move {
         let Some(dc) = dc_rx.recv().await else { return };
+        let mut close_rx = on_dc_close(&dc);
         let (open_tx, mut open_rx) = mpsc::unbounded_channel::<()>();
         dc.on_open(Box::new(move || {
             let open_tx = open_tx.clone();
@@ -329,39 +417,41 @@ async fn answer_webrtc(offer_sdp: String, lb: Arc<SkydiveLoopback>) -> Result<St
             if let Some(stop_cmd) = stop_cmd {
                 let wait_video = tokio::time::timeout(Duration::from_secs(15), async {
                     loop {
-                        if *lb.video_rtp_packets.lock().await >= 2 {
+                        let notified = lb.video_ready.notified();
+                        if lb.encoded_frames.load(Ordering::SeqCst) >= 2
+                            && *lb.video_rtp_packets.lock().await > 0
+                        {
                             break;
                         }
-                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        notified.await;
                     }
                 })
                 .await;
                 if wait_video.is_ok() {
-                    tokio::time::sleep(Duration::from_millis(1200)).await;
-                }
-                let _ = dc
-                    .send_text(
-                        json!({
-                            "type": "computer.commands",
-                            "batch_seq": 2,
-                            "updates": [stop_cmd]
-                        })
-                        .to_string(),
-                    )
-                    .await;
-                if let Some(ack2) = tokio::time::timeout(Duration::from_secs(5), ack_rx.recv())
-                    .await
-                    .ok()
-                    .flatten()
-                {
-                    lb.acks.lock().await.push(ack2);
+                    let _ = dc
+                        .send_text(
+                            json!({
+                                "type": "computer.commands",
+                                "batch_seq": 2,
+                                "updates": [stop_cmd]
+                            })
+                            .to_string(),
+                        )
+                        .await;
+                    if let Some(ack2) = tokio::time::timeout(Duration::from_secs(5), ack_rx.recv())
+                        .await
+                        .ok()
+                        .flatten()
+                    {
+                        lb.acks.lock().await.push(ack2);
+                    }
                 }
             } else {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 let _ = dc.send_text(json!({"type":"closed"}).to_string()).await;
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            lb.done.notify_waiters();
+            wait_client_close(&mut close_rx, &dc).await;
+            lb.done.notify_one();
         }
         let _ = pc.close().await;
     });
@@ -370,7 +460,8 @@ async fn answer_webrtc(offer_sdp: String, lb: Arc<SkydiveLoopback>) -> Result<St
 
 #[tokio::test]
 async fn ios_mock_wda_skydive_webrtc_loopback_executes_commands_and_streams_h264() {
-    std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+    let _serial = ENV_LOCK.lock().await;
+    let _env = EnvGuard::set(&[("NO_PROXY", "127.0.0.1,localhost".to_owned())]);
     let _ = tracing_subscriber::fmt()
         .with_env_filter("skyphone=info,webrtc=warn")
         .with_test_writer()
@@ -386,12 +477,7 @@ async fn ios_mock_wda_skydive_webrtc_loopback_executes_commands_and_streams_h264
             {"op":"ready","command_id":"c_stop","command":{"type":"computer.stop"}}
         ]
     });
-    let lb = Arc::new(SkydiveLoopback {
-        done: Arc::new(Notify::new()),
-        acks: Arc::new(Mutex::new(Vec::new())),
-        video_rtp_packets: Arc::new(Mutex::new(0)),
-        commands,
-    });
+    let lb = SkydiveLoopback::new(commands);
     let sd_url = start_mock_skydive(Arc::clone(&lb)).await;
     let tmp = tempfile::tempdir().unwrap();
     let auth_file = tmp.path().join("auth.json");
@@ -405,12 +491,16 @@ async fn ios_mock_wda_skydive_webrtc_loopback_executes_commands_and_streams_h264
         mjpeg_url: Some(mjpeg_url),
         text: Some("Tap Settings and go home".to_owned()),
         max_duration: Some(20.0),
+        observer: Some(lb.observer()),
         ..IosSessionOptions::for_device("mock-sim-udid", false, auth_file, sd_url)
     };
     let summary = tokio::time::timeout(Duration::from_secs(25), run_ios_session(opts))
         .await
         .expect("iOS mock session timed out")
         .expect("iOS mock session failed");
+    tokio::time::timeout(Duration::from_secs(10), lb.done.notified())
+        .await
+        .expect("iOS mock Skydive server did not finish");
 
     assert_eq!(summary.base.stop_reason, "computer_stop");
     assert_eq!(
@@ -447,7 +537,8 @@ async fn ios_mock_wda_skydive_webrtc_loopback_executes_commands_and_streams_h264
 /// Enable by setting `SKYPHONE_IOS_SIM_UDID=<booted-simulator-udid>` (WebDriverAgent on :8100).
 #[tokio::test]
 async fn ios_real_simulator_settings_tap_scroll_and_home_e2e() {
-    std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+    let _serial = ENV_LOCK.lock().await;
+    let _env = EnvGuard::set(&[("NO_PROXY", "127.0.0.1,localhost".to_owned())]);
     let Ok(udid) = std::env::var("SKYPHONE_IOS_SIM_UDID") else {
         eprintln!("skipping real iOS simulator E2E: set SKYPHONE_IOS_SIM_UDID to run");
         return;
@@ -504,12 +595,7 @@ async fn ios_real_simulator_settings_tap_scroll_and_home_e2e() {
             {"op":"ready","command_id":"e2e_stop","command":{"type":"computer.stop"}}
         ]
     });
-    let lb = Arc::new(SkydiveLoopback {
-        done: Arc::new(Notify::new()),
-        acks: Arc::new(Mutex::new(Vec::new())),
-        video_rtp_packets: Arc::new(Mutex::new(0)),
-        commands,
-    });
+    let lb = SkydiveLoopback::new(commands);
     let sd_url = start_mock_skydive(Arc::clone(&lb)).await;
     let tmp = tempfile::tempdir().unwrap();
     let auth_file = tmp.path().join("auth.json");
@@ -522,12 +608,16 @@ async fn ios_real_simulator_settings_tap_scroll_and_home_e2e() {
         text: Some("Open Settings and scroll down".to_owned()),
         fps: 15,
         max_duration: Some(30.0),
+        observer: Some(lb.observer()),
         ..IosSessionOptions::for_device(&udid, true, auth_file, sd_url)
     };
     let summary = tokio::time::timeout(Duration::from_secs(35), run_ios_session(opts))
         .await
         .expect("real iOS simulator session timed out")
         .expect("real iOS simulator session failed");
+    tokio::time::timeout(Duration::from_secs(10), lb.done.notified())
+        .await
+        .expect("simulator mock Skydive server did not finish");
 
     // 3. Capture the "after" frame (Settings opened and scrolled) before returning home.
     let active_app = wda.active_bundle_id().await.unwrap_or_default();
