@@ -148,6 +148,96 @@ class SkydiveRtcClient(
                 .builder(context.applicationContext).createInitializationOptions())
             initialized = true
         }
+
+        fun buildSessionClose(eventId: String = UUID.randomUUID().toString()): JSONObject =
+            JSONObject()
+                .put("type", "session.close")
+                .put("event_id", eventId)
+
+        fun buildCommandResultsPayload(
+            results: List<JSONObject>,
+            heldModifiers: List<String>,
+            eventId: String = UUID.randomUUID().toString(),
+        ): JSONObject {
+            val arr = JSONArray()
+            for (r in results) arr.put(r)
+            val held = JSONArray()
+            for (m in heldModifiers) held.put(m)
+            return JSONObject()
+                .put("type", "computer.command.results")
+                .put("event_id", eventId)
+                .put("results", arr)
+                .put("held_modifiers", held)
+        }
+
+        fun normalizeModifier(raw: String?): String? {
+            var name = raw?.trim()?.lowercase() ?: return null
+            for (prefix in listOf("left_", "left-", "left ", "left", "right_", "right-", "right ", "right")) {
+                if (name.startsWith(prefix) && name.length > prefix.length) {
+                    name = name.removePrefix(prefix)
+                    break
+                }
+            }
+            for (suffix in listOf("_left", "-left", " left", "left", "_right", "-right", " right", "right")) {
+                if (name.endsWith(suffix) && name.length > suffix.length) {
+                    name = name.removeSuffix(suffix)
+                    break
+                }
+            }
+            return when (name) {
+                "shift" -> "shift"
+                "alt", "option" -> "option"
+                "ctrl", "control" -> "ctrl"
+                "cmd", "command", "meta", "super" -> "cmd"
+                else -> null
+            }
+        }
+
+        fun symbolicHotkeyChord(name: String?, held: List<String> = emptyList()): String? {
+            val normalized = name?.trim()?.lowercase()?.replace('-', '_') ?: return null
+            val base = when (normalized) {
+                "select_all", "selectall" -> "ctrl+a"
+                "copy" -> "ctrl+c"
+                "cut" -> "ctrl+x"
+                "paste" -> "ctrl+v"
+                "undo" -> "ctrl+z"
+                "redo" -> "ctrl+shift+z"
+                else -> return null
+            }
+            if ("option" in held) return null
+            return if ("shift" in held && base == "ctrl+z") "ctrl+shift+z" else base
+        }
+
+        fun editorChord(raw: String, held: List<String>): String? {
+            val trimmed = raw.trim()
+            val parts = if (trimmed.contains('+') && trimmed.length > 1) {
+                trimmed.split('+').map { it.trim() }
+            } else {
+                listOf(trimmed)
+            }
+            val key = parts.last().lowercase().replace("_", "").replace("-", "")
+            if (key.isEmpty()) return null
+            val mods = ArrayList(held)
+            for (part in parts.dropLast(1)) {
+                val mod = normalizeModifier(part) ?: return null
+                if (mod !in mods) mods.add(mod)
+            }
+            if (mods.isEmpty()) return null
+            val shift = "shift" in mods
+            val option = "option" in mods
+            val ctrlOrCmd = "ctrl" in mods || "cmd" in mods
+            if (ctrlOrCmd && !option) {
+                when (key) {
+                    "a" -> if (!shift) return "ctrl+a"
+                    "c" -> if (!shift) return "ctrl+c"
+                    "x" -> if (!shift) return "ctrl+x"
+                    "v" -> if (!shift) return "ctrl+v"
+                    "z" -> return if (shift) "ctrl+shift+z" else "ctrl+z"
+                    "y" -> if (!shift) return "ctrl+shift+z"
+                }
+            }
+            return null
+        }
     }
 
     private fun ensureFactory(): PeerConnectionFactory {
@@ -333,16 +423,16 @@ class SkydiveRtcClient(
         startStatsLoop(pc)
     }
 
-    fun sendCommandResults(results: List<JSONObject>): Boolean {
+    fun sendCommandResults(results: List<JSONObject>, heldModifiers: List<String> = emptyList()): Boolean {
         val dc = dataChannel ?: return false
         if (dc.state() != DataChannel.State.OPEN || results.isEmpty()) return false
-        val arr = JSONArray()
-        for (r in results) arr.put(r)
-        val msg = JSONObject()
-            .put("type", "computer.command.results")
-            .put("event_id", UUID.randomUUID().toString())
-            .put("results", arr)
-        return sendDcText(msg.toString())
+        return sendDcText(buildCommandResultsPayload(results, heldModifiers).toString())
+    }
+
+    fun sendSessionClose(): Boolean {
+        val dc = dataChannel ?: return false
+        if (dc.state() != DataChannel.State.OPEN) return false
+        return sendDcText(buildSessionClose().toString())
     }
 
     private fun sendDcText(payload: String): Boolean {
@@ -391,8 +481,8 @@ class SkydiveRtcClient(
                 val err = json.optJSONObject("error") ?: json
                 onEvent(RtcEvent.ServerError(err.optString("code").ifEmpty { null }, err.optString("message").ifEmpty { null }))
             }
-            "closed" -> {
-                OverlayLog.i("Event closed from server")
+            "closed", "session.closed" -> {
+                OverlayLog.i("Event $type from server")
                 onEvent(RtcEvent.ServerClosed)
             }
             "telemetry.report" -> {}
@@ -521,9 +611,9 @@ class SkydiveRtcClient(
     private fun disconnectPeerOnly() {
         statsJob?.cancel()
         isChannelOpen = false
+        runCatching { peerConnection?.close() }
         runCatching { dataChannel?.dispose() }
         dataChannel = null
-        runCatching { peerConnection?.close() }
         runCatching { peerConnection?.dispose() }
         peerConnection = null
     }

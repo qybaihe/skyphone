@@ -298,8 +298,12 @@ impl<T: IosTransport> IosActionExecutor<T> {
                 self.drag_points.clear();
                 self.drag_points.push((px, py));
             }
-            ComputerCommand::Release => {
-                if self.cursor.dragging {
+            ComputerCommand::Release { key, .. } => {
+                if self.cursor.dragging
+                    && key
+                        .as_deref()
+                        .is_none_or(|k| k.trim().eq_ignore_ascii_case("left"))
+                {
                     let (px, py) = mapper.model_to_points(self.cursor.wire_x, self.cursor.wire_y);
                     self.drag_points.push((px, py));
                     let payload = build_wda_drag_path_actions(&self.drag_points, 280);
@@ -338,8 +342,16 @@ impl<T: IosTransport> IosActionExecutor<T> {
                     tokio::time::sleep(Duration::from_millis(ms as u64)).await;
                 }
             }
-            ComputerCommand::Press { key, name } => {
-                let k = key.as_deref().or(name.as_deref()).unwrap_or("");
+            ComputerCommand::Press {
+                key,
+                name,
+                character,
+            } => {
+                let k = key
+                    .as_deref()
+                    .or(character.as_deref())
+                    .or(name.as_deref())
+                    .unwrap_or("");
                 let lower = k.trim().to_ascii_lowercase();
                 match lower.as_str() {
                     "home" => self
@@ -512,9 +524,13 @@ impl<T: IosTransport> IosActionExecutor<T> {
                     .map_err(|e| e.to_string())?;
             }
             ComputerCommand::Stop
+            | ComputerCommand::Hangup
+            | ComputerCommand::Hold { .. }
+            | ComputerCommand::Hotkey { .. }
             | ComputerCommand::Wait
             | ComputerCommand::TapText { .. }
             | ComputerCommand::Unknown => {}
+            ComputerCommand::Invalid { reason, .. } => return Err(reason.clone()),
         }
         Ok(())
     }
@@ -624,7 +640,12 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(transport.actions.lock().unwrap().len(), 1);
-        ex.execute(&ComputerCommand::Release).await.unwrap();
+        ex.execute(&ComputerCommand::Release {
+            key: None,
+            button: None,
+        })
+        .await
+        .unwrap();
         {
             let acts = transport.actions.lock().unwrap();
             assert_eq!(acts.len(), 2, "drag path flushes once on release");
@@ -655,6 +676,7 @@ mod tests {
         ex.execute(&ComputerCommand::Press {
             key: Some("home".to_owned()),
             name: None,
+            character: None,
         })
         .await
         .unwrap();

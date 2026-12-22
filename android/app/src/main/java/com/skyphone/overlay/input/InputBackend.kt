@@ -26,6 +26,8 @@ object InputStatus {
     const val NODE_NEWLINE = "node_newline"
     const val NODE_SET_TEXT = "node_set_text"
     const val NODE_EMPTY = "node_empty"
+    const val IME_CONTEXT_MENU = "ime_context_menu"
+    const val NODE_CONTEXT_MENU = "node_context_menu"
     const val NO_INPUT_TARGET = "no_input_target"
     const val UNHANDLED = "unhandled"
     const val EMPTY = "empty"
@@ -43,6 +45,7 @@ interface InputBackend {
     fun pressEnter(): String
     fun backspace(): String
     fun pressKeyCode(keyCode: Int): Boolean
+    fun performHotkey(chord: String): String = InputStatus.UNHANDLED
 }
 
 internal class NodeEnterTarget(

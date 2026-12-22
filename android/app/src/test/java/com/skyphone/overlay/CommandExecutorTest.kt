@@ -25,6 +25,7 @@ class CommandExecutorTest {
         var enterStatus: String = InputStatus.NODE_IME_ENTER
         var backspaceStatus: String = InputStatus.NODE_SET_TEXT
         var keyCodeResult = true
+        var hotkeyStatus: String = InputStatus.IME_CONTEXT_MENU
         val calls = mutableListOf<String>()
 
         override suspend fun tap(x: Float, y: Float, durationMs: Long): Boolean {
@@ -50,6 +51,7 @@ class CommandExecutorTest {
         override fun pressEnter(): String { calls.add("enter"); return enterStatus }
         override fun backspace(): String { calls.add("backspace"); return backspaceStatus }
         override fun pressKeyCode(keyCode: Int): Boolean { calls.add("key($keyCode)"); return keyCodeResult }
+        override fun performHotkey(chord: String): String { calls.add("hotkey($chord)"); return hotkeyStatus }
     }
 
     private val geo = ScreenGeometry(physW = 1440, physH = 3168, videoW = 480, videoH = 1056, rotation = 0)
@@ -351,5 +353,137 @@ class CommandExecutorTest {
         assertEquals(2047L, CommandExecutor.frameAgeMs(captureNtpMs, nowUnixMs))
         assertNull(CommandExecutor.frameAgeMs(0L, nowUnixMs))
         assertNull(CommandExecutor.frameAgeMs(null, nowUnixMs))
+    }
+
+    @Test
+    fun holdAndSymbolicHotkeysTrackModifiersWithoutTouchingScreen() = runBlocking {
+        val backend = FakeBackend()
+        var afterActions = 0
+        val ex = newExecutor(
+            backendProvider = { backend },
+            onAfterAction = { afterActions++ },
+        )
+        val first = ex.executeBatch(
+            listOf(
+                update("h1", """{"type":"computer.hold","key":"LEFT_CTRL"}"""),
+                update("s1", """{"type":"computer.hotkey","name":"select_all"}"""),
+                update("c1", """{"type":"computer.hotkey","name":"copy"}"""),
+            ),
+            0L,
+        )
+        for (r in first.results) {
+            assertEquals("succeeded", r.getString("status"))
+        }
+        assertEquals(listOf("ctrl"), first.heldModifiers)
+        assertFalse(CommandExecutor.isPhysicalCommand(JSONObject("""{"type":"computer.hold","key":"ctrl"}""")))
+        assertTrue(CommandExecutor.isPhysicalCommand(JSONObject("""{"type":"computer.hotkey","name":"copy"}""")))
+        assertTrue(CommandExecutor.isPhysicalCommand(JSONObject("""{"type":"computer.hold","key":"left"}""")))
+
+        val second = ex.executeBatch(
+            listOf(
+                update("p1", """{"type":"computer.hotkey","name":"paste"}"""),
+                update("u1", """{"type":"computer.hotkey","name":"undo"}"""),
+                update("h2", """{"type":"computer.hold","key":"shift"}"""),
+                update("u2", """{"type":"computer.hotkey","name":"undo"}"""),
+                update("r1", """{"type":"computer.release"}"""),
+                update("r2", """{"type":"computer.hotkey","name":"redo"}"""),
+            ),
+            0L,
+        )
+        for (r in second.results) {
+            assertEquals("succeeded", r.getString("status"))
+        }
+        assertTrue(second.heldModifiers.isEmpty())
+        assertEquals(
+            listOf("hotkey(ctrl+a)", "hotkey(ctrl+c)", "hotkey(ctrl+v)", "hotkey(ctrl+z)", "hotkey(ctrl+shift+z)", "hotkey(ctrl+shift+z)"),
+            backend.calls,
+        )
+        assertEquals(6, first.physicalActions + second.physicalActions)
+        assertEquals(2, afterActions)
+    }
+
+    @Test
+    fun invalidModifierTransitionsAndUnknownKeysReturnFailedReceipts() = runBlocking {
+        val backend = FakeBackend().apply { hotkeyStatus = InputStatus.UNHANDLED }
+        val ex = newExecutor(backendProvider = { backend })
+        val batch = ex.executeBatch(
+            listOf(
+                update("h1", """{"type":"computer.hold","key":"ctrl"}"""),
+                update("h_dup", """{"type":"computer.hold","key":"control"}"""),
+                update("r_unheld", """{"type":"computer.release","key":"shift"}"""),
+                update("h_amb", """{"type":"computer.hold","key":"alt","button":"left"}"""),
+                update("k_amb", """{"type":"computer.hotkey","name":"copy","key":"c"}"""),
+                update("k_unknown", """{"type":"computer.hotkey","name":"format_disk"}"""),
+                update("k_handled_false", """{"type":"computer.hotkey","name":"paste"}"""),
+                update("p_chord", """{"type":"computer.press","key":"f13"}"""),
+                update("r_ok", """{"type":"computer.release","key":"ctrl"}"""),
+                update("p_unknown", """{"type":"computer.press","key":"f13"}"""),
+            ),
+            0L,
+        )
+        val byId = batch.results.associateBy { it.getString("command_id") }
+        assertEquals("succeeded", byId.getValue("h1").getString("status"))
+        assertEquals("invalid_modifier_transition", byId.getValue("h_dup").getString("code"))
+        assertEquals("invalid_modifier_transition", byId.getValue("r_unheld").getString("code"))
+        assertEquals("ambiguous_key_change", byId.getValue("h_amb").getString("code"))
+        assertEquals("ambiguous_key_command", byId.getValue("k_amb").getString("code"))
+        assertEquals("unsupported_hotkey", byId.getValue("k_unknown").getString("code"))
+        assertEquals("unhandled", byId.getValue("k_handled_false").getString("code"))
+        assertEquals("unsupported_hotkey", byId.getValue("p_chord").getString("code"))
+        assertEquals("succeeded", byId.getValue("r_ok").getString("status"))
+        assertEquals("unsupported_key", byId.getValue("p_unknown").getString("code"))
+        assertTrue(batch.heldModifiers.isEmpty())
+        assertEquals(listOf("hotkey(ctrl+v)"), backend.calls)
+    }
+
+    @Test
+    fun expiredModifierHoldIsReleasedAndFailsDependentHotkey() = runBlocking {
+        val backend = FakeBackend()
+        val ex = newExecutor(
+            backendProvider = { backend },
+            sleeper = {},
+        )
+        val holdBatch = ex.executeBatch(
+            listOf(
+                update("h1", """{"type":"computer.hold","key":"ctrl"}"""),
+                update("s1", """{"type":"computer.sleep","ms":10001}"""),
+                update("k1", """{"type":"computer.hotkey","name":"select_all"}"""),
+                update("r1", """{"type":"computer.release","key":"ctrl"}"""),
+            ),
+            0L,
+        )
+        assertEquals("succeeded", holdBatch.results[0].getString("status"))
+        assertEquals("succeeded", holdBatch.results[1].getString("status"))
+        assertEquals("modifier_hold_expired", holdBatch.results[2].getString("code"))
+        assertEquals("invalid_modifier_transition", holdBatch.results[3].getString("code"))
+        assertTrue(holdBatch.heldModifiers.isEmpty())
+        assertTrue(backend.calls.isEmpty())
+    }
+
+    @Test
+    fun hangupEndsBatchWithoutCallingStopCommandOrDispatchingFurtherActions() = runBlocking {
+        val backend = FakeBackend()
+        var stopCalls = 0
+        val ex = newExecutor(
+            backendProvider = { backend },
+            onStopCommand = { stopCalls++ },
+        )
+        val batch = ex.executeBatch(
+            listOf(
+                update("c1", """{"type":"computer.click","x":100,"y":200}"""),
+                update("bye", """{"type":"computer.hangup"}"""),
+                update("c2", """{"type":"computer.click","x":300,"y":400}"""),
+            ),
+            0L,
+        )
+        assertTrue(batch.hangupRequested)
+        assertFalse(batch.stopRequested)
+        assertEquals(0, stopCalls)
+        assertEquals("succeeded", batch.results[0].getString("status"))
+        assertEquals("succeeded", batch.results[1].getString("status"))
+        assertEquals("failed", batch.results[2].getString("status"))
+        assertEquals("session_hung_up", batch.results[2].getString("code"))
+        assertEquals(1, batch.physicalActions)
+        assertEquals(listOf("tap(300,600,60)"), backend.calls)
     }
 }

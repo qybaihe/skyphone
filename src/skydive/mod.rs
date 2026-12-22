@@ -34,10 +34,12 @@ use crate::scrcpy::{
 };
 
 use self::events::{
-    build_command_results, build_input_text_append, is_executable_op, summarize_command,
-    unix_millis_f64, CommandResult, ComputerCommand, ServerEvent,
+    build_command_results, build_input_text_append, build_session_close, is_executable_op,
+    summarize_command, unix_millis_f64, CommandResult, ComputerCommand, ServerEvent,
 };
-use self::handshake::{create_session_with_config, SessionConfig, DEFAULT_MODEL, ULTRAFAST_MODEL};
+use self::handshake::{
+    create_session_with_config, SessionConfig, TargetDevice, DEFAULT_MODEL, ULTRAFAST_MODEL,
+};
 
 const NO_FRAME_GRACE: Duration = Duration::from_secs(6);
 
@@ -808,6 +810,7 @@ async fn nudge_home_screen(executor: &mut ActionExecutor, geometry: &GeometryTra
     let _ = executor.execute(&ComputerCommand::Press {
         key: Some("home".to_owned()),
         name: None,
+        character: None,
     });
     tokio::time::sleep(Duration::from_millis(400)).await;
     let s = geometry.load();
@@ -835,7 +838,10 @@ async fn nudge_home_screen(executor: &mut ActionExecutor, geometry: &GeometryTra
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let _ = executor.execute(&ComputerCommand::Release);
+    let _ = executor.execute(&ComputerCommand::Release {
+        key: None,
+        button: None,
+    });
     tokio::time::sleep(Duration::from_millis(250)).await;
 }
 
@@ -1863,6 +1869,7 @@ async fn run_session_supervisor(
                     platform: opts.platform.clone(),
                     reasoning_effort: opts.reasoning.clone(),
                     model: Some(session_model.clone()),
+                    target: TargetDevice::Android,
                 },
             ))
             .await
@@ -2231,6 +2238,7 @@ async fn run_session_supervisor(
         let deadline_sleep = tokio::time::sleep(remaining);
         tokio::pin!(deadline_sleep);
         let mut exit_all = false;
+        let mut send_session_close = false;
         let mut reconnect_session = false;
         let mut codec_rebuild = false;
         let mut session_established = false;
@@ -2242,12 +2250,14 @@ async fn run_session_supervisor(
                     tracing::info!("{}", signal.log_message());
                     stop_reason.set(signal.stop_reason());
                     exit_all = true;
+                    send_session_close = true;
                     break 'bridge;
                 }
                 _ = &mut deadline_sleep => {
                     tracing::info!("max-duration reached; shutting down");
                     stop_reason.set("max_duration");
                     exit_all = true;
+                    send_session_close = true;
                     break 'bridge;
                 }
                 _ = async {
@@ -2383,6 +2393,7 @@ async fn run_session_supervisor(
                             }
                             let mut results = Vec::with_capacity(updates.len());
                             let mut stop_after_batch = false;
+                            let mut hangup_after_batch = false;
                             for u in updates {
                                 if !is_executable_op(&u.op) {
                                     tracing::debug!(
@@ -2397,6 +2408,18 @@ async fn run_session_supervisor(
                                 let action_start = Instant::now();
                                 let ts = unix_millis_f64();
                                 let mut extra_timing = String::new();
+                                if hangup_after_batch {
+                                    tracing::warn!(
+                                        "command {} skipped after computer.hangup",
+                                        u.command_id
+                                    );
+                                    results.push(CommandResult::failed(
+                                        &u.command_id,
+                                        ts,
+                                        "session_hung_up",
+                                    ));
+                                    continue;
+                                }
                                 let outcome = match &u.command {
                                     ComputerCommand::LaunchApp { app } => {
                                         crate::apps::launch_app(&opts.adb, &opts.serial, app)
@@ -2479,9 +2502,10 @@ async fn run_session_supervisor(
                                             u.command,
                                             ComputerCommand::Click { .. }
                                                 | ComputerCommand::Drag { .. }
-                                                | ComputerCommand::Release
+                                                | ComputerCommand::Release { key: None, .. }
                                                 | ComputerCommand::Scroll { .. }
                                                 | ComputerCommand::Press { .. }
+                                                | ComputerCommand::Hotkey { .. }
                                                 | ComputerCommand::Text { .. }
                                         ) {
                                             let seq = shared_video.feed.lock().await.seq;
@@ -2491,7 +2515,9 @@ async fn run_session_supervisor(
                                             }
                                         }
                                         actions_executed.fetch_add(1, Ordering::SeqCst);
-                                        if matches!(u.command, ComputerCommand::Stop) && opts.once {
+                                        if matches!(u.command, ComputerCommand::Hangup) {
+                                            hangup_after_batch = true;
+                                        } else if matches!(u.command, ComputerCommand::Stop) && opts.once {
                                             stop_after_batch = true;
                                         }
                                         CommandResult::succeeded(&u.command_id, ts)
@@ -2516,15 +2542,24 @@ async fn run_session_supervisor(
                                 results.push(entry);
                             }
                             if !results.is_empty() {
-                                let ack = build_command_results(results).to_string();
+                                let held_modifiers = executor.lock().await.held_modifiers();
+                                let ack = build_command_results(results, &held_modifiers).to_string();
                                 peer.data_channel.send_text(ack).await?;
                             }
                             shared_video.force_seq.fetch_add(1, Ordering::SeqCst);
                             shared_video.notify.notify_waiters();
+                            if hangup_after_batch {
+                                tracing::info!("computer.hangup received; ending session gracefully");
+                                stop_reason.set("computer_hangup");
+                                exit_all = true;
+                                send_session_close = true;
+                                break 'bridge;
+                            }
                             if stop_after_batch {
                                 tracing::info!("computer.stop received (--once); exiting cleanly");
                                 stop_reason.set("computer_stop");
                                 exit_all = true;
+                                send_session_close = true;
                                 break 'bridge;
                             }
                             if had_updates {
@@ -2767,14 +2802,9 @@ async fn run_session_supervisor(
         if let Some(t) = stdin_task {
             t.abort();
         }
+        executor.lock().await.release_all_modifiers();
         if exit_all {
-            let flush_dc = async {
-                while peer.data_channel.buffered_amount().await > 0 {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            };
-            let _ = tokio::time::timeout(Duration::from_millis(500), flush_dc).await;
+            flush_data_channel_on_exit(&peer.data_channel, send_session_close).await;
         }
         close_peer_bounded(&peer.pc).await;
 
@@ -2833,6 +2863,39 @@ async fn run_session_supervisor(
 }
 
 pub(crate) const PEER_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const SESSION_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_millis(400);
+
+pub(crate) async fn flush_data_channel_on_exit(
+    dc: &webrtc::data_channel::RTCDataChannel,
+    send_close: bool,
+) {
+    use webrtc::data_channel::data_channel_state::RTCDataChannelState;
+
+    if send_close && dc.ready_state() != RTCDataChannelState::Open {
+        return;
+    }
+    let flush = async {
+        if send_close {
+            dc.send_text(build_session_close().to_string()).await?;
+        }
+        while dc.buffered_amount().await > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if send_close {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<(), webrtc::Error>(())
+    };
+    match tokio::time::timeout(SESSION_CLOSE_FLUSH_TIMEOUT, flush).await {
+        Ok(Ok(())) => {
+            if send_close {
+                tracing::debug!("sent session.close before peer teardown");
+            }
+        }
+        Ok(Err(e)) => tracing::debug!("session.close/flush failed: {e}"),
+        Err(_) => tracing::debug!("timed out flushing data channel on exit; continuing teardown"),
+    }
+}
 
 pub(crate) fn ice_failure_message() -> &'static str {
     "WebRTC connection failed (ICE/UDP unreachable): the Skydive HTTPS handshake succeeded, \
@@ -2868,17 +2931,20 @@ fn summarize_session(v: &serde_json::Value) -> String {
     format!("id={id} reasoning_effort={effort}")
 }
 
-fn command_type_name(cmd: &ComputerCommand) -> &'static str {
+fn command_type_name(cmd: &ComputerCommand) -> &str {
     match cmd {
         ComputerCommand::Move { .. } => "computer.move",
         ComputerCommand::Click { .. } => "computer.click",
         ComputerCommand::Drag { .. } => "computer.drag",
-        ComputerCommand::Release => "computer.release",
+        ComputerCommand::Release { .. } => "computer.release",
+        ComputerCommand::Hold { .. } => "computer.hold",
+        ComputerCommand::Hotkey { .. } => "computer.hotkey",
         ComputerCommand::Scroll { .. } => "computer.scroll",
         ComputerCommand::Sleep { .. } => "computer.sleep",
         ComputerCommand::Press { .. } => "computer.press",
         ComputerCommand::Text { .. } => "computer.text",
         ComputerCommand::Stop => "computer.stop",
+        ComputerCommand::Hangup => "computer.hangup",
         ComputerCommand::Wait => "computer.wait",
         ComputerCommand::Fling { .. } => "computer.fling",
         ComputerCommand::Pinch { .. } => "computer.pinch",
@@ -2886,6 +2952,7 @@ fn command_type_name(cmd: &ComputerCommand) -> &'static str {
         ComputerCommand::Gesture { .. } => "computer.gesture",
         ComputerCommand::LaunchApp { .. } => "computer.launch_app",
         ComputerCommand::TapText { .. } => "computer.tap_text",
+        ComputerCommand::Invalid { command_type, .. } => command_type.as_str(),
         ComputerCommand::Unknown => "computer.other",
     }
 }
@@ -3471,5 +3538,103 @@ mod tests {
         );
         assert!(!policy.allow_startup_h265_fallback());
         assert!(!policy.should_retry_as_h264(VideoCodec::H265, h265_answer));
+    }
+
+    #[tokio::test]
+    async fn session_close_flushes_on_open_channel_and_skips_closed_channel() {
+        use webrtc::api::interceptor_registry::register_default_interceptors;
+        use webrtc::api::APIBuilder;
+        use webrtc::interceptor::registry::Registry;
+        use webrtc::peer_connection::configuration::RTCConfiguration;
+
+        let (peer, offer_sdp) = create_peer_and_offer_with_codec(VideoCodec::H264)
+            .await
+            .unwrap();
+        // Unopened data channel must return immediately without blocking shutdown.
+        let t0 = Instant::now();
+        flush_data_channel_on_exit(&peer.data_channel, true).await;
+        assert!(t0.elapsed() < Duration::from_millis(100));
+
+        let mut m = crate::media::webrtc::configure_media_engine().unwrap();
+        let reg = register_default_interceptors(Registry::new(), &mut m).unwrap();
+        let api = APIBuilder::new()
+            .with_media_engine(m)
+            .with_interceptor_registry(reg)
+            .build();
+        let answer_pc = Arc::new(
+            api.new_peer_connection(RTCConfiguration::default())
+                .await
+                .unwrap(),
+        );
+        let (dc_tx, mut dc_rx) =
+            mpsc::unbounded_channel::<Arc<webrtc::data_channel::RTCDataChannel>>();
+        answer_pc.on_data_channel(Box::new(move |dc| {
+            let dc_tx = dc_tx.clone();
+            Box::pin(async move {
+                let _ = dc_tx.send(dc);
+            })
+        }));
+        answer_pc.on_track(Box::new(move |track, _, _| {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 1500];
+                while track.read(&mut buf).await.is_ok() {}
+            });
+            Box::pin(async move {})
+        }));
+        answer_pc
+            .set_remote_description(
+                webrtc::peer_connection::sdp::session_description::RTCSessionDescription::offer(
+                    offer_sdp,
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let answer = answer_pc.create_answer(None).await.unwrap();
+        let mut gather = answer_pc.gathering_complete_promise().await;
+        answer_pc.set_local_description(answer).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), gather.recv()).await;
+        let answer_sdp = answer_pc.local_description().await.unwrap().sdp;
+        peer.apply_answer_with_codec(&answer_sdp, VideoCodec::H264)
+            .await
+            .unwrap();
+
+        let remote_dc = tokio::time::timeout(Duration::from_secs(5), dc_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<serde_json::Value>();
+        remote_dc.on_message(Box::new(move |msg| {
+            let msg_tx = msg_tx.clone();
+            Box::pin(async move {
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&msg.data) {
+                    let _ = msg_tx.send(v);
+                }
+            })
+        }));
+        let (open_tx, open_rx) = tokio::sync::oneshot::channel::<()>();
+        let open_tx = std::sync::Mutex::new(Some(open_tx));
+        peer.data_channel.on_open(Box::new(move || {
+            if let Some(tx) = open_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            Box::pin(async move {})
+        }));
+        tokio::time::timeout(Duration::from_secs(5), open_rx)
+            .await
+            .expect("data channel did not open")
+            .unwrap();
+
+        flush_data_channel_on_exit(&peer.data_channel, true).await;
+        let received = tokio::time::timeout(Duration::from_secs(2), msg_rx.recv())
+            .await
+            .expect("session.close must arrive before peer close")
+            .unwrap();
+        assert_eq!(received["type"], "session.close");
+        assert!(received["event_id"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(received.get("reason").is_none());
+
+        close_peer_bounded(&peer.pc).await;
+        close_peer_bounded(&answer_pc).await;
     }
 }

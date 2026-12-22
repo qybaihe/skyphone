@@ -366,7 +366,11 @@ class OverlayService : Service() {
                 capturer?.nudgeFrame()
             }
             is RtcEvent.CommandBatch -> {
-                val work = if (healthGuard.canDispatchPhysical) {
+                val hasSessionTerminal = event.updates.any {
+                    val type = it.command.optString("type")
+                    type == "computer.hangup" || type == "computer.stop"
+                }
+                val work = if (healthGuard.canDispatchPhysical || hasSessionTerminal) {
                     CommandWork.Execute(event.updates, event.receivedAtMs)
                 } else {
                     CommandWork.Reject(event.updates, SessionHealthGuard.ACCESSIBILITY_NOT_CONNECTED)
@@ -399,13 +403,18 @@ class OverlayService : Service() {
             return
         }
         if (rtcClient !== rtc) return
-        if (rtc.sendCommandResults(batch.results)) {
+        if (rtc.sendCommandResults(batch.results, batch.heldModifiers)) {
             OverlayLog.i(
                 "Acked ${batch.results.size} results (batchAge=${SystemClock.elapsedRealtime() - receivedAtMs}ms, " +
                     "physical=${batch.physicalActions} totalActions=${ex.actionsExecuted.get()}, overlayIgnored=${ex.overlayClicksIgnored.get()})",
             )
         } else {
             OverlayLog.w("Failed to send ${batch.results.size} command results on DataChannel")
+        }
+        if (batch.hangupRequested) {
+            OverlayLog.i("Received computer.hangup from model; ending session gracefully")
+            stopSession("computer_hangup")
+            return
         }
         if (batch.stopRequested) {
             if (created && sampled && status == SessionStatus.EXECUTING) setStatus(SessionStatus.CONNECTED)
@@ -485,6 +494,9 @@ class OverlayService : Service() {
         watchdog?.cancel()
         watchdog = null
         runCatching { rtcClient?.setMuted(true, stopping = true) }
+        if (reason == "user_stop" || reason == "service_destroyed" || reason == "computer_hangup") {
+            runCatching { rtcClient?.sendSessionClose() }
+        }
         runCatching { mediaProjection?.stop() }
         mediaProjection = null
         stopCaptureOnly()

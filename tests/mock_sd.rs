@@ -98,6 +98,28 @@ async fn mock_sd_error_branches_and_header_contract() {
                 assert_eq!(body["session"]["type"], "skydive");
                 assert_eq!(body["session"]["computer"]["platform"], "macos");
                 assert_eq!(body["session"]["computer"]["reasoning_effort"], "low");
+                assert_eq!(
+                    body["session"]["computer"]["timing"],
+                    json!({
+                        "sleep_mode": "relative",
+                        "client_monotonic": true,
+                        "client_action_freshness": true
+                    })
+                );
+                assert_eq!(
+                    body["session"]["computer"]["command_extensions"],
+                    json!(["hangup"])
+                );
+                assert_eq!(
+                    body["session"]["computer"]["keyboard"],
+                    json!({"keys": [], "symbolic_hotkeys": []})
+                );
+                assert_eq!(
+                    body["session"]["computer"]["drawing"]["supported"],
+                    json!([])
+                );
+                let ctx = body["session"]["context"].as_str().unwrap_or_default();
+                assert!(ctx.contains("Android phone screen"), "context: {ctx}");
                 assert_eq!(body["transport"]["type"], "webrtc");
                 assert!(body["transport"]["sdp"].as_str().unwrap().contains("v=0"));
                 (
@@ -2135,4 +2157,395 @@ async fn ice_unreachable_candidates_fail_fast_with_readable_error_and_cleanup() 
         events.contains("kill_remote"),
         "missing remote kill: {events}"
     );
+}
+
+#[tokio::test]
+async fn hangup_and_modifier_hotkeys_over_mock_webrtc() {
+    let _serial = ENV_LOCK.lock().await;
+    let real_home = std::env::var("HOME").ok();
+    let tmp = tempfile::tempdir().unwrap();
+    let Some((adb, state_dir, _env)) = setup_awake_mock_env(tmp.path(), real_home.as_deref())
+    else {
+        eprintln!("skipping hangup/modifier test: no scrcpy-server binary cached");
+        return;
+    };
+    spawn_fake_scrcpy_server(&state_dir);
+
+    let seen_acks = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let app = Router::new().route(
+        "/realtime/sd",
+        post({
+            let seen_acks = Arc::clone(&seen_acks);
+            move |Json(body): Json<Value>| {
+                let seen_acks = Arc::clone(&seen_acks);
+                async move {
+                    assert_eq!(
+                        body["session"]["computer"]["command_extensions"],
+                        json!(["hangup"])
+                    );
+                    assert_eq!(
+                        body["session"]["computer"]["timing"],
+                        json!({
+                            "sleep_mode": "relative",
+                            "client_monotonic": true,
+                            "client_action_freshness": true
+                        })
+                    );
+                    assert_eq!(
+                        body["session"]["computer"]["keyboard"],
+                        json!({"keys": [], "symbolic_hotkeys": []})
+                    );
+                    assert_eq!(
+                        body["session"]["computer"]["drawing"]["supported"],
+                        json!([])
+                    );
+                    assert!(body["session"]["context"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("Android phone screen"));
+
+                    let offer = body["transport"]["sdp"].as_str().unwrap().to_owned();
+                    let mut m = skyphone::media::webrtc::configure_media_engine_for_codec(
+                        skyphone::scrcpy::VideoCodec::H264,
+                    )
+                    .unwrap();
+                    let mut reg = Registry::new();
+                    reg = register_default_interceptors(reg, &mut m).unwrap();
+                    let api = APIBuilder::new()
+                        .with_media_engine(m)
+                        .with_interceptor_registry(reg)
+                        .build();
+                    let pc = Arc::new(
+                        api.new_peer_connection(RTCConfiguration::default())
+                            .await
+                            .unwrap(),
+                    );
+                    let (dc_tx, mut dc_rx) = mpsc::unbounded_channel::<Arc<RTCDataChannel>>();
+                    pc.on_data_channel(Box::new(move |dc| {
+                        let dc_tx = dc_tx.clone();
+                        Box::pin(async move {
+                            let _ = dc_tx.send(dc);
+                        })
+                    }));
+                    pc.on_track(Box::new(move |track, _, _| {
+                        tokio::spawn(async move {
+                            let mut buf = vec![0u8; 1500];
+                            while track.read(&mut buf).await.is_ok() {}
+                        });
+                        Box::pin(async move {})
+                    }));
+                    pc.set_remote_description(
+                        webrtc::peer_connection::sdp::session_description::RTCSessionDescription::offer(offer).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                    let answer = pc.create_answer(None).await.unwrap();
+                    let mut gather = pc.gathering_complete_promise().await;
+                    pc.set_local_description(answer).await.unwrap();
+                    let _ = tokio::time::timeout(Duration::from_secs(3), gather.recv()).await;
+                    let sdp = pc.local_description().await.unwrap().sdp;
+                    tokio::spawn(async move {
+                        let Some(dc) = dc_rx.recv().await else { return };
+                        let (open_tx, mut open_rx) = mpsc::unbounded_channel::<()>();
+                        dc.on_open(Box::new(move || {
+                            let open_tx = open_tx.clone();
+                            Box::pin(async move {
+                                let _ = open_tx.send(());
+                            })
+                        }));
+                        let (ack_tx, mut ack_rx) = mpsc::unbounded_channel::<Value>();
+                        dc.on_message(Box::new(move |msg| {
+                            let ack_tx = ack_tx.clone();
+                            Box::pin(async move {
+                                if let Ok(v) = serde_json::from_slice::<Value>(&msg.data) {
+                                    if v["type"] == "computer.command.results" {
+                                        let _ = ack_tx.send(v);
+                                    }
+                                }
+                            })
+                        }));
+                        open_rx.recv().await;
+                        let _ = dc
+                            .send_text(json!({"type":"session.created","session":{"id":"s-hangup"}}).to_string())
+                            .await;
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        let batch1 = json!({
+                            "type": "computer.commands",
+                            "batch_seq": 1,
+                            "updates": [
+                                {"op":"ready","command_id":"hold_ctrl","command":{"type":"computer.hold","key":"ctrl"}},
+                                {"op":"ready","command_id":"select_all","command":{"type":"computer.hotkey","name":"select_all"}},
+                                {"op":"ready","command_id":"copy","command":{"type":"computer.hotkey","name":"copy"}}
+                            ]
+                        });
+                        let _ = dc.send_text(batch1.to_string()).await;
+                        if let Ok(Some(ack)) =
+                            tokio::time::timeout(Duration::from_secs(5), ack_rx.recv()).await
+                        {
+                            seen_acks.lock().await.push(ack);
+                        }
+                        let batch2 = json!({
+                            "type": "computer.commands",
+                            "batch_seq": 2,
+                            "updates": [
+                                {"op":"ready","command_id":"bad_chord","command":{"type":"computer.press","key":"f13"}},
+                                {"op":"ready","command_id":"release_ctrl","command":{"type":"computer.release","key":"ctrl"}},
+                                {"op":"ready","command_id":"redo","command":{"type":"computer.hotkey","name":"redo"}},
+                                {"op":"ready","command_id":"bad_key","command":{"type":"computer.press","key":"unknown_key"}},
+                                {"op":"ready","command_id":"hangup","command":{"type":"computer.hangup"}},
+                                {"op":"ready","command_id":"after_hangup","command":{"type":"computer.click","x":100,"y":100}}
+                            ]
+                        });
+                        let _ = dc.send_text(batch2.to_string()).await;
+                        if let Ok(Some(ack)) =
+                            tokio::time::timeout(Duration::from_secs(5), ack_rx.recv()).await
+                        {
+                            seen_acks.lock().await.push(ack);
+                        }
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        let _ = pc.close().await;
+                    });
+                    (
+                        StatusCode::CREATED,
+                        Json(json!({"session":{"id":"s-hangup"},"transport":{"sdp":sdp}})),
+                    )
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sd_url = format!("http://{}/realtime/sd", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let auth_file = tmp.path().join("auth.json");
+    save_credentials(&auth_file, &test_creds()).unwrap();
+    let summary = tokio::time::timeout(
+        Duration::from_secs(12),
+        run_session(SessionOptions {
+            text: Some("edit text".to_owned()),
+            // Unlike computer.stop, hangup must end the session even when once=false.
+            once: false,
+            max_duration: Some(10.0),
+            reconnect_policy: skyphone::reconnect::ReconnectPolicy::Always,
+            max_retries: 2,
+            adaptive_bitrate: false,
+            ..SessionOptions::for_device(
+                adb,
+                "fake-serial",
+                ScrcpyConfig::default(),
+                auth_file,
+                sd_url,
+            )
+        }),
+    )
+    .await
+    .expect("hangup test timed out")
+    .expect("hangup session must exit cleanly without error");
+
+    assert_eq!(summary.stop_reason, "computer_hangup");
+    let acks = seen_acks.lock().await;
+    assert_eq!(acks.len(), 2, "expected two batch acks: {acks:?}");
+    assert_eq!(acks[0]["held_modifiers"], json!(["ctrl"]));
+    for r in acks[0]["results"].as_array().unwrap() {
+        assert_eq!(r["status"], "succeeded", "{r}");
+        assert!(r.get("held_modifiers").is_none());
+    }
+    assert_eq!(acks[1]["held_modifiers"], json!([]));
+    let r2 = acks[1]["results"].as_array().unwrap();
+    let by_id = |id: &str| r2.iter().find(|r| r["command_id"] == id).unwrap();
+    assert_eq!(by_id("bad_chord")["status"], "failed");
+    assert_eq!(by_id("bad_chord")["code"], "unsupported_hotkey");
+    assert_eq!(by_id("release_ctrl")["status"], "succeeded");
+    assert_eq!(by_id("redo")["status"], "succeeded");
+    assert_eq!(by_id("bad_key")["status"], "failed");
+    assert_eq!(by_id("bad_key")["code"], "unsupported_key");
+    assert_eq!(by_id("hangup")["status"], "succeeded");
+    assert_eq!(by_id("after_hangup")["status"], "failed");
+    assert_eq!(by_id("after_hangup")["code"], "session_hung_up");
+    drop(acks);
+
+    let mut ctrl_bytes = Vec::new();
+    for _ in 0..20 {
+        if let Ok(b) = std::fs::read(state_dir.join("control.bin")) {
+            if b.len() >= 84 {
+                ctrl_bytes = b;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    use skyphone::scrcpy::control::{
+        encode_key_with_meta, KeyAction, KEYCODE_A, KEYCODE_C, KEYCODE_Z, META_CTRL_ON,
+        META_SHIFT_ON,
+    };
+    let mut expected = Vec::new();
+    for (kc, meta) in [
+        (KEYCODE_A, META_CTRL_ON),
+        (KEYCODE_C, META_CTRL_ON),
+        (KEYCODE_Z, META_CTRL_ON | META_SHIFT_ON),
+    ] {
+        expected.extend_from_slice(&encode_key_with_meta(KeyAction::Down, kc, meta));
+        expected.extend_from_slice(&encode_key_with_meta(KeyAction::Up, kc, meta));
+    }
+    assert!(
+        ctrl_bytes
+            .windows(expected.len())
+            .any(|w| w == expected.as_slice()),
+        "missing exact ctrl+a / ctrl+c / ctrl+shift+z key packets in {} bytes",
+        ctrl_bytes.len()
+    );
+    assert!(
+        !ctrl_bytes.windows(32).any(|w| w[0] == 2),
+        "post-hangup click must not inject touch packets"
+    );
+}
+
+#[tokio::test]
+async fn user_stop_sends_session_close_before_peer_close() {
+    let _serial = ENV_LOCK.lock().await;
+    let real_home = std::env::var("HOME").ok();
+    let tmp = tempfile::tempdir().unwrap();
+    let Some((adb, state_dir, _env)) = setup_awake_mock_env(tmp.path(), real_home.as_deref())
+    else {
+        eprintln!("skipping session.close test: no scrcpy-server binary cached");
+        return;
+    };
+    spawn_fake_scrcpy_server(&state_dir);
+
+    let close_events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (created_tx, created_rx) = tokio::sync::oneshot::channel::<()>();
+    let created_tx = Arc::new(Mutex::new(Some(created_tx)));
+    let app = Router::new().route(
+        "/realtime/sd",
+        post({
+            let close_events = Arc::clone(&close_events);
+            let created_tx = Arc::clone(&created_tx);
+            move |Json(body): Json<Value>| {
+                let close_events = Arc::clone(&close_events);
+                let created_tx = Arc::clone(&created_tx);
+                async move {
+                    let offer = body["transport"]["sdp"].as_str().unwrap().to_owned();
+                    let mut m = skyphone::media::webrtc::configure_media_engine_for_codec(
+                        skyphone::scrcpy::VideoCodec::H264,
+                    )
+                    .unwrap();
+                    let mut reg = Registry::new();
+                    reg = register_default_interceptors(reg, &mut m).unwrap();
+                    let api = APIBuilder::new()
+                        .with_media_engine(m)
+                        .with_interceptor_registry(reg)
+                        .build();
+                    let pc = Arc::new(
+                        api.new_peer_connection(RTCConfiguration::default())
+                            .await
+                            .unwrap(),
+                    );
+                    let (dc_tx, mut dc_rx) = mpsc::unbounded_channel::<Arc<RTCDataChannel>>();
+                    pc.on_data_channel(Box::new(move |dc| {
+                        let dc_tx = dc_tx.clone();
+                        Box::pin(async move {
+                            let _ = dc_tx.send(dc);
+                        })
+                    }));
+                    pc.on_track(Box::new(move |track, _, _| {
+                        tokio::spawn(async move {
+                            let mut buf = vec![0u8; 1500];
+                            while track.read(&mut buf).await.is_ok() {}
+                        });
+                        Box::pin(async move {})
+                    }));
+                    pc.set_remote_description(
+                        webrtc::peer_connection::sdp::session_description::RTCSessionDescription::offer(offer).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                    let answer = pc.create_answer(None).await.unwrap();
+                    let mut gather = pc.gathering_complete_promise().await;
+                    pc.set_local_description(answer).await.unwrap();
+                    let _ = tokio::time::timeout(Duration::from_secs(3), gather.recv()).await;
+                    let sdp = pc.local_description().await.unwrap().sdp;
+                    tokio::spawn(async move {
+                        let Some(dc) = dc_rx.recv().await else { return };
+                        let (open_tx, mut open_rx) = mpsc::unbounded_channel::<()>();
+                        dc.on_open(Box::new(move || {
+                            let open_tx = open_tx.clone();
+                            Box::pin(async move {
+                                let _ = open_tx.send(());
+                            })
+                        }));
+                        dc.on_message(Box::new(move |msg| {
+                            let close_events = Arc::clone(&close_events);
+                            Box::pin(async move {
+                                if let Ok(v) = serde_json::from_slice::<Value>(&msg.data) {
+                                    if v["type"] == "session.close" {
+                                        close_events.lock().await.push(v);
+                                    }
+                                }
+                            })
+                        }));
+                        open_rx.recv().await;
+                        let _ = dc
+                            .send_text(json!({"type":"session.created","session":{"id":"s-close"}}).to_string())
+                            .await;
+                        if let Some(tx) = created_tx.lock().await.take() {
+                            let _ = tx.send(());
+                        }
+                        tokio::time::sleep(Duration::from_millis(2500)).await;
+                        let _ = pc.close().await;
+                    });
+                    (
+                        StatusCode::CREATED,
+                        Json(json!({"session":{"id":"s-close"},"transport":{"sdp":sdp}})),
+                    )
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sd_url = format!("http://{}/realtime/sd", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let auth_file = tmp.path().join("auth.json");
+    save_credentials(&auth_file, &test_creds()).unwrap();
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let session_task = tokio::spawn(run_session(SessionOptions {
+        text: Some("stay on home screen".to_owned()),
+        once: false,
+        max_duration: Some(20.0),
+        stop_rx: Some(stop_rx),
+        adaptive_bitrate: false,
+        ..SessionOptions::for_device(
+            adb,
+            "fake-serial",
+            ScrcpyConfig::default(),
+            auth_file,
+            sd_url,
+        )
+    }));
+
+    tokio::time::timeout(Duration::from_secs(6), created_rx)
+        .await
+        .expect("session.created not received")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let stop_at = std::time::Instant::now();
+    stop_tx.send_replace(true);
+    let summary = tokio::time::timeout(Duration::from_secs(4), session_task)
+        .await
+        .expect("user stop must finish promptly")
+        .unwrap()
+        .expect("user stop must not error");
+    assert!(
+        stop_at.elapsed() < Duration::from_secs(4),
+        "session.close must be bounded and non-blocking: {:?}",
+        stop_at.elapsed()
+    );
+    assert_eq!(summary.stop_reason, "stopped");
+    let closes = close_events.lock().await;
+    assert_eq!(closes.len(), 1, "expected one session.close: {closes:?}");
+    assert_eq!(closes[0]["type"], "session.close");
+    assert!(closes[0]["event_id"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
+    assert!(closes[0].get("reason").is_none());
 }

@@ -22,6 +22,17 @@ object SkydiveApi {
     const val DEFAULT_MODEL = "sd-fast"
     const val ULTRAFAST_MODEL = "sd-ultrafast"
     const val USER_AGENT = "skyphone/0.1.0-android-overlay"
+    const val ANDROID_SESSION_CONTEXT =
+        "You are controlling an Android phone screen (computer.platform only describes the host bridge, " +
+            "not the phone OS). Coordinates are in video-frame pixels.\n" +
+            "- Left click = tap, right click = long-press, drag = swipe, scroll wheel = swipe.\n" +
+            "- Esc = Android Back; Home = Android Home screen.\n" +
+            "- There is no macOS menu bar, Dock, or window close/minimize buttons.\n" +
+            "- Do not use OS-level shortcuts (e.g. Cmd/Ctrl+C/V/A); use symbolic hotkeys " +
+            "(select_all, copy, paste, undo, redo) or type text directly with computer.text.\n" +
+            "- After each action, wait for the screen to change before deciding the next step.\n" +
+            "- Ignore the status bar, navigation bar, and any floating overlay bubble; never tap the bubble.\n" +
+            "- Use computer.hangup only when the user asks to end the session."
 
     fun resolveModel(speedTier: String?, modelOverride: String? = null): String {
         val overrideSlug = modelOverride?.trim().orEmpty()
@@ -72,12 +83,26 @@ object SkydiveApi {
         val computer = JSONObject()
             .put("platform", "macos")
             .put("reasoning_effort", reasoningEffort)
+            .put("command_extensions", JSONArray().put("hangup"))
             .put("drawing", JSONObject().put("supported", JSONArray()))
             .put("previews", JSONArray())
-            .put("timing", JSONObject().put("client_action_freshness", 1))
+            .put(
+                "timing",
+                JSONObject()
+                    .put("sleep_mode", "relative")
+                    .put("client_monotonic", true)
+                    .put("client_action_freshness", true),
+            )
+            .put(
+                "keyboard",
+                JSONObject()
+                    .put("keys", JSONArray())
+                    .put("symbolic_hotkeys", JSONArray()),
+            )
         val session = JSONObject()
             .put("type", "skydive")
             .put("model", model)
+            .put("context", ANDROID_SESSION_CONTEXT)
             .put("computer", computer)
         val transport = JSONObject()
             .put("type", "webrtc")

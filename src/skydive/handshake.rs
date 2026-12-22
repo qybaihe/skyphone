@@ -11,11 +11,32 @@ pub const SKYDIVE_USER_AGENT: &str = concat!("skyphone/", env!("CARGO_PKG_VERSIO
 pub const DEFAULT_MODEL: &str = "sd-fast";
 pub const ULTRAFAST_MODEL: &str = "sd-ultrafast";
 
+pub const ANDROID_SESSION_CONTEXT: &str = concat!(
+    "You are controlling an Android phone screen (computer.platform only describes the host bridge, ",
+    "not the phone OS). Coordinates are in video-frame pixels.\n",
+    "- Left click = tap, right click = long-press, drag = swipe, scroll wheel = swipe.\n",
+    "- Esc = Android Back; Home = Android Home screen.\n",
+    "- There is no macOS menu bar, Dock, or window close/minimize buttons.\n",
+    "- Do not use OS-level shortcuts (e.g. Cmd/Ctrl+C/V/A); use symbolic hotkeys ",
+    "(select_all, copy, paste, undo, redo) or type text directly with computer.text.\n",
+    "- After each action, wait for the screen to change before deciding the next step.\n",
+    "- Ignore the status bar, navigation bar, and any floating overlay bubble; never tap the bubble.\n",
+    "- Use computer.hangup only when the user asks to end the session."
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TargetDevice {
+    #[default]
+    Android,
+    Ios,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionConfig {
     pub platform: String,
     pub reasoning_effort: String,
     pub model: Option<String>,
+    pub target: TargetDevice,
 }
 
 pub fn is_valid_model_slug(slug: &str) -> bool {
@@ -69,6 +90,7 @@ pub fn build_handshake_body(offer_sdp: &str, platform: &str, reasoning_effort: &
             platform: platform.to_owned(),
             reasoning_effort: reasoning_effort.to_owned(),
             model: None,
+            target: TargetDevice::Android,
         },
     )
 }
@@ -84,11 +106,23 @@ pub fn build_handshake_body_with_config(offer_sdp: &str, config: &SessionConfig)
         "computer": {
             "platform": platform,
             "reasoning_effort": config.reasoning_effort,
+            "command_extensions": ["hangup"],
             "drawing": {"supported": []},
             "previews": [],
-            "timing": {"client_action_freshness": 1}
+            "timing": {
+                "sleep_mode": "relative",
+                "client_monotonic": true,
+                "client_action_freshness": true
+            },
+            "keyboard": {
+                "keys": [],
+                "symbolic_hotkeys": []
+            }
         }
     });
+    if config.target == TargetDevice::Android {
+        session["context"] = json!(ANDROID_SESSION_CONTEXT);
+    }
     if let Some(model) = config
         .model
         .as_deref()
@@ -123,6 +157,7 @@ pub async fn create_session(
             platform: platform.to_owned(),
             reasoning_effort: reasoning_effort.to_owned(),
             model: None,
+            target: TargetDevice::Android,
         },
     )
     .await
@@ -189,21 +224,76 @@ mod tests {
             json!({
                 "session": {
                     "type": "skydive",
+                    "context": ANDROID_SESSION_CONTEXT,
                     "computer": {
                         "platform": "macos",
                         "reasoning_effort": "low",
+                        "command_extensions": ["hangup"],
                         "drawing": {"supported": []},
                         "previews": [],
-                        "timing": {"client_action_freshness": 1}
+                        "timing": {
+                            "sleep_mode": "relative",
+                            "client_monotonic": true,
+                            "client_action_freshness": true
+                        },
+                        "keyboard": {"keys": [], "symbolic_hotkeys": []}
                     }
                 },
                 "transport": {"type": "webrtc", "sdp": "v=0\r\n"}
             })
         );
+        assert!(body["session"]["computer"]["timing"]["client_action_freshness"].is_boolean());
+        assert_eq!(
+            body["session"]["computer"]["drawing"]["supported"],
+            json!([])
+        );
+        let ctx = body["session"]["context"].as_str().unwrap();
+        for needle in [
+            "Android phone screen",
+            "Left click = tap",
+            "right click = long-press",
+            "Esc = Android Back",
+            "Home = Android Home",
+            "no macOS menu bar",
+            "symbolic hotkeys",
+            "wait for the screen to change",
+            "status bar, navigation bar",
+            "floating overlay bubble",
+            "video-frame pixels",
+        ] {
+            assert!(ctx.contains(needle), "context missing {needle:?}: {ctx}");
+        }
+
         let win = build_handshake_body("v=0\r\n", "windows", "medium");
         assert_eq!(win["session"]["computer"]["platform"], "windows");
         let android_coerced = build_handshake_body("v=0\r\n", "android", "low");
         assert_eq!(android_coerced["session"]["computer"]["platform"], "macos");
+    }
+
+    #[test]
+    fn ios_target_omits_android_session_context() {
+        let body = build_handshake_body_with_config(
+            "v=0\r\n",
+            &SessionConfig {
+                platform: "macos".to_owned(),
+                reasoning_effort: "low".to_owned(),
+                model: Some(DEFAULT_MODEL.to_owned()),
+                target: TargetDevice::Ios,
+            },
+        );
+        assert!(body["session"].get("context").is_none());
+        assert_eq!(
+            body["session"]["computer"]["timing"],
+            json!({
+                "sleep_mode": "relative",
+                "client_monotonic": true,
+                "client_action_freshness": true
+            })
+        );
+        assert_eq!(
+            body["session"]["computer"]["command_extensions"],
+            json!(["hangup"])
+        );
     }
 
     #[test]
@@ -222,6 +312,7 @@ mod tests {
                 platform: "macos".to_owned(),
                 reasoning_effort: "low".to_owned(),
                 model: None,
+                target: TargetDevice::Android,
             },
         );
         assert!(without_model["session"].get("model").is_none());
@@ -232,6 +323,7 @@ mod tests {
                 platform: "macos".to_owned(),
                 reasoning_effort: "low".to_owned(),
                 model: Some("  ".to_owned()),
+                target: TargetDevice::Android,
             },
         );
         assert!(blank["session"].get("model").is_none());
@@ -248,6 +340,7 @@ mod tests {
                     platform: "macos".to_owned(),
                     reasoning_effort: "low".to_owned(),
                     model: Some(format!("  {slug}  ")),
+                    target: TargetDevice::Android,
                 },
             );
             assert_eq!(body["session"]["model"], json!(slug));

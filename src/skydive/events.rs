@@ -34,7 +34,25 @@ pub enum ComputerCommand {
         y: Option<Coord>,
     },
     #[serde(rename = "computer.release")]
-    Release,
+    Release {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        button: Option<String>,
+    },
+    #[serde(rename = "computer.hold")]
+    Hold {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        button: Option<String>,
+        #[serde(default)]
+        x: Option<Coord>,
+        #[serde(default)]
+        y: Option<Coord>,
+    },
+    #[serde(rename = "computer.hotkey")]
+    Hotkey { name: String },
     #[serde(rename = "computer.scroll")]
     Scroll {
         #[serde(default)]
@@ -57,11 +75,19 @@ pub enum ComputerCommand {
         key: Option<String>,
         #[serde(default)]
         name: Option<String>,
+        #[serde(default)]
+        character: Option<String>,
     },
     #[serde(rename = "computer.text", alias = "computer.type")]
     Text { text: String },
     #[serde(rename = "computer.stop")]
     Stop,
+    #[serde(rename = "computer.hangup")]
+    Hangup,
+    Invalid {
+        command_type: String,
+        reason: String,
+    },
     #[serde(rename = "computer.wait")]
     Wait,
     #[serde(rename = "computer.fling")]
@@ -146,7 +172,47 @@ impl ComputerCommand {
                 x: parse_opt_coord(&v, "x")?,
                 y: parse_opt_coord(&v, "y")?,
             }),
-            "computer.release" => Ok(Self::Release),
+            "computer.release" => {
+                if has_non_null(&v, "character") {
+                    return Ok(Self::invalid(kind, "ambiguous_key_change"));
+                }
+                Ok(Self::Release {
+                    key: opt_str(&v, "key"),
+                    button: opt_str(&v, "button"),
+                })
+            }
+            "computer.hold" => {
+                if has_non_null(&v, "character")
+                    || (has_non_null(&v, "key") && has_non_null(&v, "button"))
+                {
+                    return Ok(Self::invalid(kind, "ambiguous_key_change"));
+                }
+                Ok(Self::Hold {
+                    key: opt_str(&v, "key"),
+                    button: opt_str(&v, "button"),
+                    x: parse_opt_coord(&v, "x")?,
+                    y: parse_opt_coord(&v, "y")?,
+                })
+            }
+            "computer.hotkey" => {
+                if has_non_null(&v, "key")
+                    || has_non_null(&v, "character")
+                    || has_non_null(&v, "button")
+                {
+                    return Ok(Self::invalid(kind, "ambiguous_key_command"));
+                }
+                let name = opt_str(&v, "name").or_else(|| {
+                    v.get("keys")
+                        .and_then(|k| k.as_array())
+                        .filter(|arr| arr.len() == 1)
+                        .and_then(|arr| arr[0].as_str())
+                        .map(str::to_owned)
+                });
+                match name {
+                    Some(name) if !name.trim().is_empty() => Ok(Self::Hotkey { name }),
+                    _ => Ok(Self::invalid(kind, "unsupported_hotkey")),
+                }
+            }
             "computer.scroll" => Ok(Self::Scroll {
                 dx: parse_opt_coord(&v, "dx")?,
                 dy: parse_opt_coord(&v, "dy")?,
@@ -156,10 +222,19 @@ impl ComputerCommand {
             "computer.sleep" => Ok(Self::Sleep {
                 ms: v.get("ms").and_then(|m| m.as_f64()),
             }),
-            "computer.press" | "computer.key" => Ok(Self::Press {
-                key: v.get("key").and_then(|k| k.as_str()).map(str::to_owned),
-                name: v.get("name").and_then(|k| k.as_str()).map(str::to_owned),
-            }),
+            "computer.press" | "computer.key" => {
+                if has_non_null(&v, "button")
+                    || (has_non_null(&v, "character")
+                        && (has_non_null(&v, "key") || has_non_null(&v, "name")))
+                {
+                    return Ok(Self::invalid(kind, "ambiguous_key_command"));
+                }
+                Ok(Self::Press {
+                    key: opt_str(&v, "key"),
+                    name: opt_str(&v, "name"),
+                    character: opt_str(&v, "character"),
+                })
+            }
             "computer.text" | "computer.type" => Ok(Self::Text {
                 text: v
                     .get("text")
@@ -168,6 +243,7 @@ impl ComputerCommand {
                     .to_owned(),
             }),
             "computer.stop" => Ok(Self::Stop),
+            "computer.hangup" => Ok(Self::Hangup),
             "computer.wait" => Ok(Self::Wait),
             "computer.fling" => Ok(Self::Fling {
                 x: parse_opt_coord(&v, "x")?,
@@ -228,6 +304,21 @@ impl ComputerCommand {
         }
         .map_err(|e: String| format!("{kind}: {e}"))
     }
+
+    fn invalid(command_type: &str, reason: &str) -> Self {
+        Self::Invalid {
+            command_type: command_type.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+}
+
+fn has_non_null(v: &Value, key: &str) -> bool {
+    v.get(key).is_some_and(|val| !val.is_null())
+}
+
+fn opt_str(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(|val| val.as_str()).map(str::to_owned)
 }
 
 impl Coord {
@@ -289,7 +380,14 @@ pub fn summarize_command(cmd: &ComputerCommand) -> String {
         ComputerCommand::Drag { x, y } => {
             format!("x={} y={}", fmt_opt_coord(x), fmt_opt_coord(y))
         }
-        ComputerCommand::Release => String::new(),
+        ComputerCommand::Release { key, button } => match (key.as_deref(), button.as_deref()) {
+            (None, None) => String::new(),
+            (k, b) => format!("key={}", k.or(b).unwrap_or("")),
+        },
+        ComputerCommand::Hold { key, button, .. } => {
+            format!("key={}", key.as_deref().or(button.as_deref()).unwrap_or(""))
+        }
+        ComputerCommand::Hotkey { name } => format!("name={name}"),
         ComputerCommand::Scroll { dx, dy, x, y } => format!(
             "dx={} dy={} x={} y={}",
             fmt_opt_coord(dx),
@@ -298,16 +396,28 @@ pub fn summarize_command(cmd: &ComputerCommand) -> String {
             fmt_opt_coord(y)
         ),
         ComputerCommand::Sleep { ms } => format!("ms={}", ms.unwrap_or(0.0)),
-        ComputerCommand::Press { key, name } => {
-            format!("key={}", key.as_deref().or(name.as_deref()).unwrap_or(""))
-        }
+        ComputerCommand::Press {
+            key,
+            name,
+            character,
+        } => format!(
+            "key={}",
+            key.as_deref()
+                .or(character.as_deref())
+                .or(name.as_deref())
+                .unwrap_or("")
+        ),
         ComputerCommand::Text { text } => format!(
             "chars={} bytes={} ascii={}",
             text.chars().count(),
             text.len(),
             text.is_ascii()
         ),
-        ComputerCommand::Stop | ComputerCommand::Wait => String::new(),
+        ComputerCommand::Stop | ComputerCommand::Hangup | ComputerCommand::Wait => String::new(),
+        ComputerCommand::Invalid {
+            command_type,
+            reason,
+        } => format!("type={command_type} reason={reason}"),
         ComputerCommand::Fling {
             x,
             y,
@@ -480,12 +590,20 @@ pub fn build_input_text_append(text: &str) -> Value {
     })
 }
 
-/// The only verified zero-error acknowledgement format: `results` array + f64 `timestamp`.
-pub fn build_command_results(results: Vec<CommandResult>) -> Value {
+/// Acknowledgement format: `results` array + f64 `timestamp` + top-level `held_modifiers`.
+pub fn build_command_results(results: Vec<CommandResult>, held_modifiers: &[String]) -> Value {
     json!({
         "type": "computer.command.results",
         "event_id": Uuid::new_v4().to_string(),
-        "results": results
+        "results": results,
+        "held_modifiers": held_modifiers
+    })
+}
+
+pub fn build_session_close() -> Value {
+    json!({
+        "type": "session.close",
+        "event_id": Uuid::new_v4().to_string()
     })
 }
 
@@ -578,14 +696,16 @@ mod tests {
             updates[8].command,
             ComputerCommand::Press {
                 key: Some("enter".into()),
-                name: None
+                name: None,
+                character: None,
             }
         );
         assert_eq!(
             updates[9].command,
             ComputerCommand::Press {
                 key: None,
-                name: Some("home".into())
+                name: Some("home".into()),
+                character: None,
             }
         );
         assert_eq!(
@@ -648,10 +768,13 @@ mod tests {
 
     #[test]
     fn command_results_schema_has_timestamp_and_no_forbidden_keys() {
-        let ack = build_command_results(vec![
-            CommandResult::succeeded("cmd_ok", 1_797_753_409_734.4),
-            CommandResult::failed("cmd_bad", 1_797_753_409_800.0, "io_error"),
-        ]);
+        let ack = build_command_results(
+            vec![
+                CommandResult::succeeded("cmd_ok", 1_797_753_409_734.4),
+                CommandResult::failed("cmd_bad", 1_797_753_409_800.0, "io_error"),
+            ],
+            &[],
+        );
         let s = serde_json::to_string(&ack).unwrap();
         assert!(
             !s.contains("timestamp_ms"),
@@ -663,6 +786,7 @@ mod tests {
         );
         assert_eq!(ack["type"], "computer.command.results");
         assert!(ack["event_id"].as_str().is_some_and(|v| !v.is_empty()));
+        assert_eq!(ack["held_modifiers"], json!([]));
         let results = ack["results"].as_array().unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0]["command_id"], "cmd_ok");
@@ -670,8 +794,100 @@ mod tests {
         assert!(results[0]["timestamp"].is_f64() || results[0]["timestamp"].is_number());
         assert!(results[0].get("timestamp_ms").is_none());
         assert!(results[0].get("code").is_none());
+        assert!(results[0].get("held_modifiers").is_none());
         assert_eq!(results[1]["status"], "failed");
         assert_eq!(results[1]["code"], "io_error");
+
+        let held = build_command_results(
+            vec![CommandResult::succeeded("cmd_hold", 1_797_753_409_900.0)],
+            &["ctrl".to_owned(), "shift".to_owned()],
+        );
+        assert_eq!(held["held_modifiers"], json!(["ctrl", "shift"]));
+    }
+
+    #[test]
+    fn parses_hold_release_hotkey_and_hangup_with_ambiguity_checks() {
+        let raw = json!({
+            "type": "computer.commands",
+            "batch_seq": 4,
+            "updates": [
+                {"op":"ready","command_id":"h1","command":{"type":"computer.hold","key":"LEFT_CTRL"}},
+                {"op":"ready","command_id":"k1","command":{"type":"computer.hotkey","name":"select_all"}},
+                {"op":"ready","command_id":"k2","command":{"type":"computer.hotkey","keys":["copy"]}},
+                {"op":"ready","command_id":"p1","command":{"type":"computer.press","character":"a"}},
+                {"op":"ready","command_id":"r1","command":{"type":"computer.release","key":"ctrl"}},
+                {"op":"ready","command_id":"r2","command":{"type":"computer.release"}},
+                {"op":"ready","command_id":"bad1","command":{"type":"computer.hold","key":"ctrl","button":"left"}},
+                {"op":"ready","command_id":"bad2","command":{"type":"computer.hotkey","name":"copy","key":"c"}},
+                {"op":"ready","command_id":"bye","command":{"type":"computer.hangup"}}
+            ]
+        });
+        let ServerEvent::ComputerCommands { updates, .. } = ServerEvent::from_value(raw) else {
+            panic!("expected ComputerCommands");
+        };
+        assert_eq!(updates.len(), 9);
+        assert_eq!(
+            updates[0].command,
+            ComputerCommand::Hold {
+                key: Some("LEFT_CTRL".into()),
+                button: None,
+                x: None,
+                y: None,
+            }
+        );
+        assert_eq!(
+            updates[1].command,
+            ComputerCommand::Hotkey {
+                name: "select_all".into()
+            }
+        );
+        assert_eq!(
+            updates[2].command,
+            ComputerCommand::Hotkey {
+                name: "copy".into()
+            }
+        );
+        assert_eq!(
+            updates[3].command,
+            ComputerCommand::Press {
+                key: None,
+                name: None,
+                character: Some("a".into()),
+            }
+        );
+        assert_eq!(
+            updates[4].command,
+            ComputerCommand::Release {
+                key: Some("ctrl".into()),
+                button: None,
+            }
+        );
+        assert_eq!(
+            updates[5].command,
+            ComputerCommand::Release {
+                key: None,
+                button: None,
+            }
+        );
+        assert!(matches!(
+            &updates[6].command,
+            ComputerCommand::Invalid { reason, .. } if reason == "ambiguous_key_change"
+        ));
+        assert!(matches!(
+            &updates[7].command,
+            ComputerCommand::Invalid { reason, .. } if reason == "ambiguous_key_command"
+        ));
+        assert_eq!(updates[8].command, ComputerCommand::Hangup);
+        assert_eq!(summarize_command(&updates[1].command), "name=select_all");
+    }
+
+    #[test]
+    fn session_close_event_matches_wire_contract() {
+        let close = build_session_close();
+        assert_eq!(close["type"], "session.close");
+        assert!(Uuid::parse_str(close["event_id"].as_str().unwrap()).is_ok());
+        assert_eq!(close.as_object().unwrap().len(), 2);
+        assert!(close.get("reason").is_none());
     }
 
     #[test]

@@ -21,7 +21,7 @@ use crate::scrcpy::VideoCodec;
 use crate::skydive::events::{
     build_command_results, build_input_text_append, unix_millis_f64, CommandResult, ServerEvent,
 };
-use crate::skydive::handshake::{create_session_with_config, SessionConfig};
+use crate::skydive::handshake::{create_session_with_config, SessionConfig, TargetDevice};
 use crate::skydive::{ActionLogEntry, SessionSummary};
 
 use super::actions::IosActionExecutor;
@@ -675,6 +675,7 @@ async fn run_ios_bridge(
             platform: opts.platform.clone(),
             reasoning_effort: opts.reasoning.clone(),
             model: Some(session_model.clone()),
+            target: TargetDevice::Ios,
         },
     )
     .await
@@ -957,12 +958,17 @@ async fn run_ios_bridge(
                         }
                         let mut results = Vec::with_capacity(updates.len());
                         let mut stop_after_batch = false;
+                        let mut hangup_after_batch = false;
                         if let Ok(latest_geo) = wda.screen_metrics().await {
                             let mut ex = executor.lock().await;
                             ex.set_screen(latest_geo);
                         }
                         for u in updates {
                             let ts = unix_millis_f64();
+                            if hangup_after_batch {
+                                results.push(CommandResult::failed(&u.command_id, ts, "session_hung_up"));
+                                continue;
+                            }
                             let outcome = {
                                 let mut ex = executor.lock().await;
                                 ex.execute(&u.command).await
@@ -970,7 +976,9 @@ async fn run_ios_bridge(
                             let entry = match outcome {
                                 Ok(()) => {
                                     actions_executed.fetch_add(1, Ordering::SeqCst);
-                                    if matches!(u.command, crate::skydive::events::ComputerCommand::Stop)
+                                    if matches!(u.command, crate::skydive::events::ComputerCommand::Hangup) {
+                                        hangup_after_batch = true;
+                                    } else if matches!(u.command, crate::skydive::events::ComputerCommand::Stop)
                                         && opts.once
                                     {
                                         stop_after_batch = true;
@@ -1000,11 +1008,14 @@ async fn run_ios_bridge(
                         }
                         if !results.is_empty() {
                             peer.data_channel
-                                .send_text(build_command_results(results).to_string())
+                                .send_text(build_command_results(results, &[]).to_string())
                                 .await?;
                         }
                         shared.force_seq.fetch_add(1, Ordering::SeqCst);
                         shared.notify.notify_waiters();
+                        if hangup_after_batch {
+                            break 'bridge "computer_hangup".to_owned();
+                        }
                         if stop_after_batch {
                             tokio::time::sleep(Duration::from_millis(150)).await;
                             break 'bridge "computer_stop".to_owned();

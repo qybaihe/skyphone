@@ -233,11 +233,74 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         } ?: if (ic != null) InputStatus.UNHANDLED else InputStatus.NO_INPUT_TARGET
     }
 
+    override fun performHotkey(chord: String): String {
+        val ic = runCatching { inputMethod?.currentInputConnection }.getOrNull()
+        val root = rootInActiveWindow
+        val target = root?.let(::resolveKeyTarget)
+        try {
+            if (target != null && (!target.isEditable || !target.isEnabled || !target.isVisibleToUser || target.isPassword)) {
+                return InputStatus.UNHANDLED
+            }
+            if (ic == null && target == null) return InputStatus.NO_INPUT_TARGET
+            when (chord) {
+                "ctrl+a" -> {
+                    if (ic != null && runCatching { ic.performContextMenuAction(android.R.id.selectAll); true }.getOrDefault(false)) {
+                        return InputStatus.IME_CONTEXT_MENU
+                    }
+                    if (target != null) {
+                        val len = target.text?.length ?: 0
+                        if (len > 0) {
+                            val args = Bundle().apply {
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                            }
+                            if (runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args) }.getOrDefault(false)) {
+                                return InputStatus.NODE_CONTEXT_MENU
+                            }
+                        }
+                    }
+                    if (sendImeKeyWithMeta(ic, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON)) return InputStatus.IME_KEYEVENT
+                }
+                "ctrl+c", "ctrl+x", "ctrl+v" -> {
+                    val (menuId, nodeAction, keyCode) = when (chord) {
+                        "ctrl+c" -> Triple(android.R.id.copy, AccessibilityNodeInfo.ACTION_COPY, KeyEvent.KEYCODE_C)
+                        "ctrl+x" -> Triple(android.R.id.cut, AccessibilityNodeInfo.ACTION_CUT, KeyEvent.KEYCODE_X)
+                        else -> Triple(android.R.id.paste, AccessibilityNodeInfo.ACTION_PASTE, KeyEvent.KEYCODE_V)
+                    }
+                    if (ic != null && runCatching { ic.performContextMenuAction(menuId); true }.getOrDefault(false)) {
+                        return InputStatus.IME_CONTEXT_MENU
+                    }
+                    if (target != null && runCatching { target.performAction(nodeAction) }.getOrDefault(false)) {
+                        return InputStatus.NODE_CONTEXT_MENU
+                    }
+                    if (sendImeKeyWithMeta(ic, keyCode, KeyEvent.META_CTRL_ON)) return InputStatus.IME_KEYEVENT
+                }
+                "ctrl+z", "ctrl+shift+z" -> {
+                    val meta = KeyEvent.META_CTRL_ON or (if (chord == "ctrl+shift+z") KeyEvent.META_SHIFT_ON else 0)
+                    if (sendImeKeyWithMeta(ic, KeyEvent.KEYCODE_Z, meta)) return InputStatus.IME_KEYEVENT
+                }
+            }
+            return InputStatus.UNHANDLED
+        } finally {
+            if (target != null) recycle(target)
+        }
+    }
+
     private fun sendImeKey(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int): Boolean {
         if (ic == null) return false
         return runCatching {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun sendImeKeyWithMeta(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int, meta: Int): Boolean {
+        if (ic == null) return false
+        return runCatching {
+            val now = SystemClock.uptimeMillis()
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
             true
         }.getOrDefault(false)
     }

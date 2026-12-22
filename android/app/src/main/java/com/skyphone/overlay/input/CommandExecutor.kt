@@ -7,6 +7,7 @@ import com.skyphone.overlay.OverlayLog
 import com.skyphone.overlay.capture.Geometry
 import com.skyphone.overlay.capture.ScreenGeometry
 import com.skyphone.overlay.webrtc.RemoteCommandUpdate
+import com.skyphone.overlay.webrtc.SkydiveRtcClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -17,6 +18,8 @@ data class BatchResult(
     val results: List<JSONObject>,
     val stopRequested: Boolean,
     val physicalActions: Int,
+    val hangupRequested: Boolean = false,
+    val heldModifiers: List<String> = emptyList(),
 )
 
 class CommandExecutor internal constructor(
@@ -55,9 +58,31 @@ class CommandExecutor internal constructor(
     private var lastRotation = -1
     private var dragging = false
     private val dragPoints = ArrayList<Pair<Float, Float>>()
+    private val heldModifiers = ArrayList<String>()
+    private var modifiersHeldSinceMs: Long? = null
 
     val actionsExecuted = AtomicLong(0)
     val overlayClicksIgnored = AtomicLong(0)
+
+    fun currentHeldModifiers(nowMs: Long = elapsedClock()): List<String> {
+        pruneExpiredModifiers(nowMs)
+        return heldModifiers.toList()
+    }
+
+    private fun pruneExpiredModifiers(nowMs: Long): Boolean {
+        val since = modifiersHeldSinceMs ?: return false
+        if (nowMs - since >= MODIFIER_HOLD_TIMEOUT_MS) {
+            heldModifiers.clear()
+            modifiersHeldSinceMs = null
+            return true
+        }
+        return false
+    }
+
+    private fun releaseAllModifiers() {
+        heldModifiers.clear()
+        modifiersHeldSinceMs = null
+    }
 
     suspend fun executeBatch(
         updates: List<RemoteCommandUpdate>,
@@ -65,17 +90,22 @@ class CommandExecutor internal constructor(
     ): BatchResult {
         val results = ArrayList<JSONObject>(updates.size)
         var stopRequested = false
+        var hangupRequested = false
         var physicalActions = 0
         for (u in updates) {
             val t0 = elapsedClock()
             val nowWallMs = wallClock().toDouble()
-            val outcome = try {
-                executeOne(u.command)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                OverlayLog.e("Command execution threw", t)
-                Outcome(false, "execution_exception")
+            val outcome = if (hangupRequested) {
+                Outcome(false, "session_hung_up", "after_hangup")
+            } else {
+                try {
+                    executeOne(u.command)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    OverlayLog.e("Command execution threw", t)
+                    Outcome(false, "execution_exception")
+                }
             }
             val injectMs = elapsedClock() - t0
             val totalMs = elapsedClock() - receivedAtMs
@@ -98,13 +128,15 @@ class CommandExecutor internal constructor(
                 "[action] $cmdType ${outcome.detail} -> $statusLog " +
                     "(inject=${injectMs}ms batchAge=${totalMs}ms frameNtpAge=${ntpAge ?: -1}ms)",
             )
-            if (cmdType == "computer.stop") {
+            if (outcome.ok && cmdType == "computer.hangup") {
+                hangupRequested = true
+            } else if (cmdType == "computer.stop") {
                 stopRequested = true
             }
         }
         if (physicalActions > 0) onAfterAction()
-        if (stopRequested) onStopCommand()
-        return BatchResult(results, stopRequested, physicalActions)
+        if (stopRequested && !hangupRequested) onStopCommand()
+        return BatchResult(results, stopRequested, physicalActions, hangupRequested, currentHeldModifiers())
     }
 
     internal data class Outcome(
@@ -116,13 +148,21 @@ class CommandExecutor internal constructor(
 
     private suspend fun executeOne(cmd: JSONObject): Outcome {
         val type = cmd.optString("type")
+        val expired = pruneExpiredModifiers(elapsedClock())
         when (type) {
             "computer.sleep" -> {
                 val ms = cmd.optDouble("ms", 0.0).coerceIn(0.0, 30_000.0).toLong()
                 if (ms > 0) sleeper(ms)
                 return Outcome(true, detail = "sleep ${ms}ms")
             }
-            "computer.stop" -> return Outcome(true, detail = "stop")
+            "computer.stop" -> {
+                releaseAllModifiers()
+                return Outcome(true, detail = "stop")
+            }
+            "computer.hangup" -> {
+                releaseAllModifiers()
+                return Outcome(true, detail = "hangup")
+            }
             "computer.wait" -> return Outcome(true, detail = "wait")
             "computer.launch_app", "computer.open_app" -> {
                 val app = cmd.optString("app").ifEmpty { cmd.optString("package") }.ifEmpty { cmd.optString("name") }
@@ -135,12 +175,90 @@ class CommandExecutor internal constructor(
             return Outcome(true, detail = "unsupported_noop")
         }
         if (type == "computer.text" || type == "computer.type") {
+            releaseAllModifiers()
             if (cmd.optString("text").isEmpty()) return Outcome(true, detail = "text chars=0 empty_noop")
         }
+        var resolvedHotkeyChord: String? = null
+        if (type == "computer.hold") {
+            if (hasNonNull(cmd, "character") || (hasNonNull(cmd, "key") && hasNonNull(cmd, "button"))) {
+                return Outcome(false, "ambiguous_key_change")
+            }
+            val rawKey = cmd.optString("key").ifEmpty { cmd.optString("button") }
+            val mod = SkydiveRtcClient.normalizeModifier(rawKey)
+            if (mod != null) {
+                if (mod in heldModifiers) return Outcome(false, "invalid_modifier_transition")
+                if (modifiersHeldSinceMs == null) modifiersHeldSinceMs = elapsedClock()
+                heldModifiers.add(mod)
+                return Outcome(true, detail = "hold $mod")
+            }
+            if (!rawKey.trim().equals("left", ignoreCase = true)) {
+                return Outcome(false, "unsupported_modifier")
+            }
+        }
+        if (type == "computer.release") {
+            if (hasNonNull(cmd, "character")) return Outcome(false, "ambiguous_key_change")
+            val rawKey = cmd.optString("key")
+            val rawButton = cmd.optString("button")
+            if (rawKey.isNotEmpty()) {
+                if (rawButton.isNotEmpty()) return Outcome(false, "ambiguous_key_change")
+                val mod = SkydiveRtcClient.normalizeModifier(rawKey)
+                if (mod != null) {
+                    if (mod !in heldModifiers) {
+                        return Outcome(false, if (expired) "modifier_hold_expired" else "invalid_modifier_transition")
+                    }
+                    heldModifiers.remove(mod)
+                    if (heldModifiers.isEmpty()) modifiersHeldSinceMs = null
+                    return Outcome(true, detail = "release $mod")
+                }
+                if (!rawKey.trim().equals("left", ignoreCase = true)) {
+                    return Outcome(false, "invalid_pointer_release")
+                }
+            } else {
+                if (rawButton.isNotEmpty() && !rawButton.trim().equals("left", ignoreCase = true)) {
+                    return Outcome(false, "invalid_pointer_release")
+                }
+                releaseAllModifiers()
+            }
+        }
+        if (type == "computer.hotkey") {
+            if (hasNonNull(cmd, "key") || hasNonNull(cmd, "character") || hasNonNull(cmd, "button")) {
+                return Outcome(false, "ambiguous_key_command")
+            }
+            val keys = cmd.optJSONArray("keys")
+            val name = cmd.optString("name").ifEmpty {
+                if (keys != null && keys.length() == 1) keys.optString(0) else ""
+            }
+            if (expired) return Outcome(false, "modifier_hold_expired")
+            resolvedHotkeyChord = SkydiveRtcClient.symbolicHotkeyChord(name, heldModifiers)
+                ?: return Outcome(false, "unsupported_hotkey")
+        }
+        var rawPressKey = ""
         if (type == "computer.press" || type == "computer.key") {
-            val key = cmd.optString("key").ifEmpty { cmd.optString("name") }.trim()
-            if (key.length != 1 && normalizeKey(key) !in PHYSICAL_KEYS) {
-                return Outcome(true, detail = "unmapped_key")
+            if (hasNonNull(cmd, "button") ||
+                (hasNonNull(cmd, "character") && (hasNonNull(cmd, "key") || hasNonNull(cmd, "name")))
+            ) {
+                return Outcome(false, "ambiguous_key_command")
+            }
+            rawPressKey = cmd.optString("key").ifEmpty { cmd.optString("character") }.ifEmpty { cmd.optString("name") }.trim()
+            if (rawPressKey.isEmpty()) return Outcome(false, "invalid_key")
+            val chord = SkydiveRtcClient.editorChord(rawPressKey, heldModifiers)
+            if (chord != null) {
+                if (expired) return Outcome(false, "modifier_hold_expired")
+                resolvedHotkeyChord = chord
+            } else if (heldModifiers.isNotEmpty()) {
+                if (expired) return Outcome(false, "modifier_hold_expired")
+                if (heldModifiers == listOf("shift") && rawPressKey.length == 1 && rawPressKey[0].isLetter()) {
+                    rawPressKey = rawPressKey.uppercase()
+                } else {
+                    return Outcome(false, "unsupported_hotkey")
+                }
+            } else if (rawPressKey.contains('+')) {
+                return Outcome(false, "unsupported_hotkey")
+            } else if (rawPressKey.length != 1 && normalizeKey(rawPressKey) !in PHYSICAL_KEYS) {
+                if (SkydiveRtcClient.normalizeModifier(rawPressKey) != null) {
+                    return Outcome(true, detail = "modifier_noop")
+                }
+                return Outcome(false, "unsupported_key")
             }
         }
         if (type == "computer.gesture") {
@@ -150,12 +268,14 @@ class CommandExecutor internal constructor(
 
         val geo = geometryProvider()
         if (!cursorInitialized || geo.rotation != lastRotation) {
+            val rotated = cursorInitialized && geo.rotation != lastRotation
             cursorVx = geo.videoW / 2.0
             cursorVy = geo.videoH / 2.0
             cursorInitialized = true
             lastRotation = geo.rotation
             dragging = false
             dragPoints.clear()
+            if (rotated) releaseAllModifiers()
         }
         if (type == "computer.move") {
             updateCursor(cmd, geo)
@@ -195,6 +315,13 @@ class CommandExecutor internal constructor(
                         Outcome(ok, if (ok) null else "gesture_cancelled", "tap phys(${px.toInt()},${py.toInt()})", ok)
                     }
                 }
+            }
+
+            "computer.hotkey" -> {
+                val chord = resolvedHotkeyChord ?: return Outcome(false, "unsupported_hotkey")
+                val via = service.performHotkey(chord)
+                val ok = via != InputStatus.NO_INPUT_TARGET && via != InputStatus.UNHANDLED
+                Outcome(ok, if (ok) null else via, "hotkey=$chord via=$via", ok)
             }
 
             "computer.drag", "computer.hold" -> {
@@ -258,7 +385,12 @@ class CommandExecutor internal constructor(
             }
 
             "computer.press", "computer.key" -> {
-                val key = cmd.optString("key").ifEmpty { cmd.optString("name") }.trim().lowercase()
+                resolvedHotkeyChord?.let { chord ->
+                    val via = service.performHotkey(chord)
+                    val ok = via != InputStatus.NO_INPUT_TARGET && via != InputStatus.UNHANDLED
+                    return Outcome(ok, if (ok) null else via, "chord=$chord via=$via", ok)
+                }
+                val key = rawPressKey.lowercase()
                 when (normalizeKey(key)) {
                     "esc", "escape", "back" -> {
                         val ok = service.globalBack()
@@ -299,12 +431,12 @@ class CommandExecutor internal constructor(
                     "left", "arrowleft" -> keyCodeOutcome(service.pressKeyCode(InputKey.DPAD_LEFT), "LEFT")
                     "right", "arrowright" -> keyCodeOutcome(service.pressKeyCode(InputKey.DPAD_RIGHT), "RIGHT")
                     else -> {
-                        if (key.length == 1) {
-                            val mode = service.typeText(key)
+                        if (rawPressKey.length == 1) {
+                            val mode = service.typeText(rawPressKey)
                             val ok = mode != InputStatus.NO_INPUT_TARGET && mode != InputStatus.EMPTY && mode != InputStatus.UNHANDLED
                             Outcome(ok, if (ok) null else mode, "char($mode)", ok)
                         } else {
-                            Outcome(true, detail = "unmapped_key")
+                            Outcome(false, "unsupported_key")
                         }
                     }
                 }
@@ -429,7 +561,11 @@ class CommandExecutor internal constructor(
 
     companion object {
         const val NTP_UNIX_EPOCH_OFFSET_MS = 2_208_988_800_000L
+        const val MODIFIER_HOLD_TIMEOUT_MS = 10_000L
         private val CMD_TYPE_REGEX = Regex("computer[.][a-z_]{1,32}")
+
+        private fun hasNonNull(cmd: JSONObject, key: String): Boolean =
+            cmd.has(key) && !cmd.isNull(key)
 
         private val ACCESSIBILITY_COMMANDS = setOf(
             "computer.move",
@@ -437,6 +573,7 @@ class CommandExecutor internal constructor(
             "computer.drag",
             "computer.hold",
             "computer.release",
+            "computer.hotkey",
             "computer.scroll",
             "computer.fling",
             "computer.press",
@@ -459,14 +596,29 @@ class CommandExecutor internal constructor(
             raw.trim().lowercase().replace("_", "").replace("-", "")
 
         fun isPhysicalCommand(cmd: JSONObject): Boolean = when (val type = cmd.optString("type")) {
-            "computer.click", "computer.drag", "computer.hold", "computer.release",
+            "computer.click", "computer.drag",
             "computer.scroll", "computer.fling", "computer.long_press", "computer.pinch",
             "computer.launch_app", "computer.open_app",
             "computer.back", "computer.home", "computer.recents", "computer.notifications" -> true
+            "computer.hold" -> {
+                val raw = cmd.optString("key").ifEmpty { cmd.optString("button") }
+                raw.trim().equals("left", ignoreCase = true)
+            }
+            "computer.release" -> {
+                val raw = cmd.optString("key")
+                raw.isEmpty() || raw.trim().equals("left", ignoreCase = true)
+            }
+            "computer.hotkey" -> {
+                val keys = cmd.optJSONArray("keys")
+                val name = cmd.optString("name").ifEmpty {
+                    if (keys != null && keys.length() == 1) keys.optString(0) else ""
+                }
+                SkydiveRtcClient.symbolicHotkeyChord(name) != null
+            }
             "computer.text", "computer.type" -> cmd.optString("text").isNotEmpty()
             "computer.press", "computer.key" -> {
-                val key = cmd.optString("key").ifEmpty { cmd.optString("name") }.trim()
-                key.length == 1 || normalizeKey(key) in PHYSICAL_KEYS
+                val key = cmd.optString("key").ifEmpty { cmd.optString("character") }.ifEmpty { cmd.optString("name") }.trim()
+                key.contains('+') || key.length == 1 || normalizeKey(key) in PHYSICAL_KEYS
             }
             "computer.gesture" -> {
                 val name = cmd.optString("name").ifEmpty { cmd.optString("gesture") }.lowercase()

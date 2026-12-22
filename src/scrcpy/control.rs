@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -31,6 +31,26 @@ pub const INJECT_TEXT_MAX_BYTES: usize = 300;
 pub const KEYCODE_PASTE: u32 = 279;
 pub const KEYCODE_WAKEUP: u32 = 224;
 pub const KEYCODE_SLEEP: u32 = 223;
+pub const KEYCODE_A: u32 = 29;
+pub const KEYCODE_C: u32 = 31;
+pub const KEYCODE_V: u32 = 50;
+pub const KEYCODE_X: u32 = 52;
+pub const KEYCODE_Z: u32 = 54;
+pub const KEYCODE_ENTER: u32 = 66;
+pub const KEYCODE_DEL: u32 = 67;
+pub const KEYCODE_TAB: u32 = 61;
+pub const KEYCODE_SPACE: u32 = 62;
+pub const KEYCODE_DPAD_UP: u32 = 19;
+pub const KEYCODE_DPAD_DOWN: u32 = 20;
+pub const KEYCODE_DPAD_LEFT: u32 = 21;
+pub const KEYCODE_DPAD_RIGHT: u32 = 22;
+pub const KEYCODE_FORWARD_DEL: u32 = 112;
+pub const KEYCODE_MOVE_HOME: u32 = 122;
+pub const KEYCODE_MOVE_END: u32 = 123;
+pub const META_SHIFT_ON: u32 = 0x1;
+pub const META_ALT_ON: u32 = 0x2;
+pub const META_CTRL_ON: u32 = 0x1000;
+pub const MODIFIER_HOLD_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CLIPBOARD_ACK_TIMEOUT: Duration = Duration::from_millis(200);
 pub const CLIPBOARD_RESTORE_DELAY: Duration = Duration::from_millis(250);
 
@@ -97,6 +117,10 @@ pub fn encode_touch_with_pointer(
 }
 
 pub fn encode_key(action: KeyAction, keycode: u32) -> [u8; 14] {
+    encode_key_with_meta(action, keycode, 0)
+}
+
+pub fn encode_key_with_meta(action: KeyAction, keycode: u32, meta_state: u32) -> [u8; 14] {
     let mut pkt = [0u8; 14];
     pkt[0] = TYPE_INJECT_KEYCODE;
     pkt[1] = match action {
@@ -104,6 +128,7 @@ pub fn encode_key(action: KeyAction, keycode: u32) -> [u8; 14] {
         KeyAction::Up => ACTION_UP,
     };
     pkt[2..6].copy_from_slice(&keycode.to_be_bytes());
+    pkt[10..14].copy_from_slice(&meta_state.to_be_bytes());
     pkt
 }
 
@@ -216,21 +241,218 @@ pub fn split_text_chunks(text: &str, max_bytes: usize) -> Vec<&str> {
 pub fn map_keycode(name: &str) -> Option<u32> {
     let normalized = name.trim().to_ascii_lowercase().replace(['_', '-'], "");
     match normalized.as_str() {
-        "enter" | "return" => Some(66),
-        "backspace" | "delete" | "del" => Some(67),
+        "enter" | "return" | "numpadenter" | "kpenter" => Some(KEYCODE_ENTER),
+        "backspace" | "delete" | "del" => Some(KEYCODE_DEL),
+        "forwarddelete" | "forwarddel" => Some(KEYCODE_FORWARD_DEL),
         "escape" | "esc" | "back" => Some(4),
         "home" => Some(3),
-        "tab" => Some(61),
-        "space" | "spacebar" => Some(62),
-        "up" | "arrowup" => Some(19),
-        "down" | "arrowdown" => Some(20),
-        "left" | "arrowleft" => Some(21),
-        "right" | "arrowright" => Some(22),
+        "movehome" => Some(KEYCODE_MOVE_HOME),
+        "end" | "moveend" => Some(KEYCODE_MOVE_END),
+        "tab" => Some(KEYCODE_TAB),
+        "space" | "spacebar" => Some(KEYCODE_SPACE),
+        "up" | "arrowup" => Some(KEYCODE_DPAD_UP),
+        "down" | "arrowdown" => Some(KEYCODE_DPAD_DOWN),
+        "left" | "arrowleft" => Some(KEYCODE_DPAD_LEFT),
+        "right" | "arrowright" => Some(KEYCODE_DPAD_RIGHT),
         "paste" => Some(KEYCODE_PASTE),
         "wakeup" | "wake" => Some(KEYCODE_WAKEUP),
         "sleep" | "poweroff" => Some(KEYCODE_SLEEP),
         _ => None,
     }
+}
+
+pub fn normalize_modifier(key: &str) -> Option<&'static str> {
+    let mut name = key.trim().to_ascii_lowercase();
+    for prefix in [
+        "left_", "left-", "left ", "left", "right_", "right-", "right ", "right",
+    ] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            if !rest.is_empty() {
+                name = rest.to_owned();
+                break;
+            }
+        }
+    }
+    for suffix in [
+        "_left", "-left", " left", "left", "_right", "-right", " right", "right",
+    ] {
+        if let Some(rest) = name.strip_suffix(suffix) {
+            if !rest.is_empty() {
+                name = rest.to_owned();
+                break;
+            }
+        }
+    }
+    match name.as_str() {
+        "shift" => Some("shift"),
+        "alt" | "option" => Some("option"),
+        "ctrl" | "control" => Some("ctrl"),
+        "cmd" | "command" | "meta" | "super" => Some("cmd"),
+        _ => None,
+    }
+}
+
+pub fn symbolic_hotkey_key(name: &str) -> Option<(u32, u32)> {
+    match name.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "select_all" | "selectall" => Some((KEYCODE_A, META_CTRL_ON)),
+        "copy" => Some((KEYCODE_C, META_CTRL_ON)),
+        "cut" => Some((KEYCODE_X, META_CTRL_ON)),
+        "paste" => Some((KEYCODE_V, META_CTRL_ON)),
+        "undo" => Some((KEYCODE_Z, META_CTRL_ON)),
+        "redo" => Some((KEYCODE_Z, META_CTRL_ON | META_SHIFT_ON)),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyInjection {
+    Keycode { keycode: u32, meta: u32 },
+    Text(String),
+    Noop,
+}
+
+fn editor_base_keycode(key: &str, with_modifiers: bool) -> Option<u32> {
+    let normalized = key.trim().to_ascii_lowercase().replace(['_', '-'], "");
+    match normalized.as_str() {
+        "enter" | "return" | "numpadenter" | "kpenter" => Some(KEYCODE_ENTER),
+        "backspace" | "delete" | "del" => Some(KEYCODE_DEL),
+        "forwarddelete" | "forwarddel" => Some(KEYCODE_FORWARD_DEL),
+        "tab" => Some(KEYCODE_TAB),
+        "space" | "spacebar" => Some(KEYCODE_SPACE),
+        "up" | "arrowup" => Some(KEYCODE_DPAD_UP),
+        "down" | "arrowdown" => Some(KEYCODE_DPAD_DOWN),
+        "left" | "arrowleft" => Some(KEYCODE_DPAD_LEFT),
+        "right" | "arrowright" => Some(KEYCODE_DPAD_RIGHT),
+        "home" | "movehome" if with_modifiers => Some(KEYCODE_MOVE_HOME),
+        "end" | "moveend" => Some(KEYCODE_MOVE_END),
+        _ => None,
+    }
+}
+
+fn resolve_key_injection(
+    key: Option<&str>,
+    character: Option<&str>,
+    held: &[&'static str],
+) -> Result<KeyInjection, String> {
+    let raw = key.or(character).unwrap_or("");
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("invalid_key".to_owned());
+    }
+
+    let (base, mods, has_chord) = if trimmed.contains('+') && trimmed.chars().count() > 1 {
+        let parts: Vec<&str> = trimmed.split('+').map(str::trim).collect();
+        let Some((base, mod_parts)) = parts.split_last() else {
+            return Err("unsupported_key".to_owned());
+        };
+        if base.is_empty() {
+            return Err("unsupported_key".to_owned());
+        }
+        let mut mods = held.to_vec();
+        for part in mod_parts {
+            let Some(m) = normalize_modifier(part) else {
+                return Err("unsupported_key".to_owned());
+            };
+            if !mods.contains(&m) {
+                mods.push(m);
+            }
+        }
+        ((*base).to_owned(), mods, true)
+    } else {
+        (trimmed.to_owned(), held.to_vec(), false)
+    };
+
+    if !has_chord && mods.is_empty() {
+        if let Some(kc) = map_keycode(&base) {
+            return Ok(KeyInjection::Keycode {
+                keycode: kc,
+                meta: 0,
+            });
+        }
+        if base.chars().count() == 1 {
+            return Ok(KeyInjection::Text(base));
+        }
+        if normalize_modifier(&base).is_some() {
+            return Ok(KeyInjection::Noop);
+        }
+        return Err("unsupported_key".to_owned());
+    }
+
+    let base_lower = base.to_ascii_lowercase().replace(['_', '-'], "");
+    let shift = mods.contains(&"shift");
+    let option = mods.contains(&"option");
+    let ctrl_or_cmd = mods.contains(&"ctrl") || mods.contains(&"cmd");
+    let mut meta = 0u32;
+    if shift {
+        meta |= META_SHIFT_ON;
+    }
+    if option {
+        meta |= META_ALT_ON;
+    }
+    if ctrl_or_cmd {
+        meta |= META_CTRL_ON;
+    }
+
+    if ctrl_or_cmd && !option {
+        let single = match base_lower.as_str() {
+            "a" if !shift => Some(KEYCODE_A),
+            "c" if !shift => Some(KEYCODE_C),
+            "x" if !shift => Some(KEYCODE_X),
+            "v" if !shift => Some(KEYCODE_V),
+            "z" => Some(KEYCODE_Z),
+            "y" if !shift => {
+                meta |= META_SHIFT_ON;
+                Some(KEYCODE_Z)
+            }
+            _ => None,
+        };
+        if let Some(keycode) = single {
+            return Ok(KeyInjection::Keycode { keycode, meta });
+        }
+    }
+    if option
+        && !ctrl_or_cmd
+        && !matches!(
+            base_lower.as_str(),
+            "left" | "arrowleft" | "right" | "arrowright" | "backspace" | "delete" | "del"
+        )
+    {
+        return Err("unsupported_hotkey".to_owned());
+    }
+    if let Some(keycode) = editor_base_keycode(&base, true) {
+        return Ok(KeyInjection::Keycode { keycode, meta });
+    }
+    if !ctrl_or_cmd && !option && base.chars().count() == 1 {
+        if base_lower.len() == 1 && base_lower.as_bytes()[0].is_ascii_alphabetic() {
+            let letter = base_lower.as_bytes()[0];
+            let keycode = KEYCODE_A + u32::from(letter - b'a');
+            return Ok(KeyInjection::Keycode { keycode, meta });
+        }
+        return Ok(KeyInjection::Text(base));
+    }
+    Err("unsupported_hotkey".to_owned())
+}
+
+fn resolve_hotkey_injection(name: &str, held: &[&'static str]) -> Result<KeyInjection, String> {
+    let Some((base_keycode, base_meta)) = symbolic_hotkey_key(name) else {
+        return Err("unsupported_hotkey".to_owned());
+    };
+    let mut meta = base_meta;
+    for m in held {
+        match *m {
+            "ctrl" | "cmd" => meta |= META_CTRL_ON,
+            "shift" => meta |= META_SHIFT_ON,
+            "option" => meta |= META_ALT_ON,
+            _ => {}
+        }
+    }
+    if meta & META_ALT_ON != 0 {
+        return Err("unsupported_hotkey".to_owned());
+    }
+    Ok(KeyInjection::Keycode {
+        keycode: base_keycode,
+        meta,
+    })
 }
 
 enum ControlMsg {
@@ -261,6 +483,7 @@ enum ControlMsg {
         text: String,
         done: oneshot::Sender<()>,
     },
+    CancelClipboardRestore,
     Flush(oneshot::Sender<()>),
 }
 
@@ -528,6 +751,13 @@ impl ControlHandle {
                             .await;
                         let _ = done.send(());
                         r
+                    }
+                    ControlMsg::CancelClipboardRestore => {
+                        let mut g = sync.lock().await;
+                        g.paste_gen += 1;
+                        g.restore_pending = false;
+                        g.saved_clipboard = None;
+                        Ok(())
                     }
                     ControlMsg::Flush(done) => {
                         let r = writer.flush().await;
@@ -875,6 +1105,8 @@ pub struct ActionExecutor {
     geometry: Arc<GeometryTracker>,
     restore_clipboard: bool,
     edge_drag: EdgeDragState,
+    held_modifiers: Vec<&'static str>,
+    modifiers_held_since: Option<Instant>,
     pub cursor: CursorState,
 }
 
@@ -899,7 +1131,145 @@ impl ActionExecutor {
             geometry,
             restore_clipboard,
             edge_drag: EdgeDragState::None,
+            held_modifiers: Vec::new(),
+            modifiers_held_since: None,
             cursor,
+        }
+    }
+
+    pub fn release_all_modifiers(&mut self) {
+        self.held_modifiers.clear();
+        self.modifiers_held_since = None;
+    }
+
+    fn prune_expired_modifiers(&mut self) -> bool {
+        if self
+            .modifiers_held_since
+            .is_some_and(|since| since.elapsed() >= MODIFIER_HOLD_TIMEOUT)
+        {
+            self.release_all_modifiers();
+            return true;
+        }
+        false
+    }
+
+    pub fn held_modifiers(&mut self) -> Vec<String> {
+        self.prune_expired_modifiers();
+        self.held_modifiers
+            .iter()
+            .map(|m| (*m).to_owned())
+            .collect()
+    }
+
+    fn hold_modifier(&mut self, key: Option<&str>, button: Option<&str>) -> Result<bool, String> {
+        let raw = key.or(button).unwrap_or("");
+        if let Some(m) = normalize_modifier(raw) {
+            if self.held_modifiers.contains(&m) {
+                return Err("invalid_modifier_transition".to_owned());
+            }
+            if self.modifiers_held_since.is_none() {
+                self.modifiers_held_since = Some(Instant::now());
+            }
+            self.held_modifiers.push(m);
+            return Ok(true);
+        }
+        if raw.trim().eq_ignore_ascii_case("left") {
+            return Ok(false);
+        }
+        Err("unsupported_modifier".to_owned())
+    }
+
+    fn release_modifier_or_pointer(
+        &mut self,
+        key: Option<&str>,
+        button: Option<&str>,
+        expired: bool,
+    ) -> Result<bool, String> {
+        if let Some(raw) = key {
+            if button.is_some() {
+                return Err("ambiguous_key_change".to_owned());
+            }
+            if let Some(m) = normalize_modifier(raw) {
+                if !self.held_modifiers.contains(&m) {
+                    return Err(if expired {
+                        "modifier_hold_expired".to_owned()
+                    } else {
+                        "invalid_modifier_transition".to_owned()
+                    });
+                }
+                self.held_modifiers.retain(|held| *held != m);
+                if self.held_modifiers.is_empty() {
+                    self.modifiers_held_since = None;
+                }
+                return Ok(false);
+            }
+            if raw.trim().eq_ignore_ascii_case("left") {
+                return Ok(true);
+            }
+            return Err("invalid_pointer_release".to_owned());
+        }
+        if let Some(btn) = button {
+            if !btn.trim().eq_ignore_ascii_case("left") {
+                return Err("invalid_pointer_release".to_owned());
+            }
+        }
+        self.release_all_modifiers();
+        Ok(true)
+    }
+
+    fn send_keycode(&self, keycode: u32, meta: u32) -> Result<(), String> {
+        if meta == META_CTRL_ON && (keycode == KEYCODE_C || keycode == KEYCODE_X) {
+            self.tx_send(ControlMsg::CancelClipboardRestore)
+                .map_err(|e| e.to_string())?;
+        }
+        self.control
+            .tx
+            .send(ControlMsg::Packets(vec![
+                encode_key_with_meta(KeyAction::Down, keycode, meta).to_vec(),
+                encode_key_with_meta(KeyAction::Up, keycode, meta).to_vec(),
+            ]))
+            .map_err(|e| e.to_string())
+    }
+
+    fn apply_key_injection(&self, injection: KeyInjection) -> Result<(), String> {
+        match injection {
+            KeyInjection::Keycode { keycode, meta } => self.send_keycode(keycode, meta),
+            KeyInjection::Text(text) => self.send_text(&text).map_err(|e| e.to_string()),
+            KeyInjection::Noop => Ok(()),
+        }
+    }
+
+    fn start_drag(
+        &mut self,
+        x: Option<&Coord>,
+        y: Option<&Coord>,
+        snap: &crate::geometry::GeometrySnapshot,
+    ) -> Result<(), String> {
+        self.apply_opt_coords(x, y);
+        let (vx, vy) = snap.map_point(self.cursor.wire_x, self.cursor.wire_y);
+        self.cursor.dragging = true;
+        let near_edge = self.cursor.wire_x <= snap.wire_w as f64 * 0.04
+            || self.cursor.wire_x >= snap.wire_w as f64 * 0.96
+            || self.cursor.wire_y <= snap.wire_h as f64 * 0.05
+            || self.cursor.wire_y >= snap.wire_h as f64 * 0.94;
+        if near_edge {
+            self.edge_drag = EdgeDragState::Pending {
+                start_x: self.cursor.wire_x,
+                start_y: self.cursor.wire_y,
+            };
+            Ok(())
+        } else {
+            self.edge_drag = EdgeDragState::None;
+            self.control
+                .tx
+                .send(ControlMsg::Touch(
+                    TouchAction::Down,
+                    vx,
+                    vy,
+                    snap.video_w,
+                    snap.video_h,
+                ))
+                .map_err(|e| e.to_string())
         }
     }
 
@@ -941,6 +1311,7 @@ impl ActionExecutor {
 
     /// Applies one command using a single consistent GeometrySnapshot.
     pub fn execute(&mut self, cmd: &ComputerCommand) -> Result<(), String> {
+        let modifiers_expired = self.prune_expired_modifiers();
         let snap = self.geometry.load();
         match cmd {
             ComputerCommand::Move { x, y } => {
@@ -1039,43 +1410,20 @@ impl ActionExecutor {
                 }
             }
             ComputerCommand::Drag { x, y } => {
-                if let Some(x) = x {
-                    if let (Some(v), rel) = Self::coord_value(x) {
-                        self.cursor.wire_x = if rel { self.cursor.wire_x + v } else { v };
-                    }
-                }
-                if let Some(y) = y {
-                    if let (Some(v), rel) = Self::coord_value(y) {
-                        self.cursor.wire_y = if rel { self.cursor.wire_y + v } else { v };
-                    }
-                }
-                let (vx, vy) = snap.map_point(self.cursor.wire_x, self.cursor.wire_y);
-                self.cursor.dragging = true;
-                let near_edge = self.cursor.wire_x <= snap.wire_w as f64 * 0.04
-                    || self.cursor.wire_x >= snap.wire_w as f64 * 0.96
-                    || self.cursor.wire_y <= snap.wire_h as f64 * 0.05
-                    || self.cursor.wire_y >= snap.wire_h as f64 * 0.94;
-                if near_edge {
-                    self.edge_drag = EdgeDragState::Pending {
-                        start_x: self.cursor.wire_x,
-                        start_y: self.cursor.wire_y,
-                    };
-                } else {
-                    self.edge_drag = EdgeDragState::None;
-                    self.control
-                        .tx
-                        .send(ControlMsg::Touch(
-                            TouchAction::Down,
-                            vx,
-                            vy,
-                            snap.video_w,
-                            snap.video_h,
-                        ))
-                        .map_err(|e| e.to_string())?;
+                self.start_drag(x.as_ref(), y.as_ref(), &snap)?;
+            }
+            ComputerCommand::Hold { key, button, x, y } => {
+                if !self.hold_modifier(key.as_deref(), button.as_deref())? {
+                    self.start_drag(x.as_ref(), y.as_ref(), &snap)?;
                 }
             }
-            ComputerCommand::Release => {
-                if self.cursor.dragging {
+            ComputerCommand::Release { key, button } => {
+                let release_pointer = self.release_modifier_or_pointer(
+                    key.as_deref(),
+                    button.as_deref(),
+                    modifiers_expired,
+                )?;
+                if release_pointer && self.cursor.dragging {
                     self.cursor.dragging = false;
                     let (vx, vy) = snap.map_point(self.cursor.wire_x, self.cursor.wire_y);
                     match self.edge_drag {
@@ -1105,6 +1453,13 @@ impl ActionExecutor {
                     }
                     self.edge_drag = EdgeDragState::None;
                 }
+            }
+            ComputerCommand::Hotkey { name } => {
+                if modifiers_expired {
+                    return Err("modifier_hold_expired".to_owned());
+                }
+                let injection = resolve_hotkey_injection(name, &self.held_modifiers)?;
+                self.apply_key_injection(injection)?;
             }
             ComputerCommand::Scroll { dx, dy, x, y } => {
                 self.apply_opt_coords(x.as_ref(), y.as_ref());
@@ -1141,23 +1496,25 @@ impl ActionExecutor {
                         .map_err(|e| e.to_string())?;
                 }
             }
-            ComputerCommand::Press { key, name } => {
-                let k = key.as_deref().or(name.as_deref()).unwrap_or("");
-                if let Some(kc) = map_keycode(k) {
-                    self.control
-                        .tx
-                        .send(ControlMsg::Packets(vec![
-                            encode_key(KeyAction::Down, kc).to_vec(),
-                            encode_key(KeyAction::Up, kc).to_vec(),
-                        ]))
-                        .map_err(|e| e.to_string())?;
-                } else if k.chars().count() == 1 {
-                    self.send_text(k).map_err(|e| e.to_string())?;
-                } else {
-                    tracing::debug!("ignoring unmapped key '{k}'");
+            ComputerCommand::Press {
+                key,
+                name,
+                character,
+            } => {
+                let raw_key = key.as_deref().or(name.as_deref());
+                if modifiers_expired
+                    && (character.is_some()
+                        || raw_key
+                            .is_some_and(|k| k.contains('+') || normalize_modifier(k).is_none()))
+                {
+                    return Err("modifier_hold_expired".to_owned());
                 }
+                let injection =
+                    resolve_key_injection(raw_key, character.as_deref(), &self.held_modifiers)?;
+                self.apply_key_injection(injection)?;
             }
             ComputerCommand::Text { text } => {
+                self.release_all_modifiers();
                 if !text.is_empty() {
                     self.send_text(text).map_err(|e| e.to_string())?;
                 }
@@ -1246,11 +1603,14 @@ impl ActionExecutor {
                     .map_err(|e| e.to_string())?;
                 }
             }
-            ComputerCommand::Stop
-            | ComputerCommand::Wait
+            ComputerCommand::Stop | ComputerCommand::Hangup => {
+                self.release_all_modifiers();
+            }
+            ComputerCommand::Wait
             | ComputerCommand::LaunchApp { .. }
             | ComputerCommand::TapText { .. }
             | ComputerCommand::Unknown => {}
+            ComputerCommand::Invalid { reason, .. } => return Err(reason.clone()),
         }
         Ok(())
     }
@@ -1388,6 +1748,86 @@ mod tests {
         let utf8_chunks = split_text_chunks(&repeated, 300);
         assert!(utf8_chunks.iter().all(|s| s.len() <= 300));
         assert_eq!(utf8_chunks.concat(), repeated);
+    }
+
+    #[test]
+    fn key_meta_packets_and_modifier_normalization() {
+        let down = encode_key_with_meta(KeyAction::Down, KEYCODE_A, META_CTRL_ON);
+        assert_eq!(down, [0, 0, 0, 0, 0, 29, 0, 0, 0, 0, 0, 0, 0x10, 0x00]);
+        let up = encode_key_with_meta(KeyAction::Up, KEYCODE_Z, META_CTRL_ON | META_SHIFT_ON);
+        assert_eq!(up[0], TYPE_INJECT_KEYCODE);
+        assert_eq!(up[1], ACTION_UP);
+        assert_eq!(&up[2..6], &KEYCODE_Z.to_be_bytes());
+        assert_eq!(&up[6..10], &[0, 0, 0, 0]);
+        assert_eq!(&up[10..14], &(META_CTRL_ON | META_SHIFT_ON).to_be_bytes());
+
+        for (raw, expected) in [
+            ("shift", Some("shift")),
+            ("LEFT_SHIFT", Some("shift")),
+            ("right-shift", Some("shift")),
+            ("ControlLeft", Some("ctrl")),
+            ("ctrl", Some("ctrl")),
+            ("RIGHT_CONTROL", Some("ctrl")),
+            ("Alt", Some("option")),
+            ("option_left", Some("option")),
+            ("cmd", Some("cmd")),
+            ("Command", Some("cmd")),
+            ("Meta", Some("cmd")),
+            ("Super", Some("cmd")),
+            ("left", None),
+            ("right", None),
+            ("a", None),
+            ("enter", None),
+            ("", None),
+        ] {
+            assert_eq!(normalize_modifier(raw), expected, "modifier {raw:?}");
+        }
+
+        for (name, expected) in [
+            ("select_all", (KEYCODE_A, META_CTRL_ON)),
+            ("copy", (KEYCODE_C, META_CTRL_ON)),
+            ("cut", (KEYCODE_X, META_CTRL_ON)),
+            ("paste", (KEYCODE_V, META_CTRL_ON)),
+            ("undo", (KEYCODE_Z, META_CTRL_ON)),
+            ("redo", (KEYCODE_Z, META_CTRL_ON | META_SHIFT_ON)),
+        ] {
+            assert_eq!(symbolic_hotkey_key(name), Some(expected), "hotkey {name}");
+        }
+        assert_eq!(symbolic_hotkey_key("format_disk"), None);
+
+        assert_eq!(
+            resolve_key_injection(Some("ctrl+y"), None, &[]),
+            Ok(KeyInjection::Keycode {
+                keycode: KEYCODE_Z,
+                meta: META_CTRL_ON | META_SHIFT_ON,
+            })
+        );
+        assert_eq!(
+            resolve_key_injection(Some("a"), None, &["ctrl"]),
+            Ok(KeyInjection::Keycode {
+                keycode: KEYCODE_A,
+                meta: META_CTRL_ON,
+            })
+        );
+        assert_eq!(
+            resolve_hotkey_injection("undo", &["shift"]),
+            Ok(KeyInjection::Keycode {
+                keycode: KEYCODE_Z,
+                meta: META_CTRL_ON | META_SHIFT_ON,
+            })
+        );
+        assert_eq!(
+            resolve_key_injection(Some("f13"), None, &[]),
+            Err("unsupported_key".to_owned())
+        );
+        assert_eq!(
+            resolve_key_injection(Some("ctrl+q"), None, &[]),
+            Err("unsupported_hotkey".to_owned())
+        );
+        assert_eq!(
+            resolve_hotkey_injection("unknown", &[]),
+            Err("unsupported_hotkey".to_owned())
+        );
     }
 }
 
@@ -1871,6 +2311,207 @@ mod action_executor_tests {
         assert_eq!(
             (touches[14].1, touches[14].2, touches[14].3),
             (ACTION_UP, 300, 400)
+        );
+    }
+
+    #[tokio::test]
+    async fn hold_hotkey_and_unknown_keys_track_modifiers_and_emit_exact_packets() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let ctrl = ControlHandle::new(rd, wr, true);
+        let (mut srv_rd, _srv_wr) = server.into_split();
+
+        let server_task = tokio::spawn(async move {
+            let mut keys = Vec::new();
+            while let Ok(ty) = srv_rd.read_u8().await {
+                assert_eq!(ty, TYPE_INJECT_KEYCODE);
+                let action = srv_rd.read_u8().await.unwrap();
+                let keycode = srv_rd.read_u32().await.unwrap();
+                let repeat = srv_rd.read_u32().await.unwrap();
+                let meta = srv_rd.read_u32().await.unwrap();
+                assert_eq!(repeat, 0);
+                keys.push((action, keycode, meta));
+            }
+            keys
+        });
+
+        let geometry =
+            GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(480, 1056));
+        let mut ex = ActionExecutor::new(ctrl, geometry);
+        let keepalive = ex.control_handle();
+
+        let hold = |k: &str| ComputerCommand::Hold {
+            key: Some(k.to_owned()),
+            button: None,
+            x: None,
+            y: None,
+        };
+        let release = |k: Option<&str>| ComputerCommand::Release {
+            key: k.map(str::to_owned),
+            button: None,
+        };
+        let hotkey = |n: &str| ComputerCommand::Hotkey { name: n.to_owned() };
+
+        assert_eq!(ex.held_modifiers(), Vec::<String>::new());
+        ex.execute(&hold("LEFT_CTRL")).unwrap();
+        assert_eq!(ex.held_modifiers(), vec!["ctrl".to_owned()]);
+        assert_eq!(
+            ex.execute(&hold("ctrl")),
+            Err("invalid_modifier_transition".to_owned())
+        );
+        assert_eq!(
+            ex.execute(&release(Some("shift"))),
+            Err("invalid_modifier_transition".to_owned())
+        );
+        assert_eq!(
+            ex.execute(&hotkey("nonexistent")),
+            Err("unsupported_hotkey".to_owned())
+        );
+        assert_eq!(
+            ex.execute(&ComputerCommand::Press {
+                key: Some("f13".to_owned()),
+                name: None,
+                character: None,
+            }),
+            Err("unsupported_hotkey".to_owned())
+        );
+
+        ex.execute(&hotkey("select_all")).unwrap();
+        ex.execute(&hotkey("copy")).unwrap();
+        ex.execute(&hotkey("paste")).unwrap();
+        ex.execute(&hotkey("undo")).unwrap();
+        ex.execute(&release(Some("ctrl"))).unwrap();
+        assert_eq!(ex.held_modifiers(), Vec::<String>::new());
+        assert_eq!(
+            ex.execute(&ComputerCommand::Press {
+                key: Some("f13".to_owned()),
+                name: None,
+                character: None,
+            }),
+            Err("unsupported_key".to_owned())
+        );
+        ex.execute(&hotkey("redo")).unwrap();
+
+        ex.execute(&hold("Alt")).unwrap();
+        ex.execute(&hold("Command")).unwrap();
+        assert_eq!(
+            ex.held_modifiers(),
+            vec!["option".to_owned(), "cmd".to_owned()]
+        );
+        ex.execute(&release(None)).unwrap();
+        assert_eq!(ex.held_modifiers(), Vec::<String>::new());
+
+        // Expired virtual holds are pruned instead of sticking forever.
+        ex.execute(&hold("shift")).unwrap();
+        ex.modifiers_held_since =
+            Some(Instant::now() - MODIFIER_HOLD_TIMEOUT - Duration::from_millis(1));
+        assert_eq!(
+            ex.execute(&hotkey("copy")),
+            Err("modifier_hold_expired".to_owned())
+        );
+        assert_eq!(ex.held_modifiers(), Vec::<String>::new());
+
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        drop(ex);
+        drop(keepalive);
+        let keys = tokio::time::timeout(Duration::from_secs(2), server_task)
+            .await
+            .unwrap()
+            .unwrap();
+        let expected_flat: Vec<(u8, u32, u32)> = [
+            (KEYCODE_A, META_CTRL_ON),
+            (KEYCODE_C, META_CTRL_ON),
+            (KEYCODE_V, META_CTRL_ON),
+            (KEYCODE_Z, META_CTRL_ON),
+            (KEYCODE_Z, META_CTRL_ON | META_SHIFT_ON),
+        ]
+        .into_iter()
+        .flat_map(|(kc, meta)| [(ACTION_DOWN, kc, meta), (ACTION_UP, kc, meta)])
+        .collect();
+        assert_eq!(keys, expected_flat);
+    }
+
+    #[tokio::test]
+    async fn copy_hotkey_cancels_pending_unicode_clipboard_restore() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let ctrl = ControlHandle::new(rd, wr, true);
+        let (mut srv_rd, mut srv_wr) = server.into_split();
+
+        let server_task = tokio::spawn(async move {
+            let mut observed = Vec::new();
+            while let Ok(ty) = srv_rd.read_u8().await {
+                match ty {
+                    TYPE_GET_CLIPBOARD => {
+                        let _ = srv_rd.read_u8().await.unwrap();
+                        let orig = b"before-paste";
+                        let mut msg = vec![DEVICE_MSG_CLIPBOARD];
+                        msg.extend_from_slice(&0i64.to_be_bytes());
+                        msg.extend_from_slice(&(orig.len() as u32).to_be_bytes());
+                        msg.extend_from_slice(orig);
+                        srv_wr.write_all(&msg).await.unwrap();
+                    }
+                    TYPE_SET_CLIPBOARD => {
+                        let seq = srv_rd.read_i64().await.unwrap();
+                        let _paste = srv_rd.read_u8().await.unwrap();
+                        let len = srv_rd.read_u32().await.unwrap() as usize;
+                        let mut buf = vec![0u8; len];
+                        srv_rd.read_exact(&mut buf).await.unwrap();
+                        observed.push(format!("set:{seq}:{}", String::from_utf8(buf).unwrap()));
+                        let mut ack = vec![DEVICE_MSG_ACK_CLIPBOARD];
+                        ack.extend_from_slice(&seq.to_be_bytes());
+                        srv_wr.write_all(&ack).await.unwrap();
+                    }
+                    TYPE_INJECT_KEYCODE => {
+                        let action = srv_rd.read_u8().await.unwrap();
+                        let kc = srv_rd.read_u32().await.unwrap();
+                        let _repeat = srv_rd.read_u32().await.unwrap();
+                        let meta = srv_rd.read_u32().await.unwrap();
+                        if action == ACTION_DOWN {
+                            observed.push(format!("key:{kc}:{meta}"));
+                        }
+                    }
+                    other => observed.push(format!("other:{other}")),
+                }
+            }
+            observed
+        });
+
+        let geometry =
+            GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(480, 1056));
+        let mut ex = ActionExecutor::with_options(ctrl, geometry, true);
+        let keepalive = ex.control_handle();
+        ex.execute(&ComputerCommand::Text {
+            text: "你好".to_owned(),
+        })
+        .unwrap();
+        // Copy before the 250ms background restore fires: the newly copied text must not
+        // be overwritten by the stale pre-paste snapshot.
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        ex.execute(&ComputerCommand::Hotkey {
+            name: "copy".to_owned(),
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        drop(ex);
+        drop(keepalive);
+        let observed = tokio::time::timeout(Duration::from_secs(2), server_task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            observed,
+            vec![
+                "set:1:你好".to_owned(),
+                format!("key:{KEYCODE_PASTE}:0"),
+                format!("key:{KEYCODE_C}:{META_CTRL_ON}"),
+            ]
         );
     }
 }

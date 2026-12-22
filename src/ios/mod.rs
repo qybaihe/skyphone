@@ -391,11 +391,15 @@ impl<T: IosTransport + Send + 'static> AdapterStream for IosStream<T> {
                     })
                     .await
                     .map_err(anyhow::Error::msg)?;
-                ComputerCommand::Release
+                ComputerCommand::Release {
+                    key: None,
+                    button: None,
+                }
             }
             InputAction::Key { name } => ComputerCommand::Press {
                 key: Some(name),
                 name: None,
+                character: None,
             },
             InputAction::Text { text } => ComputerCommand::Text { text },
             InputAction::Gesture { name } => ComputerCommand::Gesture { name },
