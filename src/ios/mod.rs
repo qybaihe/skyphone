@@ -12,6 +12,8 @@ pub mod geometry;
 pub mod session;
 pub mod video;
 pub mod wda;
+#[cfg(windows)]
+pub mod windows;
 
 use std::sync::Arc;
 

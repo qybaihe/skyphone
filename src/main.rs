@@ -201,10 +201,12 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             if let Some(want) = args.device.as_deref() {
                 let ios_devices = skyphone::ios::discover_all_devices().await;
                 if let Some(dev) = ios_devices.into_iter().find(|d| d.udid == want) {
-                    let adapter = skyphone::ios::IosAdapter::for_device(
-                        dev,
-                        std::sync::Arc::new(skyphone::ios::CliIosTransport::from_env()),
-                    );
+                    #[cfg(windows)]
+                    let transport =
+                        skyphone::ios::windows::UsbTransport::connect(&dev.udid, 1056).await?;
+                    #[cfg(not(windows))]
+                    let transport = std::sync::Arc::new(skyphone::ios::CliIosTransport::from_env());
+                    let adapter = skyphone::ios::IosAdapter::for_device(dev, transport);
                     let msg =
                         skyphone::adapter::DeviceAdapter::launch_app(&adapter, &args.app).await?;
                     println!("{msg}");
@@ -282,6 +284,14 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 }
                 #[cfg(feature = "ios")]
                 for d in &ios_devices {
+                    if d.width == 0 {
+                        out.push(
+                            json!({"serial": d.udid, "platform": "ios", "brand": "Apple",
+                            "name": d.name, "model": d.model, "connection": d.connection,
+                            "is_simulator": false, "pairing_state": d.pairing_state}),
+                        );
+                        continue;
+                    }
                     let (sw, sh) = d.stream_size(args.max_long_edge);
                     let (pt_w, pt_h) = d.screen_geometry().oriented_points();
                     out.push(json!({
@@ -324,6 +334,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     println!("{}", emulator_hint_text());
                 }
                 if want_ios {
+                    #[cfg(windows)]
+                    println!("No USB iPhone detected. Check Apple Mobile Device Service and the USB cable.");
+                    #[cfg(not(windows))]
                     println!(
                         "No booted iOS simulators or paired physical iPhones found. \
                          Boot one with `xcrun simctl boot <udid>` or pair an iPhone in Xcode."
@@ -378,6 +391,13 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             }
             #[cfg(feature = "ios")]
             for d in &ios_devices {
+                if d.width == 0 {
+                    println!(
+                        "{}  {} [{}] (display measured at connect)",
+                        d.udid, d.name, d.connection
+                    );
+                    continue;
+                }
                 let (sw, sh) = d.stream_size(args.max_long_edge);
                 let (pt_w, pt_h) = d.screen_geometry().oriented_points();
                 println!(
@@ -555,6 +575,9 @@ async fn run_ios_cli(
         None => skyphone::ios::discover_all_devices().await,
     };
     if devices.is_empty() {
+        #[cfg(windows)]
+        anyhow::bail!("No USB iPhone detected. Check the Apple Mobile Device Service, cable and trust pairing.");
+        #[cfg(not(windows))]
         anyhow::bail!(
             "no booted iOS simulators or paired physical iPhones found \
              (`xcrun simctl boot <udid>` or pair in Xcode Devices and Simulators)"
@@ -572,6 +595,14 @@ async fn run_ios_cli(
                 .join(", ")
         ),
     };
+    #[cfg(windows)]
+    anyhow::ensure!(
+        args.wda_url.is_none(),
+        "Windows USB mode does not use --wda-url"
+    );
+    #[cfg(windows)]
+    let wda_url = String::new();
+    #[cfg(not(windows))]
     let wda_url = args
         .wda_url
         .unwrap_or_else(skyphone::ios::discovery::default_wda_url);
@@ -590,8 +621,10 @@ async fn run_ios_cli(
             wda_url: wda_url.clone(),
             mjpeg_url: None,
             max_long_edge: args.max_long_edge,
-            fps: args.fps.unwrap_or(15),
-            bitrate: args.bitrate.unwrap_or(2_000_000),
+            fps: args.fps.unwrap_or(if cfg!(windows) { 60 } else { 15 }),
+            bitrate: args
+                .bitrate
+                .unwrap_or(if cfg!(windows) { 4_000_000 } else { 2_000_000 }),
             platform: args.platform.clone(),
             reasoning: args.reasoning.as_str().to_owned(),
             speed: args.speed,

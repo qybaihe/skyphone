@@ -7,7 +7,7 @@ use crate::state::{short_device_name, DeviceSummary};
 
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Polls online ADB devices (Android phones & emulators) and, on macOS, iOS simulators/iPhones.
+/// Polls online ADB devices (Android phones & emulators) and, on Windows and macOS, iOS devices.
 /// Per-device Android properties are cached so steady-state polling only runs `adb devices -l`.
 #[derive(Default)]
 pub struct DevicePoller {
@@ -21,13 +21,13 @@ impl DevicePoller {
 
     pub async fn poll(&mut self) -> Vec<DeviceSummary> {
         let android = self.poll_android().await;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             let mut devices = android;
             devices.extend(poll_ios().await);
             devices
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         android
     }
 
@@ -122,7 +122,7 @@ pub fn parse_adb_rows(output: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 async fn poll_ios() -> Vec<DeviceSummary> {
     let devices = tokio::time::timeout(
         Duration::from_secs(6),
@@ -133,7 +133,11 @@ async fn poll_ios() -> Vec<DeviceSummary> {
     devices
         .into_iter()
         .map(|d| {
-            let (w, h) = d.stream_size(1056);
+            let (w, h) = if d.width == 0 {
+                (0, 0)
+            } else {
+                d.stream_size(1056)
+            };
             let name = if d.is_simulator || d.name.trim().is_empty() {
                 d.model.clone()
             } else {
@@ -144,8 +148,8 @@ async fn poll_ios() -> Vec<DeviceSummary> {
                 id: d.udid,
                 platform: "ios".to_owned(),
                 name: short_device_name(&name),
-                detail: String::new(),
-                os_version: Some(d.ios_version),
+                detail: "iOS · USB".to_owned(),
+                os_version: (!d.ios_version.is_empty()).then_some(d.ios_version),
                 is_simulator: d.is_simulator,
                 width: w,
                 height: h,

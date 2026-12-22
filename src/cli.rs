@@ -511,11 +511,11 @@ pub struct RunArgs {
     #[arg(long, short = 'd', visible_short_alias = 's')]
     pub device: Option<Vec<String>>,
 
-    /// Target an iOS simulator or physical iPhone (`--features ios`, WebDriverAgent required for touch)
+    /// Target iOS (Windows USB runtime or macOS WebDriverAgent, requires the ios feature)
     #[arg(long)]
     pub ios: bool,
 
-    /// WebDriverAgent HTTP base URL for iOS control (defaults to SKYPHONE_WDA_URL or http://127.0.0.1:8100)
+    /// WebDriverAgent HTTP base URL for macOS iOS control (defaults to SKYPHONE_WDA_URL or http://127.0.0.1:8100)
     #[arg(long, env = "SKYPHONE_WDA_URL", hide_env_values = true)]
     pub wda_url: Option<String>,
 

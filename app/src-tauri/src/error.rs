@@ -67,7 +67,9 @@ impl AppError {
     pub fn from_raw(raw: &str) -> Self {
         let lower = raw.to_ascii_lowercase();
         let first_line = sanitize_detail(raw);
-        if lower.contains("unsupported_country") || lower.contains("unsupported_region") {
+        if lower.contains("iphone usb:") {
+            Self::new("ios_usb").with_detail(first_line)
+        } else if lower.contains("unsupported_country") || lower.contains("unsupported_region") {
             Self::new("access_denied_region")
         } else if lower.contains("cloudflare")
             || lower.contains("<html")

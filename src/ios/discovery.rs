@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::Stdio;
@@ -281,7 +282,17 @@ pub fn infer_scale(width: u32, height: u32, model: &str) -> f64 {
     }
 }
 
+/// Use the Apple USB service on Windows, including for the CLI.
+#[cfg(windows)]
+pub async fn discover_all_devices() -> Vec<IosDevice> {
+    super::windows::discover().await.unwrap_or_else(|err| {
+        tracing::debug!("Apple Mobile Device Service unavailable: {err}");
+        Vec::new()
+    })
+}
+
 /// Discovers physical iPhones (devicectl -> cfgutil -> idevice_id) and booted iOS simulators (simctl).
+#[cfg(not(windows))]
 pub async fn discover_all_devices() -> Vec<IosDevice> {
     let mut devices = Vec::new();
     let mut seen = HashSet::new();
@@ -326,6 +337,12 @@ pub async fn discover_all_devices() -> Vec<IosDevice> {
     devices
 }
 
+#[cfg(windows)]
+pub async fn discover_physical_devices() -> Vec<IosDevice> {
+    discover_all_devices().await
+}
+
+#[cfg(not(windows))]
 pub async fn discover_physical_devices() -> Vec<IosDevice> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();

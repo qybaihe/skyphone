@@ -42,6 +42,9 @@
     "unauthorizedHint": "Desbloquea el teléfono y toca «Permitir depuración USB»",
     "offlineHint": "Vuelve a conectar el cable o activa la pantalla y actualiza",
     "genericAndroid": "Dispositivo Android",
+    "usbPreview": "Usa el ratón para tocar o arrastrar. La pantalla se comparte con Skydive al iniciar la sesión.",
+    "usbMouse": "Control con ratón",
+    "iosWindows": "Conecta el iPhone por USB, desbloquéalo, confía en el PC y activa el modo de desarrollador.",
     "emptyTips": {
       "android": "Android: activa Opciones de desarrollador → Depuración USB.",
       "ios": "iOS: inicia un simulador o confía en este Mac en tu iPhone."
@@ -408,6 +411,10 @@
     "adb_missing": {
       "title": "No se encontraron las herramientas de Android (adb)",
       "body": "Instala Android platform-tools o inicia un emulador y vuelve a intentarlo."
+    },
+    "ios_usb": {
+      "title": "Falló la conexión USB del iPhone",
+      "body": "Desbloquea en vertical. Comprueba la confianza, el modo de desarrollador, la imagen y el entorno USB."
     },
     "wda_unreachable": {
       "title": "Puente de iOS inaccesible",

@@ -9,7 +9,7 @@ use openh264::OpenH264API;
 use skyphone::scrcpy::VideoCodec;
 use skyphone::skydive::EncodedVideoFrame;
 
-const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(45);
+const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(14);
 const PREVIEW_MAX_LONG_EDGE: u32 = 1056;
 
 #[derive(Debug, Clone)]
@@ -102,6 +102,21 @@ impl PreviewDecoder {
         }
         if !self.should_emit(now, false) {
             return None;
+        }
+        if is_jpeg {
+            // Fast path: already-sized JPEG (e.g. Windows USB worker) skips decode + re-encode.
+            if let Ok((src_w, src_h)) =
+                image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg)
+                    .into_dimensions()
+            {
+                if src_w > 0 && src_h > 0 && src_w.max(src_h) <= PREVIEW_MAX_LONG_EDGE {
+                    return Some(DecodedPreview {
+                        width: src_w,
+                        height: src_h,
+                        jpeg: bytes.to_vec(),
+                    });
+                }
+            }
         }
         let format = if is_jpeg {
             ImageFormat::Jpeg
@@ -311,6 +326,25 @@ mod tests {
                 .accept_image_at(&png, false, t0 + Duration::from_millis(60))
                 .is_some(),
             "frame after interval should be emitted"
+        );
+    }
+
+    #[test]
+    fn passthrough_sized_jpeg_without_reencoding() {
+        let mut decoder = PreviewDecoder::new();
+        let rgb = gradient_rgb(480, 1056);
+        let jpeg = encode_jpeg_rgb(480, 1056, &rgb).unwrap();
+        let t0 = Instant::now();
+        let first = decoder
+            .accept_image_at(&jpeg, true, t0)
+            .expect("sized JPEG should pass through");
+        assert_eq!((first.width, first.height), (480, 1056));
+        assert_eq!(first.jpeg, jpeg, "sized JPEG must not be re-encoded");
+        assert!(
+            decoder
+                .accept_image_at(&jpeg, true, t0 + Duration::from_millis(16))
+                .is_some(),
+            "60fps frame spacing must not be throttled"
         );
     }
 }

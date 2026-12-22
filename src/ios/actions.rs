@@ -151,6 +151,7 @@ pub fn build_wda_pinch_actions(
 pub fn resolve_ios_bundle_id(app: &str) -> String {
     let key = app.trim().to_ascii_lowercase();
     let bundle = match key.as_str() {
+        "calculator" | "计算器" | "com.apple.calculator" => "com.apple.calculator",
         "settings" | "设置" | "com.apple.preferences" => "com.apple.Preferences",
         "safari" | "浏览器" | "com.apple.mobilesafari" => "com.apple.mobilesafari",
         "camera" | "相机" | "com.apple.camera" => "com.apple.camera",
@@ -178,7 +179,7 @@ struct CursorState {
 }
 
 /// Android-consistent `computer.*` command executor backed by WebDriverAgent W3C Actions.
-pub struct IosActionExecutor<T: IosTransport> {
+pub struct IosActionExecutor<T: IosTransport + ?Sized> {
     pub udid: String,
     pub transport: Arc<T>,
     pub geometry: Arc<GeometryTracker>,
@@ -187,7 +188,7 @@ pub struct IosActionExecutor<T: IosTransport> {
     drag_points: Vec<(u32, u32)>,
 }
 
-impl<T: IosTransport> IosActionExecutor<T> {
+impl<T: IosTransport + ?Sized> IosActionExecutor<T> {
     pub fn new(
         udid: impl Into<String>,
         transport: Arc<T>,

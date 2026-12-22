@@ -72,6 +72,19 @@ async fn set_theme(
 }
 
 #[tauri::command]
+#[cfg(windows)]
+async fn preview_touch(
+    device_id: String,
+    start: [f64; 2],
+    end: [f64; 2],
+    duration_ms: u64,
+    ctrl: tauri::State<'_, Arc<AppController>>,
+) -> Result<(), AppError> {
+    ctrl.preview_touch(&device_id, start, end, duration_ms)
+        .await
+}
+
+#[tauri::command]
 fn fit_preview_frame(bounds_w: f64, bounds_h: f64, stream_w: u32, stream_h: u32) -> PreviewLayout {
     compute_preview_layout(bounds_w, bounds_h, stream_w, stream_h)
 }
@@ -206,6 +219,8 @@ pub fn run() {
             translate_message,
             set_locale,
             set_theme,
+            #[cfg(windows)]
+            preview_touch,
             fit_preview_frame,
             localize_action,
             subscribe_frames,

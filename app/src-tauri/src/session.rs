@@ -50,6 +50,8 @@ pub struct AppController {
     polling: std::sync::Once,
     frame_channel: Mutex<Option<tauri::ipc::Channel>>,
     poller: tokio::sync::Mutex<DevicePoller>,
+    #[cfg(windows)]
+    usb_preview: Mutex<std::sync::Weak<skyphone::ios::windows::UsbTransport>>,
     app: AppHandle,
 }
 
@@ -67,6 +69,8 @@ impl AppController {
             polling: std::sync::Once::new(),
             frame_channel: Mutex::new(None),
             poller: tokio::sync::Mutex::new(DevicePoller::new()),
+            #[cfg(windows)]
+            usb_preview: Mutex::default(),
             app,
         });
         controller.publish(&initial);
@@ -416,7 +420,9 @@ impl AppController {
             "macos".to_owned()
         };
         let speed = SpeedTier::parse_opt(&prefs.speed).unwrap_or_default();
-        let grant = if grant.is_none() && signed_in && speed == SpeedTier::Ultrafast {
+        let usb_preview = cfg!(windows) && device.platform == "ios";
+        let grant = if !usb_preview && grant.is_none() && signed_in && speed == SpeedTier::Ultrafast
+        {
             Some(crate::fastest::preflight(&auth_file, &sd_url).await?)
         } else {
             grant
@@ -441,7 +447,7 @@ impl AppController {
         };
 
         if device.platform == "ios" {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             {
                 let devices = skyphone::ios::discover_all_devices().await;
                 let ios_dev = devices
@@ -455,9 +461,9 @@ impl AppController {
                     sd_url,
                 );
                 opts.device_name = device.name.clone();
-                opts.fps = 15;
+                opts.fps = if cfg!(windows) { 60 } else { 15 };
                 opts.max_long_edge = 1056;
-                opts.bitrate = 2_000_000;
+                opts.bitrate = if cfg!(windows) { 4_000_000 } else { 2_000_000 };
                 opts.platform = platform;
                 opts.reasoning = prefs.reasoning;
                 opts.speed = speed;
@@ -467,6 +473,14 @@ impl AppController {
                 opts.stop_rx = Some(stop_rx);
                 opts.voice_rx = Some(voice_rx);
                 opts.observer = Some(observer);
+                // USB hotplug may preview locally. Only an explicit Start session
+                // command may upgrade a Windows phone to a remote session.
+                #[cfg(windows)]
+                skyphone::ios::session::run_usb_preview(opts, |usb| {
+                    *self.usb_preview.lock().unwrap_or_else(|e| e.into_inner()) = usb;
+                })
+                .await?;
+                #[cfg(target_os = "macos")]
                 if signed_in {
                     skyphone::ios::session::run_ios_session(opts).await?;
                 } else {
@@ -474,9 +488,9 @@ impl AppController {
                 }
                 return Ok(());
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", windows)))]
             {
-                anyhow::bail!("iOS devices are supported on macOS only.");
+                anyhow::bail!("This platform has no iOS transport.");
             }
         }
 
@@ -516,6 +530,50 @@ impl AppController {
             run_local_preview(opts).await?;
         }
         Ok(())
+    }
+
+    #[cfg(windows)]
+    pub async fn preview_touch(
+        &self,
+        device_id: &str,
+        start: [f64; 2],
+        end: [f64; 2],
+        duration_ms: u64,
+    ) -> Result<(), AppError> {
+        use skyphone::ios::{build_wda_swipe_actions, build_wda_tap_actions, IosTransport};
+        let _guard = self.transition.lock().await;
+        let snap = self.snapshot();
+        if snap.phase != AppPhase::PreviewOnly
+            || !snap
+                .active_device
+                .is_some_and(|d| d.id == device_id && d.platform == "ios")
+            || !start.iter().chain(&end).all(|v| (0.0..=1.0).contains(v))
+        {
+            return Err(AppError::new("not_connected"));
+        }
+        let usb = self
+            .usb_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade()
+            .ok_or_else(|| AppError::new("preview_ended"))?;
+        let (w, h) = usb.geometry().oriented_physical();
+        let pixel = |[x, y]: [f64; 2]| {
+            (
+                (x * (w - 1) as f64).round() as u32,
+                (y * (h - 1) as f64).round() as u32,
+            )
+        };
+        let (x, y) = pixel(start);
+        let (u, v) = pixel(end);
+        let action = if start == end {
+            build_wda_tap_actions(x, y)
+        } else {
+            build_wda_swipe_actions(x, y, u, v, duration_ms.clamp(80, 1500))
+        };
+        usb.wda_actions(device_id, action)
+            .await
+            .map_err(|e| clean_error(&format!("{e:#}")))
     }
 
     fn start_preview_mailbox(self: &Arc<Self>) -> PreviewMailbox {
@@ -747,7 +805,12 @@ impl SessionObserver for DesktopObserver {
         let rx = self.register_retry();
         self.controller.update(|core| core.enter_local_preview());
         let snap = self.controller.snapshot();
-        if snap.auth.signed_in {
+        let usb = cfg!(windows)
+            && snap
+                .active_device
+                .as_ref()
+                .is_some_and(|d| d.platform == "ios");
+        if snap.auth.signed_in && !usb {
             let ctrl = Arc::clone(&self.controller);
             tauri::async_runtime::spawn(async move {
                 let _ = ctrl.connect_device(snap.active_device.map(|d| d.id)).await;

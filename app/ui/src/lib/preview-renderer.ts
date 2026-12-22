@@ -21,7 +21,7 @@ export class PreviewRenderer {
 
   attach(canvas: HTMLCanvasElement | null) {
     this.canvas = canvas;
-    this.ctx = canvas?.getContext("2d") ?? null;
+    this.ctx = canvas?.getContext("2d", { alpha: false }) ?? null;
     if (canvas && this.lastBuffer && this.lastDeviceId && !this.hasFrames) {
       this.pendingFrame = this.lastBuffer;
       if (!this.decoding) {
@@ -58,8 +58,13 @@ export class PreviewRenderer {
         this.pendingFrame = null;
         const canvas = this.canvas;
         if (!canvas) continue;
-        const copy = current.slice();
-        const blob = new Blob([copy.buffer], { type: "image/jpeg" });
+        const part =
+          current.buffer instanceof ArrayBuffer &&
+          current.byteOffset === 0 &&
+          current.byteLength === current.buffer.byteLength
+            ? current.buffer
+            : current.slice().buffer;
+        const blob = new Blob([part], { type: "image/jpeg" });
         let bitmap: ImageBitmap | null = null;
         try {
           bitmap = await createImageBitmap(blob);
@@ -71,11 +76,11 @@ export class PreviewRenderer {
             canvas.height = bitmap.height;
           }
           this.ctx?.drawImage(bitmap, 0, 0);
-          canvas.setAttribute(
-            "aria-label",
-            `Phone preview ${bitmap.width} × ${bitmap.height}`,
-          );
           if (!this.hasFrames || widthChanged) {
+            canvas.setAttribute(
+              "aria-label",
+              `Phone preview ${bitmap.width} × ${bitmap.height}`,
+            );
             this.hasFrames = true;
             this.onChange({ hasFrames: true, width: bitmap.width, height: bitmap.height });
           }

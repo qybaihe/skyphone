@@ -330,6 +330,10 @@ pub fn derive_view(s: &AppSnapshot, t: &LocaleBundle, now_ms: f64) -> ViewModel 
     let signed_in = s.auth.signed_in;
     let active = s.active_device.as_ref();
     let is_preview_only = phase == AppPhase::PreviewOnly;
+    let usb_preview = cfg!(windows)
+        && is_preview_only
+        && s.error.is_none()
+        && active.is_some_and(|d| d.platform == "ios");
     let is_live = matches!(
         phase,
         AppPhase::Streaming | AppPhase::Controlling | AppPhase::Reconnecting
@@ -779,6 +783,12 @@ pub fn derive_view(s: &AppSnapshot, t: &LocaleBundle, now_ms: f64) -> ViewModel 
             t.t("session.state.reconnecting.title"),
             t.t("session.state.reconnecting.sub"),
         )
+    } else if usb_preview && signed_in {
+        (
+            "preview",
+            t.t("notice.previewSignedOut.title"),
+            t.t("device.usbPreview"),
+        )
     } else if is_preview_only {
         if signed_in {
             (
@@ -903,6 +913,10 @@ pub fn derive_view(s: &AppSnapshot, t: &LocaleBundle, now_ms: f64) -> ViewModel 
             t.t("session.stream.reconnect.title"),
             t.t("session.stream.reconnect.sub"),
         ),
+        AppPhase::PreviewOnly if usb_preview && signed_in => (
+            t.t("notice.previewSignedOut.title"),
+            t.t("device.usbPreview"),
+        ),
         AppPhase::PreviewOnly if !signed_in => (
             t.t("session.stream.previewSignedOut.title"),
             t.t("session.stream.previewSignedOut.sub"),
@@ -938,7 +952,9 @@ pub fn derive_view(s: &AppSnapshot, t: &LocaleBundle, now_ms: f64) -> ViewModel 
         logs,
         preview_only: is_preview_only,
         preview_action_label: is_preview_only.then(|| {
-            if signed_in {
+            if usb_preview && signed_in {
+                t.t("onboarding.step.start.button")
+            } else if signed_in {
                 t.t("session.previewRetry")
             } else {
                 t.t("onboarding.step.account.signIn")
@@ -952,7 +968,12 @@ pub fn derive_view(s: &AppSnapshot, t: &LocaleBundle, now_ms: f64) -> ViewModel 
             }
             .to_owned()
         }),
-        preview_variant: if signed_in { "warning" } else { "info" }.to_owned(),
+        preview_variant: if signed_in && !usb_preview {
+            "warning"
+        } else {
+            "info"
+        }
+        .to_owned(),
     };
 
     // Composer
@@ -1074,6 +1095,21 @@ fn derive_notice(
                 body: t.t("notice.previewSignedOut.body"),
                 action_label: Some(t.t("onboarding.step.account.signIn")),
                 action_command: Some("start_oauth".to_owned()),
+            });
+        }
+        if cfg!(windows)
+            && s.error.is_none()
+            && s.active_device
+                .as_ref()
+                .is_some_and(|d| d.platform == "ios")
+        {
+            return Some(NoticeView {
+                key: "preview:usb".to_owned(),
+                variant: "info".to_owned(),
+                title: t.t("notice.previewSignedOut.title"),
+                body: t.t("device.usbPreview"),
+                action_label: Some(t.t("onboarding.step.start.button")),
+                action_command: Some("retry_session".to_owned()),
             });
         }
         let err = s.error.as_ref();

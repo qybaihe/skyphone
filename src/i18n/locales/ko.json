@@ -42,6 +42,9 @@
     "unauthorizedHint": "휴대폰 잠금을 해제하고 'USB 디버깅 허용'을 탭하세요",
     "offlineHint": "케이블을 다시 연결하거나 화면을 켠 후 새로고침하세요",
     "genericAndroid": "Android 기기",
+    "usbPreview": "마우스로 탭하거나 드래그하세요. 세션을 시작해야 화면이 Skydive와 공유됩니다.",
+    "usbMouse": "마우스 제어",
+    "iosWindows": "iPhone을 USB로 연결하고 잠금을 해제한 다음 PC를 신뢰하고 개발자 모드를 켜세요.",
     "emptyTips": {
       "android": "Android: 개발자 옵션 → USB 디버깅을 켜세요.",
       "ios": "iOS: 시뮬레이터를 실행하거나 iPhone에서 이 Mac을 신뢰하세요."
@@ -412,6 +415,10 @@
     "adb_missing": {
       "title": "Android 도구(adb)를 찾을 수 없음",
       "body": "Android platform-tools를 설치하거나 에뮬레이터를 시작한 후 다시 시도하세요."
+    },
+    "ios_usb": {
+      "title": "iPhone USB 연결 실패",
+      "body": "세로 모드에서 잠금을 해제하고 신뢰 설정, 개발자 모드, 개발자 이미지 및 USB 환경을 확인하세요."
     },
     "wda_unreachable": {
       "title": "iOS 브리지에 연결할 수 없음",

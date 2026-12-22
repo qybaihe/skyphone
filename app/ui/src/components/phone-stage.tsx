@@ -1,5 +1,6 @@
 import * as React from "react";
-import { Loader2, Smartphone } from "lucide-react";
+import { Loader2, MousePointer2, Smartphone } from "lucide-react";
+import { toast } from "sonner";
 import { StatusPill } from "@/components/motion/status-pill";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fitPreviewLocal } from "@/lib/bridge";
@@ -18,6 +19,17 @@ interface PhoneStageProps {
   layoutOverride?: PreviewLayout | null;
 }
 
+// The canvas uses object-contain. Ignore the side bars rather than sending
+// edge taps when the preview and the phone have different aspect ratios.
+function point(event: React.PointerEvent<HTMLCanvasElement>): [number, number] | null {
+  const el = event.currentTarget;
+  const box = el.getBoundingClientRect();
+  const ratio = Math.min(box.width / el.width, box.height / el.height);
+  const x = 0.5 + (event.clientX - box.left - box.width / 2) / (el.width * ratio);
+  const y = 0.5 + (event.clientY - box.top - box.height / 2) / (el.height * ratio);
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? [x, y] : null;
+}
+
 export function PhoneStage({
   state,
   bridge,
@@ -28,6 +40,48 @@ export function PhoneStage({
   layoutOverride,
 }: PhoneStageProps) {
   const { stage } = state.view;
+  const active = state.snapshot.active_device;
+  const usbId = !bridge.isMock && hasFrames && state.view.is_preview_only &&
+    active?.platform === "ios" &&
+    navigator.userAgent.includes("Windows") ? active.id : null;
+  const [enabledFor, enable] = React.useState<string | null>(null);
+  const touchEnabled = !!usbId && enabledFor === usbId;
+  const press = React.useRef<{ xy: [number, number]; time: number; id: number } | null>(null);
+  const pending = React.useRef(false);
+  React.useEffect(() => {
+    press.current = null;
+    enable(null);
+  }, [usbId]);
+
+  function down(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!touchEnabled || pending.current || !event.isPrimary || event.button !== 0) return;
+    const xy = point(event);
+    if (!xy) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    press.current = { xy, time: performance.now(), id: event.pointerId };
+  }
+
+  async function up(event: React.PointerEvent<HTMLCanvasElement>) {
+    const origin = press.current;
+    if (!origin || origin.id !== event.pointerId || !touchEnabled || !usbId) return;
+    press.current = null;
+    const end = point(event);
+    if (!end) return;
+    const [x, y] = origin.xy;
+    const tap = Math.hypot((x - end[0]) * streamW, (y - end[1]) * streamH) < 10;
+    pending.current = true;
+    try {
+      await bridge.invoke("preview_touch", {
+        deviceId: usbId, start: origin.xy, end: tap ? origin.xy : end,
+        durationMs: Math.round(performance.now() - origin.time),
+      });
+    } catch {
+      enable(null);
+      toast.error(translate(state.i18n, "errors.ios_usb.title"));
+    } finally {
+      pending.current = false;
+    }
+  }
   const boundsRef = React.useRef<HTMLDivElement>(null);
   const [localLayout, setLocalLayout] = React.useState<PreviewLayout>(() =>
     fitPreviewLocal(480, 560, 480, 1056),
@@ -93,6 +147,20 @@ export function PhoneStage({
           </span>
           <span className="truncate text-[11px] text-muted-foreground">{stage.device_detail}</span>
         </div>
+        {usbId && (
+          <button
+            type="button"
+            aria-pressed={touchEnabled}
+            onClick={() => enable(touchEnabled ? null : usbId)}
+            className={cn(
+              "ml-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium",
+              touchEnabled ? "border-transparent bg-foreground text-background" : "border-border bg-card hover:bg-secondary",
+            )}
+          >
+            <MousePointer2 className="h-3.5 w-3.5" />
+            {translate(state.i18n, "device.usbMouse")}
+          </button>
+        )}
         {stage.badge && (
           <StatusPill
             label={stage.badge}
@@ -133,9 +201,14 @@ export function PhoneStage({
               <canvas
                 ref={canvasRef}
                 id="screen-canvas"
+                onPointerDown={down}
+                onPointerUp={up}
+                onLostPointerCapture={() => { press.current = null; }}
+                onPointerCancel={() => { press.current = null; }}
                 className={cn(
                   "absolute inset-0 h-full w-full object-contain transition-opacity duration-200",
                   hasFrames ? "block" : "hidden",
+                  touchEnabled && "cursor-pointer touch-none",
                   stage.show_reconnecting && "opacity-50 grayscale",
                 )}
               />

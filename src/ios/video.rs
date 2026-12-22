@@ -77,7 +77,7 @@ impl IosH264Encoder {
             .intra_frame_period(IntraFramePeriod::from_num_frames(
                 fps.saturating_mul(2).max(1),
             ))
-            .num_threads(2)
+            .num_threads(4)
             .adaptive_quantization(false)
             .background_detection(false)
             .skip_frames(true);
@@ -125,16 +125,20 @@ impl IosH264Encoder {
             });
         }
 
-        let resized = if (src_w, src_h) == (vw, vh) {
-            rgb.to_vec()
+        let resized_buf;
+        let rgb_slice: &[u8] = if (src_w, src_h) == (vw, vh) {
+            rgb
         } else {
             let img = image::RgbImage::from_raw(src_w, src_h, rgb.to_vec())
                 .ok_or_else(|| anyhow::anyhow!("invalid RGB8 buffer size for {src_w}x{src_h}"))?;
-            image::imageops::resize(&img, vw, vh, image::imageops::FilterType::Triangle).into_raw()
+            resized_buf =
+                image::imageops::resize(&img, vw, vh, image::imageops::FilterType::Triangle)
+                    .into_raw();
+            &resized_buf
         };
 
         let yuv =
-            YUVBuffer::from_rgb8_source(RgbSliceU8::new(&resized, (vw as usize, vh as usize)));
+            YUVBuffer::from_rgb8_source(RgbSliceU8::new(rgb_slice, (vw as usize, vh as usize)));
         if self.force_keyframe {
             self.encoder.force_intra_frame();
             self.force_keyframe = false;
@@ -182,6 +186,11 @@ type MjpegByteStream = Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>
 /// 2. `xcrun simctl io <udid> screenshot` polling (simulator fallback without MJPEG).
 /// 3. WDA `/screenshot` PNG polling (physical device / WDA-only fallback).
 pub enum IosFrameSource {
+    #[cfg(windows)]
+    Usb {
+        transport: std::sync::Arc<super::windows::UsbTransport>,
+        frames: super::windows::UsbFrameReceiver,
+    },
     Auto {
         udid: String,
         is_simulator: bool,
@@ -210,6 +219,12 @@ impl IosFrameSource {
     /// Captures the next raw PNG or JPEG frame, returning `(bytes, capture_elapsed, source_name)`.
     pub async fn next_image(&mut self) -> Result<Option<(Vec<u8>, Duration, &'static str)>> {
         match self {
+            #[cfg(windows)]
+            Self::Usb { frames, .. } => {
+                let start = Instant::now();
+                let frame = frames.next_frame().await?;
+                Ok(Some((frame.to_vec(), start.elapsed(), "usb_coredevice")))
+            }
             Self::Auto {
                 udid,
                 is_simulator,

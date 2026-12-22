@@ -270,7 +270,7 @@ export function OnboardingPanel({
               </div>
               <div className="flex items-start gap-2">
                 <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{t("device.emptyTips.ios")}</span>
+                <span>{t(navigator.userAgent.includes("Windows") ? "device.iosWindows" : "device.emptyTips.ios")}</span>
               </div>
             </div>
           )}
