@@ -1463,6 +1463,27 @@ impl StopReason {
     }
 }
 
+enum AudioInput {
+    Computer(Vec<i16>),
+    Phone(Vec<i16>),
+    Tick,
+}
+
+async fn next_audio_input(
+    mic: &Mutex<mpsc::UnboundedReceiver<Vec<i16>>>,
+    phone: &Mutex<mpsc::UnboundedReceiver<Vec<i16>>>,
+    computer_voice: bool,
+    tick: &mut tokio::time::Interval,
+) -> AudioInput {
+    tokio::select! {
+        Some(frame) = async { mic.lock().await.recv().await }, if computer_voice => AudioInput::Computer(frame),
+        Some(frame) = async { phone.lock().await.recv().await } => AudioInput::Phone(frame),
+        // Muting stops the producer before draining its queue. Always wake to
+        // release pending receiver locks, even when no silence packet is due.
+        _ = tick.tick() => AudioInput::Tick,
+    }
+}
+
 fn spawn_phone_audio_task(
     mut audio_stream: tokio::net::TcpStream,
     phone_pcm_tx: mpsc::UnboundedSender<Vec<i16>>,
@@ -2106,15 +2127,24 @@ async fn run_session_supervisor(
             };
             let mut mixer = AudioUplinkMixer::new(mic_source, voice_mutable);
             let mut tick = tokio::time::interval(Duration::from_millis(20));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                mixer.set_voice_enabled(voice_flag.load(Ordering::SeqCst));
+                let enabled = voice_flag.load(Ordering::SeqCst);
+                mixer.set_voice_enabled(enabled);
                 mixer.set_phone_connected(phone_audio_for_task.load(Ordering::SeqCst));
-                let want_silence = mixer.wants_silence_tick();
-                let computer_voice =
-                    mic_source == MicSource::Computer && voice_flag.load(Ordering::SeqCst);
-                tokio::select! {
-                    Some(mic_frame) = async { mic_rx_for_task.lock().await.recv().await }, if computer_voice => {
-                        if let (Some(enc), Some(pcm)) = (encoder.as_mut(), mixer.on_computer_mic_frame(&mic_frame)) {
+                let computer_voice = mic_source == MicSource::Computer && enabled;
+                match next_audio_input(
+                    &mic_rx_for_task,
+                    &phone_rx_for_task,
+                    computer_voice,
+                    &mut tick,
+                )
+                .await
+                {
+                    AudioInput::Computer(mic_frame) => {
+                        if let (Some(enc), Some(pcm)) =
+                            (encoder.as_mut(), mixer.on_computer_mic_frame(&mic_frame))
+                        {
                             if let Ok(pkt) = enc.encode_frame(&pcm) {
                                 let sample = Sample {
                                     data: pkt,
@@ -2127,8 +2157,10 @@ async fn run_session_supervisor(
                             }
                         }
                     }
-                    Some(phone_frame) = async { phone_rx_for_task.lock().await.recv().await } => {
-                        if let (Some(enc), Some(pcm)) = (encoder.as_mut(), mixer.on_phone_frame(phone_frame)) {
+                    AudioInput::Phone(phone_frame) => {
+                        if let (Some(enc), Some(pcm)) =
+                            (encoder.as_mut(), mixer.on_phone_frame(phone_frame))
+                        {
                             if let Ok(pkt) = enc.encode_frame(&pcm) {
                                 let sample = Sample {
                                     data: pkt,
@@ -2141,7 +2173,7 @@ async fn run_session_supervisor(
                             }
                         }
                     }
-                    _ = tick.tick(), if want_silence => {
+                    AudioInput::Tick if mixer.wants_silence_tick() => {
                         if let Some(enc) = encoder.as_mut() {
                             if let Ok(pkt) = enc.encode_frame(&mixer.silence_frame()) {
                                 let sample = Sample {
@@ -2155,6 +2187,7 @@ async fn run_session_supervisor(
                             }
                         }
                     }
+                    AudioInput::Tick => {}
                 }
             }
         });
@@ -2862,6 +2895,56 @@ mod tests {
     use super::*;
     use crate::cli::SpeedTier;
     use crate::scrcpy::protocol::{FLAG_CODEC_CONFIG, FLAG_KEYFRAME, FLAG_STREAM_META};
+
+    #[tokio::test]
+    async fn audio_tick_releases_idle_receivers_for_mute_and_reenable() {
+        let (tx, mic) = mpsc::unbounded_channel();
+        let mic = Mutex::new(mic);
+        let (_phone_tx, phone) = mpsc::unbounded_channel();
+        let phone = Mutex::new(phone);
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        tick.tick().await;
+
+        {
+            let wait = next_audio_input(&mic, &phone, true, &mut tick);
+            tokio::pin!(wait);
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            assert!(mic.try_lock().is_err());
+            assert!(phone.try_lock().is_err());
+            let input = tokio::time::timeout(Duration::from_secs(1), wait)
+                .await
+                .unwrap();
+            assert!(matches!(input, AudioInput::Tick));
+        }
+        assert!(mic.try_lock().is_ok());
+        assert!(phone.try_lock().is_ok());
+
+        // A late frame must not be consumed while muted.
+        tx.send(vec![1]).unwrap();
+        assert!(matches!(
+            next_audio_input(&mic, &phone, false, &mut tick).await,
+            AudioInput::Tick
+        ));
+        assert_eq!(mic.lock().await.try_recv().unwrap(), vec![1]);
+        tx.send(vec![2]).unwrap();
+        tick.reset_after(Duration::from_secs(5));
+        assert!(
+            matches!(next_audio_input(&mic, &phone, true, &mut tick).await,
+            AudioInput::Computer(data) if data == [2])
+        );
+    }
+
+    #[tokio::test]
+    async fn audio_tick_remains_enabled_after_inputs_close() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        drop(tx);
+        let rx = Mutex::new(rx);
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        assert!(matches!(
+            next_audio_input(&rx, &rx, false, &mut tick).await,
+            AudioInput::Tick
+        ));
+    }
 
     #[tokio::test]
     async fn local_preview_only_retries_on_request_and_prioritizes_stop() {
