@@ -51,7 +51,7 @@ jobs:
 
       - name: USB framing and iOS pipeline tests
         if: runner.os == 'macOS'
-        run: cargo test --locked --features ios --lib ios::
+        run: 'cargo test --locked --features ios --lib ios::'
 
       - name: Release script unit tests
         if: runner.os == 'Linux'
