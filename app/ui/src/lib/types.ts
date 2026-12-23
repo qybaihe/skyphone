@@ -133,6 +133,7 @@ export interface ViewModel {
   is_preview_only: boolean;
   has_active_device: boolean;
   can_scan: boolean;
+  windows_iphone_usb: boolean;
   can_preview: boolean;
   can_control_remote: boolean;
   auth_required: boolean;

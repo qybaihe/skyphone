@@ -35,6 +35,7 @@
     "detail": {
       "android": "Android {version} · {connection}",
       "ios": "iOS {version} · {connection}",
+      "iosNoVersion": "iOS · {connection}",
       "unauthorized": "Depuración USB no autorizada · {connection}",
       "offline": "Sin conexión · {connection}"
     },

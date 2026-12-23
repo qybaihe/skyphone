@@ -10,6 +10,8 @@ mod state;
 mod tray;
 mod view;
 
+const WINDOWS_IPHONE_USB: bool = cfg!(all(windows, feature = "windows-iphone-usb"));
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -72,7 +74,7 @@ async fn set_theme(
 }
 
 #[tauri::command]
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-iphone-usb"))]
 async fn preview_touch(
     device_id: String,
     start: [f64; 2],
@@ -219,7 +221,7 @@ pub fn run() {
             translate_message,
             set_locale,
             set_theme,
-            #[cfg(windows)]
+            #[cfg(all(windows, feature = "windows-iphone-usb"))]
             preview_touch,
             fit_preview_frame,
             localize_action,

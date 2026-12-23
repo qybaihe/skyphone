@@ -182,6 +182,7 @@ pub struct ViewModel {
     pub is_preview_only: bool,
     pub has_active_device: bool,
     pub can_scan: bool,
+    pub windows_iphone_usb: bool,
     pub can_preview: bool,
     pub can_control_remote: bool,
     pub auth_required: bool,
@@ -330,7 +331,7 @@ pub fn derive_view(s: &AppSnapshot, t: &LocaleBundle, now_ms: f64) -> ViewModel 
     let signed_in = s.auth.signed_in;
     let active = s.active_device.as_ref();
     let is_preview_only = phase == AppPhase::PreviewOnly;
-    let usb_preview = cfg!(windows)
+    let usb_preview = crate::WINDOWS_IPHONE_USB
         && is_preview_only
         && s.error.is_none()
         && active.is_some_and(|d| d.platform == "ios");
@@ -1065,6 +1066,7 @@ pub fn derive_view(s: &AppSnapshot, t: &LocaleBundle, now_ms: f64) -> ViewModel 
         is_preview_only,
         has_active_device: active.is_some(),
         can_scan: s.can_scan_devices(),
+        windows_iphone_usb: crate::WINDOWS_IPHONE_USB,
         can_preview: s.can_preview(),
         can_control_remote: s.can_control_remote(),
         auth_required: !signed_in,
@@ -1097,7 +1099,7 @@ fn derive_notice(
                 action_command: Some("start_oauth".to_owned()),
             });
         }
-        if cfg!(windows)
+        if crate::WINDOWS_IPHONE_USB
             && s.error.is_none()
             && s.active_device
                 .as_ref()

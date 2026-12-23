@@ -45,6 +45,11 @@ impl AppError {
     }
 
     pub fn localize(&self, bundle: &LocaleBundle) -> String {
+        if self.code == "ios_usb" {
+            if let Some(detail) = self.detail.as_deref().filter(|s| !s.is_empty()) {
+                return detail.to_owned();
+            }
+        }
         let body_key = format!("errors.{}.body", self.code);
         let direct_key = format!("errors.{}", self.code);
         let body = bundle.format(&body_key, &self.params);

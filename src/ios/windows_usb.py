@@ -33,8 +33,15 @@ def _write_packet_sync(tag, data=b""):
     sys.stdout.buffer.flush()
 
 
-def reply(data=b"", error=False):
-    _write_packet_sync(TAG_ERR if error else TAG_OK, data)
+def error_text(exc):
+    message = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, ModuleNotFoundError):
+        message += ". Install scripts/windows-ios/requirements.txt in the USB worker environment"
+    return message[:1024]
+
+
+def warn(message):
+    print(message[:1024], file=sys.stderr, flush=True)
 
 
 def path_for(source, size):
@@ -77,8 +84,8 @@ async def gesture(hid, actions, size):
     async def emit(event):
         await hid.send_digitizer(*current[0], event, second=current[1] if len(current) > 1 else None)
 
-    await emit(DIGITIZER_EVENT_START)
     try:
+        await emit(DIGITIZER_EVENT_START)
         for i in range(1, len(paths[0])):
             duration = paths[0][i][0]
             target = [path[i][1] for path in paths]
@@ -112,8 +119,8 @@ def keyboard_codes(text):
 
 
 async def press(hid, page, key):
-    await hid.send_button(page, key, 1)
     try:
+        await hid.send_button(page, key, 1)
         await asyncio.sleep(0.045)
     finally:
         await hid.send_button(page, key, 2)
@@ -241,17 +248,23 @@ class _FastHevcTranscoder:
         with suppress(Exception):
             list(self._codec.decode(av.Packet(ps_annexb)))
 
-        self._inq = queue.Queue()
+        self._inq = queue.Queue(maxsize=8)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="skyphone-hevc-jpeg", daemon=True)
         self._thread.start()
 
     def feed(self, annexb):
-        self._inq.put(annexb)
+        # Never block the tunnel's event loop (also handles HID). Dropping an
+        # access unit can invalidate prediction references, so request an IDR.
+        try:
+            self._inq.put_nowait(annexb)
+        except queue.Full:
+            self._fire_decode_error()
 
     def close(self):
         self._stop.set()
-        self._inq.put(None)
+        with suppress(queue.Full):
+            self._inq.put_nowait(None)
         self._thread.join(timeout=2.0)
 
     def _fire_decode_error(self):
@@ -437,7 +450,6 @@ class Phone:
         self.video = None
 
     async def capture(self):
-        from PIL import Image
         if self.video:
             return await self.video.capture(self.edge)
         raw = await self.screenshots.get_screenshot()
@@ -478,9 +490,9 @@ class Phone:
             if len(args[0]) > 200:
                 raise ValueError("Split USB keyboard input into at most 200 characters")
             for shift, code in keyboard_codes(args[0]):
-                if shift:
-                    await self.hid.send_button(7, 0xE1, 1)
                 try:
+                    if shift:
+                        await self.hid.send_button(7, 0xE1, 1)
                     await press(self.hid, 7, code)
                 finally:
                     if shift:
@@ -543,9 +555,15 @@ async def run(serial, edge):
             video = Video(rsd, edge=phone.edge, on_jpeg=on_video_jpeg, on_error=on_stream_error)
             try:
                 await asyncio.wait_for(video.start(), 10)
-            except Exception:
+            except Exception as exc:
+                warn(f"HEVC video unavailable, falling back to DVT screenshots: {error_text(exc)}")
                 with suppress(Exception):
                     await video.close()
+                # The abandoned live stream must not poison the DVT fallback.
+                fatal_msg[0] = None
+                fatal_event.clear()
+                latest_frame[0] = None
+                frame_ready.clear()
             else:
                 stack.push_async_callback(video.close)
                 phone.size = video.size
@@ -574,55 +592,62 @@ async def run(serial, edge):
                         await send_packet(TAG_FRAME, jpeg)
             else:
                 while not fatal_event.is_set():
+                    # Leave room for input traffic on the shared DVT tunnel.
+                    await asyncio.sleep(1 / 15)
                     try:
                         jpeg = await phone.capture()
                     except Exception as exc:
-                        on_stream_error(str(exc))
+                        on_stream_error(error_text(exc))
                         break
                     await send_packet(TAG_FRAME, jpeg)
             if fatal_msg[0] is not None:
-                await send_packet(TAG_STREAM_ERR, fatal_msg[0].encode()[:160])
+                await send_packet(TAG_STREAM_ERR, fatal_msg[0].encode()[:1024])
 
-        pusher = asyncio.create_task(push_frames())
-        fatal_wait = asyncio.create_task(fatal_event.wait())
-        try:
-            while not fatal_event.is_set():
-                read_task = asyncio.create_task(
-                    asyncio.to_thread(sys.stdin.buffer.readline, MAX_LINE + 1)
-                )
-                done, _ = await asyncio.wait(
-                    {read_task, fatal_wait}, return_when=asyncio.FIRST_COMPLETED
-                )
-                if fatal_wait in done:
-                    read_task.cancel()
-                    break
-                line = read_task.result()
-                if not line or fatal_event.is_set():
-                    break
-                if len(line) > MAX_LINE or not line.endswith(b"\n"):
-                    raise ValueError("Invalid command length")
+        async def read_line():
+            return await asyncio.to_thread(sys.stdin.buffer.readline, MAX_LINE + 1)
+
+        await serve(phone, read_line, send_packet, stream_started, push_frames)
+
+
+async def serve(phone, read_line, send_packet, stream_started, push_frames):
+    """Read ahead while the single in-flight command runs so EOF can cancel it."""
+    lines = asyncio.Queue(maxsize=1)
+
+    async def read_input():
+        while line := await read_line():
+            if len(line) > MAX_LINE or not line.endswith(b"\n"):
+                raise ValueError("Invalid command length")
+            await lines.put(line)
+
+    async def commands():
+        while True:
+            line = await lines.get()
+            try:
                 request = json.loads(line)
-                try:
-                    data = await phone.command(*request)
-                    await send_packet(TAG_OK, data)
-                    if request[0] == "screen":
-                        stream_started.set()
-                except ValueError as exc:
-                    await send_packet(TAG_ERR, str(exc).encode()[:160])
-                    if request[0] in ("frame", "screen"):
-                        return
-        finally:
-            fatal_event.set()
-            stream_started.set()
-            frame_ready.set()
-            fatal_wait.cancel()
-            pusher.cancel()
-            with suppress(asyncio.CancelledError, Exception):
-                await pusher
+                if not isinstance(request, list) or not request or not isinstance(request[0], str):
+                    raise ValueError("Expected a command array")
+                data = await phone.command(*request)
+            except Exception as exc:
+                await send_packet(TAG_ERR, error_text(exc).encode())
+                continue
+            await send_packet(TAG_OK, data)
+            if request[0] == "screen":
+                stream_started.set()
+
+    tasks = [asyncio.create_task(fn()) for fn in (read_input, commands, push_frames)]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        # Wait for the key-up / Shift-up / contact-end finally blocks on EOF.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":
     try:
         asyncio.run(run(sys.argv[1], int(sys.argv[2])))
     except Exception as exc:
-        reply((type(exc).__name__ + ": check USB trust, Developer Mode and the developer image").encode(), error=True)
+        _write_packet_sync(TAG_STREAM_ERR, error_text(exc).encode())

@@ -187,6 +187,7 @@ struct IosSharedVideo {
     keyframe_requested: AtomicBool,
     stop: AtomicBool,
     capture_ended: AtomicBool,
+    encoder_error: tokio::sync::watch::Sender<Option<String>>,
 }
 
 impl IosSharedVideo {
@@ -205,7 +206,33 @@ impl IosSharedVideo {
             keyframe_requested: AtomicBool::new(true),
             stop: AtomicBool::new(false),
             capture_ended: AtomicBool::new(false),
+            encoder_error: tokio::sync::watch::Sender::new(None),
         })
+    }
+
+    fn fail_encoder(&self, message: String) {
+        tracing::warn!("{message}");
+        self.encoder_error.send_replace(Some(message));
+        self.capture_ended.store(true, Ordering::SeqCst);
+    }
+
+    async fn init_encoder(
+        &self,
+        init: impl FnOnce() -> Result<IosH264Encoder> + Send + 'static,
+    ) -> Option<IosH264Encoder> {
+        match tokio::task::spawn_blocking(init).await {
+            Ok(Ok(enc)) => return Some(enc),
+            Ok(Err(e)) => self.fail_encoder(format!("iOS H.264 encoder init failed: {e:#}")),
+            Err(e) => self.fail_encoder(format!("iOS H.264 encoder task failed: {e}")),
+        }
+        None
+    }
+
+    fn check_encoder(&self) -> Result<()> {
+        if let Some(message) = self.encoder_error.borrow().as_ref() {
+            anyhow::bail!("{message}");
+        }
+        Ok(())
     }
 
     fn enable_encoding(&self) {
@@ -310,6 +337,7 @@ fn spawn_ios_video_pipeline(
         let (encode_tx, mut encode_rx) =
             tokio::sync::watch::channel::<Option<(u64, Arc<Vec<u8>>)>>(None);
 
+        let mut encoder_error = shared.encoder_error.subscribe();
         let enc_shared = Arc::clone(&shared);
         let enc_geometry = Arc::clone(&geometry);
         let enc_screen = Arc::clone(&screen);
@@ -352,34 +380,32 @@ fn spawn_ios_video_pipeline(
                 let mut enc = match encoder.take() {
                     Some(e) => e,
                     None => {
-                        let cfg = (max_long_edge, fps, bitrate);
-                        match tokio::task::spawn_blocking(move || {
-                            IosH264Encoder::new(cfg.0, cfg.1, cfg.2)
-                        })
-                        .await
-                        {
-                            Ok(Ok(e)) => e,
-                            Ok(Err(e)) => {
-                                tracing::warn!("iOS H.264 encoder init failed: {e}");
-                                break;
-                            }
-                            Err(_) => break,
-                        }
+                        let Some(enc) = enc_shared
+                            .init_encoder(move || IosH264Encoder::new(max_long_edge, fps, bitrate))
+                            .await
+                        else {
+                            break;
+                        };
+                        enc
                     }
                 };
 
                 let force_idr = enc_shared.keyframe_requested.swap(false, Ordering::SeqCst);
                 let t_enc = Instant::now();
-                let Ok((returned_encoder, encode_res)) = tokio::task::spawn_blocking(move || {
+                let encoded = tokio::task::spawn_blocking(move || {
                     if force_idr {
                         enc.request_keyframe();
                     }
                     let res = enc.encode_image(&img_bytes);
                     (enc, res)
                 })
-                .await
-                else {
-                    break;
+                .await;
+                let (returned_encoder, encode_res) = match encoded {
+                    Ok(output) => output,
+                    Err(e) => {
+                        enc_shared.fail_encoder(format!("iOS H.264 encode task failed: {e}"));
+                        break;
+                    }
                 };
                 encoder = Some(returned_encoder);
                 let events = match encode_res {
@@ -449,7 +475,11 @@ fn spawn_ios_video_pipeline(
                     None => next.await,
                 }
             };
-            let Some((img_bytes, capture_dur, source_name)) = image.await? else {
+            let captured = tokio::select! {
+                result = image => result?,
+                _ = encoder_error.changed() => return shared.check_encoder(),
+            };
+            let Some((img_bytes, capture_dur, source_name)) = captured else {
                 break;
             };
             if let Some(obs) = &observer {
@@ -500,6 +530,7 @@ pub async fn dry_run_ios(opts: &IosSessionOptions, duration_secs: f64) -> Result
     }
     shared.stop.store(true, Ordering::SeqCst);
     pipeline.abort();
+    shared.check_encoder()?;
     let elapsed = t0.elapsed().as_secs_f64();
     let m = metrics.lock().await.clone();
     anyhow::ensure!(m.frames_encoded > 0, "No iOS frames encoded during dry run");
@@ -529,16 +560,17 @@ enum IosPreviewOutcome {
 /// Streams local iOS preview frames to the observer without credentials or Skydive.
 /// Upgrades in place to `run_ios_bridge` only after the observer signals retry.
 pub async fn run_local_ios_preview(opts: IosSessionOptions) -> Result<IosSessionSummary> {
-    preview_with_transport(opts, |_| {}).await
+    preview_with_transport(opts, None, |_| {}).await
 }
 
 /// Register a weak handle so the Windows preview can share the current USB tunnel.
 #[cfg(windows)]
 pub async fn run_usb_preview(
     opts: IosSessionOptions,
+    speed: tokio::sync::watch::Receiver<crate::cli::SpeedTier>,
     ready: impl FnOnce(std::sync::Weak<super::windows::UsbTransport>),
 ) -> Result<IosSessionSummary> {
-    preview_with_transport(opts, |source| {
+    preview_with_transport(opts, Some(speed), |source| {
         if let IosFrameSource::Usb { transport, .. } = source {
             ready(Arc::downgrade(transport));
         }
@@ -548,6 +580,7 @@ pub async fn run_usb_preview(
 
 async fn preview_with_transport(
     mut opts: IosSessionOptions,
+    speed: Option<tokio::sync::watch::Receiver<crate::cli::SpeedTier>>,
     ready: impl FnOnce(&IosFrameSource),
 ) -> Result<IosSessionSummary> {
     if let Some(obs) = &opts.observer {
@@ -631,6 +664,9 @@ async fn preview_with_transport(
         }
     };
 
+    if let Some(speed) = speed {
+        opts.speed = *speed.borrow();
+    }
     shared.enable_encoding();
     let result = run_ios_bridge(
         &mut opts, &creds, &transport, &geometry, &screen, &shared, &metrics,
@@ -1016,8 +1052,13 @@ async fn run_ios_bridge(
     let mut prev_telemetry_tick = Instant::now();
     let mut prev_encoded_frames = metrics.lock().await.frames_encoded;
 
+    // A lazy encoder may already have failed while the handshake was in flight.
+    let mut encoder_error = shared.encoder_error.subscribe();
     let stop_reason: String = 'bridge: loop {
         tokio::select! {
+            _ = async { drop(encoder_error.wait_for(Option::is_some).await); } => {
+                break 'bridge "encoder_failed".to_owned();
+            }
             _ = tokio::signal::ctrl_c() => {
                 break 'bridge "sigint".to_owned();
             }
@@ -1231,6 +1272,7 @@ async fn run_ios_bridge(
         t.abort();
     }
     let _ = peer.pc.close().await;
+    shared.check_encoder()?;
     anyhow::ensure!(
         stop_reason != "capture_ended",
         "iOS capture ended; reconnect the device"
@@ -1305,5 +1347,38 @@ impl super::IosTransport for WdaSessionTransport {
         }
         self.wda.launch_app(bundle_id).await?;
         Ok(format!("Activated {bundle_id} on {}", self.udid))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lazy_encoder_failure_wakes_capture_and_survives_late_bridge_subscription() {
+        let shared = IosSharedVideo::new(false);
+        let mut capture = shared.encoder_error.subscribe();
+        shared.enable_encoding();
+        assert!(shared
+            .init_encoder(|| anyhow::bail!("test codec unavailable"))
+            .await
+            .is_none());
+        assert!(capture.has_changed().unwrap());
+        capture.changed().await.unwrap();
+        assert!(shared.capture_ended.load(Ordering::SeqCst));
+        let mut bridge = shared.encoder_error.subscribe();
+        let reason = tokio::time::timeout(Duration::from_secs(1), bridge.wait_for(Option::is_some))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(reason
+            .as_deref()
+            .unwrap()
+            .contains("test codec unavailable"));
+        assert!(shared
+            .check_encoder()
+            .unwrap_err()
+            .to_string()
+            .contains("test codec unavailable"));
     }
 }

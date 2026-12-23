@@ -43,7 +43,7 @@ export function PhoneStage({
   const active = state.snapshot.active_device;
   const usbId = !bridge.isMock && hasFrames && state.view.is_preview_only &&
     active?.platform === "ios" &&
-    navigator.userAgent.includes("Windows") ? active.id : null;
+    state.view.windows_iphone_usb ? active.id : null;
   const [enabledFor, enable] = React.useState<string | null>(null);
   const touchEnabled = !!usbId && enabledFor === usbId;
   const press = React.useRef<{ xy: [number, number]; time: number; id: number } | null>(null);

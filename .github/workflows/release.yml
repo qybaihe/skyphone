@@ -86,7 +86,7 @@ jobs:
           - name: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            features: ios
+            features: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -139,7 +139,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo build --release --locked --target ${{ matrix.target }} --features ${{ matrix.features }}
+          cargo build --release --locked --target ${{ matrix.target }}
           $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
           $zip = "skyphone-$version-${{ matrix.target }}.zip"
           Compress-Archive -Path "target/${{ matrix.target }}/release/skyphone.exe", "LICENSE", "LICENSES", "README.md" -DestinationPath $zip -Force

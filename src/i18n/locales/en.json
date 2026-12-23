@@ -35,6 +35,7 @@
     "detail": {
       "android": "Android {version} · {connection}",
       "ios": "iOS {version} · {connection}",
+      "iosNoVersion": "iOS · {connection}",
       "unauthorized": "USB debugging not authorized · {connection}",
       "offline": "Offline · {connection}"
     },

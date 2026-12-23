@@ -31,7 +31,7 @@ try {
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
     $flags = @('build','--locked','--release','--target-dir',$target)
     Invoke-SkyphoneBuildStep 'cargo' ($flags + @('--features','ios','--bin','skyphone'))
-    Invoke-SkyphoneBuildStep 'cargo' ($flags + @('--manifest-path','app/src-tauri/Cargo.toml','--bin','skyphone-app','--features','tauri/custom-protocol'))
+    Invoke-SkyphoneBuildStep 'cargo' ($flags + @('--manifest-path','app/src-tauri/Cargo.toml','--bin','skyphone-app','--features','tauri/custom-protocol,windows-iphone-usb'))
     foreach ($item in 'skyphone.exe','skyphone-app.exe','WebView2Loader.dll') {
         if (Test-Path -LiteralPath "$target\release\$item") {
             Copy-Item -LiteralPath "$target\release\$item" -Destination $dest -Force

@@ -13,6 +13,7 @@ use tokio::{
     time::timeout,
 };
 
+use super::usb_protocol::{read_packet, TAG_ERR, TAG_FRAME, TAG_OK, TAG_STREAM_ERR};
 use super::{IosDevice, IosScreenGeometry, IosTransport};
 
 const LIST: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -23,10 +24,18 @@ const LIST: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
 <key>kLibUSBMuxVersion</key><integer>3</integer>
 </dict></plist>"#;
 
-const TAG_OK: u8 = 0;
-const TAG_ERR: u8 = 1;
-const TAG_FRAME: u8 = 2;
-const TAG_STREAM_ERR: u8 = 3;
+fn command_timeout(request: &Value) -> Duration {
+    // Each shifted key requires four HID round trips plus the key dwell.
+    // Reserve another 500 ms per key, bounded by the worker's command limit.
+    let keys = if request[0] == "text" {
+        request[1]
+            .as_str()
+            .map_or(0, |text| text.chars().take(200).count())
+    } else {
+        0
+    };
+    Duration::from_secs(18) + Duration::from_millis(500 * keys as u64)
+}
 
 pub async fn discover() -> Result<Vec<IosDevice>> {
     timeout(Duration::from_secs(2), async {
@@ -138,8 +147,7 @@ impl UsbFrameReceiver {
 }
 
 pub struct UsbTransport {
-    // Keep child handle alive (kill_on_drop terminates the worker on disconnect).
-    _child: Mutex<Option<Child>>,
+    child: Mutex<Option<Child>>,
     // Taking stdin out while a command is in flight ensures a cancelled or timed-out
     // command closes this session rather than desynchronizing subsequent replies,
     // while unsolicited pushed video frames keep flowing concurrently on stdout.
@@ -153,7 +161,18 @@ pub struct UsbTransport {
 
 impl Drop for UsbTransport {
     fn drop(&mut self) {
+        // EOF interrupts the active command. Give it a chance to release keys
+        // and contacts before the kill_on_drop fallback terminates the worker.
+        self.stdin.get_mut().take();
         self.reader_task.abort();
+        if let (Some(mut child), Ok(rt)) = (
+            self.child.get_mut().take(),
+            tokio::runtime::Handle::try_current(),
+        ) {
+            rt.spawn(async move {
+                let _ = timeout(Duration::from_secs(2), child.wait()).await;
+            });
+        }
     }
 }
 
@@ -185,17 +204,34 @@ impl UsbTransport {
         };
         ensure!(
             python.is_absolute() && python.is_file(),
-            "iPhone USB: install the Skyphone USB runtime first"
+            "iPhone USB: set SKYPHONE_IOS_PYTHON or run scripts/windows-ios/build.ps1 (docs/windows-iphone-usb.md)"
         );
         let mut child = Command::new(python)
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .args(["-I", "-B", "-u", "-c", WORKER, udid, &max_edge.to_string()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .context("iPhone USB: cannot start worker")?;
+        let mut stderr = child.stderr.take().context("Missing USB diagnostic pipe")?;
+        tokio::spawn(async move {
+            // Bound both allocation and logging, but always drain the pipe.
+            let mut buf = [0u8; 1024];
+            let mut budget = 8192;
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                if budget > 0 {
+                    let count = n.min(budget);
+                    let message = String::from_utf8_lossy(&buf[..count]);
+                    tracing::warn!(target: "skyphone::ios", "USB worker: {:?}", message.trim_end());
+                    budget -= count;
+                }
+            }
+        });
         let stdin = child.stdin.take().context("Missing USB input pipe")?;
         let stdout = child.stdout.take().context("Missing USB output pipe")?;
 
@@ -209,21 +245,16 @@ impl UsbTransport {
         let reader_task = tokio::spawn(async move {
             let mut reader = BufReader::with_capacity(128 * 1024, stdout);
             let mut seq = 0u64;
-            while let Ok(tag) = reader.read_u8().await {
-                let len = match reader.read_u32_le().await {
-                    Ok(l) => l as usize,
-                    Err(_) => break,
+            loop {
+                let (tag, data) = match read_packet(&mut reader).await {
+                    Ok(packet) => packet,
+                    Err(e) => {
+                        let msg = format!("iPhone USB: {e}");
+                        reader_errors.send_replace(Some(msg.clone()));
+                        fail_pending(&reader_pending, &msg).await;
+                        return;
+                    }
                 };
-                if tag > TAG_STREAM_ERR || len > 16 * 1024 * 1024 {
-                    let msg = "Invalid USB worker reply".to_owned();
-                    let _ = reader_errors.send_replace(Some(msg.clone()));
-                    fail_pending(&reader_pending, &msg).await;
-                    return;
-                }
-                let mut data = vec![0u8; len];
-                if reader.read_exact(&mut data).await.is_err() {
-                    break;
-                }
                 match tag {
                     TAG_OK => {
                         if let Some(tx) = reader_pending.lock().await.pop_front() {
@@ -250,21 +281,13 @@ impl UsbTransport {
                         fail_pending(&reader_pending, &msg).await;
                         return;
                     }
-                    _ => break,
+                    _ => unreachable!("read_packet validated the tag"),
                 }
             }
-            let fallback = reader_errors
-                .borrow()
-                .clone()
-                .unwrap_or_else(|| "iPhone USB: worker disconnected".to_owned());
-            if reader_errors.borrow().is_none() {
-                let _ = reader_errors.send_replace(Some(fallback.clone()));
-            }
-            fail_pending(&reader_pending, &fallback).await;
         });
 
         let transport = Self {
-            _child: Mutex::new(Some(child)),
+            child: Mutex::new(Some(child)),
             stdin: Mutex::new(Some(stdin)),
             pending,
             frame_tx,
@@ -342,7 +365,8 @@ impl UsbTransport {
     }
 
     async fn call(&self, request: Value) -> Result<Vec<u8>> {
-        self.call_with_timeout(request, Duration::from_secs(18), "iPhone USB: no response")
+        let limit = command_timeout(&request);
+        self.call_with_timeout(request, limit, "iPhone USB: no response")
             .await
     }
 
@@ -390,6 +414,18 @@ impl IosTransport for UsbTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_text_has_a_bounded_per_key_budget() {
+        assert_eq!(command_timeout(&json!(["home"])), Duration::from_secs(18));
+        assert_eq!(
+            command_timeout(&json!(["text", "A".repeat(200)])),
+            Duration::from_secs(118)
+        );
+        assert_eq!(
+            command_timeout(&json!(["text", "A".repeat(1000)])),
+            Duration::from_secs(118)
+        );
+    }
     #[test]
     fn only_usb_devices_once() {
         let device = "<dict><key>Properties</key><dict><key>SerialNumber</key><string>01234567-89abcdef</string><key>ConnectionType</key><string>USB</string></dict></dict>";

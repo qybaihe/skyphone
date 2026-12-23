@@ -21,13 +21,13 @@ impl DevicePoller {
 
     pub async fn poll(&mut self) -> Vec<DeviceSummary> {
         let android = self.poll_android().await;
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", all(windows, feature = "windows-iphone-usb")))]
         {
             let mut devices = android;
             devices.extend(poll_ios().await);
             devices
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(not(any(target_os = "macos", all(windows, feature = "windows-iphone-usb"))))]
         android
     }
 
@@ -122,7 +122,7 @@ pub fn parse_adb_rows(output: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", all(windows, feature = "windows-iphone-usb")))]
 async fn poll_ios() -> Vec<DeviceSummary> {
     let devices = tokio::time::timeout(
         Duration::from_secs(6),
@@ -148,7 +148,7 @@ async fn poll_ios() -> Vec<DeviceSummary> {
                 id: d.udid,
                 platform: "ios".to_owned(),
                 name: short_device_name(&name),
-                detail: "iOS · USB".to_owned(),
+                detail: String::new(),
                 os_version: (!d.ios_version.is_empty()).then_some(d.ios_version),
                 is_simulator: d.is_simulator,
                 width: w,
