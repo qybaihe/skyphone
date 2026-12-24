@@ -1,5 +1,6 @@
 package com.skyphone.overlay.input
 
+import android.view.accessibility.AccessibilityWindowInfo
 import com.skyphone.overlay.capture.ScreenGeometry
 import kotlin.math.abs
 import kotlin.math.max
@@ -41,6 +42,14 @@ class ScrollSample internal constructor(val sequence: Long, val frame: ScrollFra
     fun changed(other: ScrollSample) = frame.changed(other.frame)
 }
 
+internal data class WindowRect(val type: Int, val top: Int, val bottom: Int)
+
+internal fun inputMethodTop(windows: List<WindowRect>): Float? =
+    windows
+        .filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.bottom > it.top }
+        .minOfOrNull { it.top }
+        ?.toFloat()
+
 internal data class ScrollPlan(
     val start: Pair<Float, Float>,
     val end: Pair<Float, Float>,
@@ -51,17 +60,24 @@ internal data class ScrollPlan(
         fun create(
             geo: ScreenGeometry, x: Float, y: Float, dx: Float, dy: Float,
             retry: Boolean = false,
+            avoidBottom: Float? = null,
         ): ScrollPlan? {
             val fraction = max(abs(dx) / geo.physW, abs(dy) / geo.physH)
             if (!fraction.isFinite() || fraction <= 0f) return null
             val scale = if (retry) min(0.22f / fraction, 0.5f) else min(0.55f / fraction, 1f)
             // Stay clear of the system Back/Home regions, including the initial touch.
             val mx = 0.06f * geo.physW
-            val my = 0.08f * geo.physH
+            val top = 0.08f * geo.physH
+            val bottom = if (avoidBottom != null && avoidBottom.isFinite()) {
+                min(geo.physH - top, avoidBottom - 0.02f * geo.physH)
+            } else {
+                geo.physH - top
+            }
+            if (bottom <= top) return null
             val sx = x.coerceIn(mx, geo.physW - mx)
-            val sy = y.coerceIn(my, geo.physH - my)
+            val sy = y.coerceIn(top, bottom)
             val ex = (sx - dx * scale).coerceIn(mx, geo.physW - mx)
-            val ey = (sy - dy * scale).coerceIn(my, geo.physH - my)
+            val ey = (sy - dy * scale).coerceIn(top, bottom)
             if (max(abs(ex - sx), abs(ey - sy)) < min(geo.physW, geo.physH) * 0.015f) return null
             val direction = if (abs(dx) > abs(dy)) {
                 if (dx > 0) 1 else -1

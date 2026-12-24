@@ -109,6 +109,37 @@ class AppLauncherTest {
     }
 
     @Test
+    fun desktopAliasesResolvePackagesOemCandidatesAndLocalizedLabels() {
+        val wechat = setOf("com.tencent.mm")
+        val (byPackage, pkgTarget) = selectAppLaunch("WeChat", wechat::contains) { emptyList() }
+        assertEquals(AppLaunchResolution.ALIAS_PACKAGE, byPackage)
+        assertEquals("com.tencent.mm", pkgTarget?.packageName)
+
+        val (byLabel, labelTarget) = selectAppLaunch("wechat", { false }) {
+            listOf(LaunchCandidate("com.tencent.mm", "微信"))
+        }
+        assertEquals(AppLaunchResolution.ALIAS_LABEL, byLabel)
+        assertEquals("com.tencent.mm", labelTarget?.packageName)
+
+        val installed = setOf("com.coloros.calculator", "com.miui.calculator")
+        val (oppo, oppoTarget) = selectAppLaunch("calculator", installed::contains, "OPPO") { emptyList() }
+        assertEquals(AppLaunchResolution.ALIAS_PACKAGE, oppo)
+        assertEquals("com.coloros.calculator", oppoTarget?.packageName)
+
+        val (redmi, redmiTarget) = selectAppLaunch("计算器", installed::contains, "Redmi") { emptyList() }
+        assertEquals(AppLaunchResolution.ALIAS_PACKAGE, redmi)
+        assertEquals("com.miui.calculator", redmiTarget?.packageName)
+
+        val exactLabelWins = selectAppLaunch("wechat", wechat::contains) {
+            listOf(LaunchCandidate("com.example.fake", "WeChat"))
+        }
+        assertEquals(AppLaunchResolution.EXACT_LABEL, exactLabelWins.first)
+        assertEquals("com.example.fake", exactLabelWins.second?.packageName)
+
+        assertEquals(AppLaunchResolution.NOT_FOUND, selectAppLaunch("alipay", { false }) { emptyList() }.first)
+    }
+
+    @Test
     fun commandExecutorReportsAmbiguousAndMissingAppsHonestly() = runBlocking {
         for ((status, expectedCode) in listOf(
             AppLauncher.AMBIGUOUS to "app_ambiguous",

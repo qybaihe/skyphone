@@ -98,6 +98,85 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         return dispatchStrokes(listOf(stroke), "tap(${x.toInt()},${y.toInt()},${durationMs}ms)")
     }
 
+    override suspend fun tapText(query: String, avoid: ScreenBounds?): String {
+        if (query.isBlank()) return InputStatus.ELEMENT_NOT_FOUND
+        val root = rootInActiveWindow ?: return InputStatus.NO_INPUT_TARGET
+        val collected = ArrayList<Pair<UiCandidate, AccessibilityNodeInfo>>()
+        try {
+            collectCandidates(root, collected)
+            val best = selectCandidate(collected.map { it.first }, query) ?: return InputStatus.ELEMENT_NOT_FOUND
+            val node = collected.first { it.first === best }.second
+            val cx = (best.bounds.left + best.bounds.right) / 2f
+            val cy = (best.bounds.top + best.bounds.bottom) / 2f
+            if (avoid?.contains(cx, cy) == true) return InputStatus.IGNORED_OVERLAY
+            if (clickNodeOrAncestor(node)) return InputStatus.NODE_ACTION_CLICK
+            return if (tap(cx, cy, 60L)) InputStatus.NODE_BOUNDS_TAP else InputStatus.UNHANDLED
+        } finally {
+            for ((_, node) in collected) recycle(node)
+        }
+    }
+
+    private fun collectCandidates(
+        node: AccessibilityNodeInfo,
+        out: MutableList<Pair<UiCandidate, AccessibilityNodeInfo>>,
+    ) {
+        if (!node.isVisibleToUser) return
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val viewId = node.viewIdResourceName?.trim().orEmpty()
+        if (!rect.isEmpty && (node.isClickable || text.isNotEmpty() || desc.isNotEmpty() || viewId.isNotEmpty())) {
+            val candidate = UiCandidate(
+                text = text,
+                contentDesc = desc,
+                viewId = viewId,
+                clickable = node.isClickable,
+                enabled = node.isEnabled,
+                bounds = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom),
+            )
+            @Suppress("DEPRECATION")
+            out.add(candidate to AccessibilityNodeInfo.obtain(node))
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectCandidates(child, out)
+            } finally {
+                recycle(child)
+            }
+        }
+    }
+
+    private fun clickNodeOrAncestor(start: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = start
+        var owned = false
+        try {
+            while (current != null) {
+                if (current.isClickable && current.isEnabled && current.isVisibleToUser &&
+                    runCatching { current.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                ) {
+                    return true
+                }
+                val parent = current.parent
+                if (owned) recycle(current)
+                current = parent
+                owned = true
+            }
+            return false
+        } finally {
+            if (owned && current != null) recycle(current)
+        }
+    }
+
+    override fun keyboardTop(): Float? = runCatching {
+        inputMethodTop(windows.orEmpty().map { window ->
+            val rect = Rect()
+            window.getBoundsInScreen(rect)
+            WindowRect(window.type, rect.top, rect.bottom)
+        })
+    }.getOrNull()
+
     override suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
         if (points.isEmpty()) return false
         val path = Path().apply {

@@ -20,6 +20,7 @@ internal class RootInputBackend(
     private val keyMap: (String) -> List<Key>? = ::mapText,
     private val now: () -> Long = { SystemClock.uptimeMillis() },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val accessibility: () -> InputBackend? = { SkyAccessibilityService.instance },
 ) : InputBackend {
     constructor(context: Context, connection: RootInputConnection) : this(
         send = connection::send,
@@ -28,6 +29,11 @@ internal class RootInputBackend(
 
     override suspend fun tap(x: Float, y: Float, durationMs: Long) =
         gesture(listOf(Touch(MotionEvent.ACTION_DOWN, x, y)), durationMs)
+
+    override suspend fun tapText(query: String, avoid: ScreenBounds?): String =
+        accessibility()?.tapText(query, avoid) ?: InputStatus.NO_INPUT_TARGET
+
+    override fun keyboardTop(): Float? = accessibility()?.keyboardTop()
 
     override suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long) =
         gesture(points.map { (x, y) -> Touch(MotionEvent.ACTION_MOVE, x, y) }, durationMs)

@@ -375,15 +375,16 @@ class SkydiveRtcClient(
 
         videoSender?.let { sender ->
             val params = sender.parameters
-            val enc = params.encodings.firstOrNull()
-            if (enc != null) {
-                enc.minBitrateBps = 1_200_000
-                enc.maxBitrateBps = 2_500_000
-                enc.maxFramerate = 15
-                runCatching { sender.parameters = params }
-                    .onSuccess { OverlayLog.i("Video RtpSender bitrate set: min=1200kbps max=2500kbps maxFps=15") }
-                    .onFailure { OverlayLog.w("Failed to set RtpSender parameters") }
-            }
+            val configured = VideoSenderPolicy.configureParameters(params)
+            runCatching { sender.parameters = params }
+                .onSuccess {
+                    OverlayLog.i(
+                        "Video RtpSender set: min=${VideoSenderPolicy.MIN_BITRATE_BPS / 1000}kbps " +
+                            "max=${VideoSenderPolicy.MAX_BITRATE_BPS / 1000}kbps maxFps=${VideoSenderPolicy.MAX_FRAMERATE} " +
+                            "degradation=${params.degradationPreference} encoding=$configured",
+                    )
+                }
+                .onFailure { OverlayLog.w("Failed to set RtpSender parameters") }
         }
 
         preferH264Baseline(f, pc)

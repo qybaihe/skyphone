@@ -32,12 +32,23 @@ class CommandExecutorTest {
         var backspaceStatus: String = InputStatus.NODE_SET_TEXT
         var keyCodeResult = true
         var hotkeyStatus: String = InputStatus.IME_CONTEXT_MENU
+        var tapTextStatus: String = InputStatus.NODE_ACTION_CLICK
+        var keyboardTopPx: Float? = null
+        var lastAvoid: ScreenBounds? = null
         val calls = mutableListOf<String>()
 
         override suspend fun tap(x: Float, y: Float, durationMs: Long): Boolean {
             calls.add("tap(${x.toInt()},${y.toInt()},$durationMs)")
             return tapResult
         }
+
+        override suspend fun tapText(query: String, avoid: ScreenBounds?): String {
+            lastAvoid = avoid
+            calls.add("tapText($query)")
+            return tapTextStatus
+        }
+
+        override fun keyboardTop(): Float? = keyboardTopPx
 
         override suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
             calls.add("swipe(${points.size},$durationMs)")
@@ -729,5 +740,77 @@ class CommandExecutorTest {
         assertEquals("session_hung_up", batch.results[2].getString("code"))
         assertEquals(1, batch.physicalActions)
         assertEquals(listOf("tap(300,600,60)"), backend.calls)
+    }
+
+    @Test
+    fun tapTextReportsBackendOutcomeHonestlyAndGuardsOwnOverlay() = runBlocking {
+        val backend = FakeBackend()
+        val overlay = ScreenBounds(700, 1500, 760, 1560)
+        var afterActions = 0
+        val ex = newExecutor(
+            backendProvider = { backend },
+            overlayBounds = { overlay },
+            onAfterAction = { afterActions++ },
+        )
+        assertTrue(CommandExecutor.isPhysicalCommand(JSONObject("""{"type":"computer.tap_text","text":"Send"}""")))
+        val ok = ex.executeBatch(
+            listOf(
+                update("t1", """{"type":"computer.tap_text","text":"Send"}"""),
+                update("t2", """{"type":"computer.click_text","text":"取消"}"""),
+            ),
+            0L,
+        )
+        assertEquals(listOf("succeeded", "succeeded"), ok.results.map { it.getString("status") })
+        assertEquals(2, ok.physicalActions)
+        assertEquals(1, afterActions)
+        assertEquals(overlay, backend.lastAvoid)
+
+        backend.tapTextStatus = InputStatus.ELEMENT_NOT_FOUND
+        val missing = ex.executeBatch(
+            listOf(
+                update("t3", """{"type":"computer.tap_text","text":"Missing"}"""),
+                update("t4", """{"type":"computer.tap_text","text":"  "}"""),
+            ),
+            0L,
+        )
+        assertEquals(listOf("element_not_found", "element_not_found"), missing.results.map { it.getString("code") })
+        assertEquals(0, missing.physicalActions)
+
+        backend.tapTextStatus = InputStatus.IGNORED_OVERLAY
+        val guarded = ex.executeBatch(listOf(update("t5", """{"type":"computer.tap_text","text":"停止"}""")), 0L)
+        assertEquals("succeeded", guarded.results.single().getString("status"))
+        assertEquals(1L, ex.overlayClicksIgnored.get())
+        assertEquals(0, guarded.physicalActions)
+
+        backend.tapTextStatus = InputStatus.NO_INPUT_TARGET
+        val disconnected = ex.executeBatch(listOf(update("t6", """{"type":"computer.tap_text","text":"Send"}""")), 0L)
+        assertEquals("accessibility_not_connected", disconnected.results.single().getString("code"))
+    }
+
+    @Test
+    fun scrollPassesKeyboardTopIntoPlanSoSwipesStayAboveIme() = runBlocking {
+        val backend = FakeBackend().apply { keyboardTopPx = 1900f }
+        var recorded = listOf<Pair<Float, Float>>()
+        val recording = object : InputBackend by backend {
+            override suspend fun scroll(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
+                recorded = points
+                return true
+            }
+        }
+        val ex = newExecutor({ recording })
+        val batch = ex.executeBatch(
+            listOf(update("s_ime", """{"type":"computer.scroll","x":240,"y":950,"dy":400}""")),
+            0L,
+        )
+        assertEquals("succeeded", batch.results.single().getString("status"))
+        assertTrue(recorded.isNotEmpty() && recorded.all { it.second <= 1900f })
+
+        backend.keyboardTopPx = 100f
+        val blocked = ex.executeBatch(
+            listOf(update("s_full", """{"type":"computer.scroll","x":240,"y":950,"dy":400}""")),
+            0L,
+        )
+        assertEquals("succeeded", blocked.results.single().getString("status"))
+        assertEquals(0, blocked.physicalActions)
     }
 }

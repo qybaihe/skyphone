@@ -350,6 +350,18 @@ class CommandExecutor internal constructor(
                 }
             }
 
+            "computer.tap_text", "computer.click_text" -> {
+                val query = cmd.optString("text").trim()
+                if (query.isEmpty()) return Outcome(false, "element_not_found", "tap_text empty")
+                when (val via = service.tapText(query, overlayBoundsProvider())) {
+                    InputStatus.NODE_ACTION_CLICK, InputStatus.NODE_BOUNDS_TAP ->
+                        Outcome(true, detail = "tap_text via=$via", physical = true)
+                    InputStatus.IGNORED_OVERLAY -> ignoredOverlay("ignored_overlay_tap_text")
+                    InputStatus.NO_INPUT_TARGET -> Outcome(false, "accessibility_not_connected")
+                    else -> Outcome(false, "element_not_found", "tap_text via=$via")
+                }
+            }
+
             "computer.hotkey" -> {
                 val chord = resolvedHotkeyChord ?: return Outcome(false, "unsupported_hotkey")
                 val via = service.performHotkey(chord)
@@ -392,7 +404,7 @@ class CommandExecutor internal constructor(
                 val rawDy = coordValue(cmd.opt("dy")) ?: 0.0
                 val dx = (rawDx * geo.physW / geo.videoW).toFloat()
                 val dy = (rawDy * geo.physH / geo.videoH).toFloat()
-                val plan = ScrollPlan.create(geo, sx, sy, dx, dy)
+                val plan = ScrollPlan.create(geo, sx, sy, dx, dy, avoidBottom = service.keyboardTop())
                     ?: return Outcome(true, detail = "scroll_noop")
                 if (isOnOverlay(plan.start.first, plan.start.second)) return ignoredOverlay("ignored_overlay_scroll")
                 val before = frame()
@@ -415,7 +427,7 @@ class CommandExecutor internal constructor(
                     current.sameDisplay(before) && !current.changed(before) &&
                     maxOf(abs(dx) / geo.physW, abs(dy) / geo.physH) >= 0.12f &&
                     !scrollInterrupted && canDispatchPhysical() && geometryProvider() == geo && backendProvider() === service) {
-                    val retry = ScrollPlan.create(geo, sx, sy, dx, dy, retry = true)
+                    val retry = ScrollPlan.create(geo, sx, sy, dx, dy, retry = true, avoidBottom = service.keyboardTop())
                         ?: return Outcome(false, "gesture_cancelled")
                     // The panel can move or expand while waiting for scroll feedback.
                     if (isOnOverlay(retry.start.first, retry.start.second)) {
@@ -649,6 +661,8 @@ class CommandExecutor internal constructor(
         private val INPUT_COMMANDS = setOf(
             "computer.move",
             "computer.click",
+            "computer.tap_text",
+            "computer.click_text",
             "computer.drag",
             "computer.hold",
             "computer.release",
@@ -676,6 +690,7 @@ class CommandExecutor internal constructor(
 
         fun isPhysicalCommand(cmd: JSONObject): Boolean = when (val type = cmd.optString("type")) {
             "computer.click", "computer.drag",
+            "computer.tap_text", "computer.click_text",
             "computer.scroll", "computer.fling", "computer.long_press", "computer.pinch",
             "computer.launch_app", "computer.open_app",
             "computer.back", "computer.home", "computer.recents", "computer.notifications" -> true
