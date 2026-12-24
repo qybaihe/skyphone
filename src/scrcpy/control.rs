@@ -1085,6 +1085,7 @@ pub struct ActionExecutor {
     held_modifiers: Vec<&'static str>,
     modifiers_held_since: Option<Instant>,
     drag_start: Option<(u32, u32)>,
+    ime: Option<crate::ime::ImeProbe>,
     pub cursor: CursorState,
 }
 
@@ -1112,7 +1113,18 @@ impl ActionExecutor {
             held_modifiers: Vec::new(),
             modifiers_held_since: None,
             drag_start: None,
+            ime: None,
             cursor,
+        }
+    }
+
+    pub fn attach_ime_probe(&mut self, probe: crate::ime::ImeProbe) {
+        self.ime = Some(probe);
+    }
+
+    pub fn invalidate_ime(&mut self) {
+        if let Some(ime) = &mut self.ime {
+            ime.invalidate();
         }
     }
 
@@ -1293,8 +1305,31 @@ impl ActionExecutor {
         }
     }
 
+    /// Refreshes the cached IME top edge before a scroll, then runs `execute`.
+    pub async fn execute_command(&mut self, cmd: &ComputerCommand) -> Result<(), String> {
+        if matches!(cmd, ComputerCommand::Scroll { .. }) {
+            let snap = self.geometry.load();
+            if let Some(ime) = &mut self.ime {
+                ime.refresh(&snap).await;
+            }
+        }
+        self.execute(cmd)
+    }
+
     /// Applies one command using a single consistent GeometrySnapshot.
     pub fn execute(&mut self, cmd: &ComputerCommand) -> Result<(), String> {
+        if !matches!(
+            cmd,
+            ComputerCommand::Scroll { .. }
+                | ComputerCommand::Move { .. }
+                | ComputerCommand::Sleep { .. }
+                | ComputerCommand::Wait
+                | ComputerCommand::Drawing { .. }
+                | ComputerCommand::Unknown
+                | ComputerCommand::Invalid { .. }
+        ) {
+            self.invalidate_ime();
+        }
         let modifiers_expired = self.prune_expired_modifiers();
         let snap = self.geometry.load();
         match cmd {
@@ -1480,8 +1515,16 @@ impl ActionExecutor {
                     .and_then(|v| v.0)
                     .unwrap_or(0.0);
                 let (sdx, sdy) = snap.map_delta(raw_dx, raw_dy);
-                let steps =
-                    crate::gestures::scroll_steps(vx, vy, sdx, sdy, snap.video_w, snap.video_h);
+                let avoid_bottom = self.ime.as_ref().and_then(|p| p.cached_video_top(&snap));
+                let steps = crate::gestures::scroll_steps(
+                    vx,
+                    vy,
+                    sdx,
+                    sdy,
+                    snap.video_w,
+                    snap.video_h,
+                    avoid_bottom,
+                );
                 if !steps.is_empty() {
                     self.tx_send(ControlMsg::GestureSequence {
                         steps,
@@ -2345,7 +2388,7 @@ mod action_executor_tests {
             .unwrap()
             .unwrap();
 
-        let count = crate::gestures::scroll_steps(120, 800, 0., 200., 480, 1056).len();
+        let count = crate::gestures::scroll_steps(120, 800, 0., 200., 480, 1056, None).len();
         assert_eq!(touches.len(), count + 4);
         // Scroll must start at explicit (120, 800), not stale cursor (10, 20).
         assert_eq!(
@@ -2589,5 +2632,73 @@ mod action_executor_tests {
                 format!("key:{KEYCODE_C}:{META_CTRL_ON}"),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execute_command_clamps_scroll_above_ime_and_falls_back_when_probe_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mode = tmp.path().join("mode");
+        let fake_adb = tmp.path().join("adb");
+        let script = format!(
+            r#"#!/bin/sh
+case "$(cat "{mode}")" in
+  visible)
+    printf '__IMMS__\n  mImeWindowVis=3\n__WINDOW__\n  InsetsSource: {{1 mType=ime mFrame=[0,700][480,1056] mVisible=true}}\n'
+    ;;
+  fail)
+    exit 1
+    ;;
+esac
+"#,
+            mode = mode.display()
+        );
+        std::fs::write(&fake_adb, script).unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&mode, "visible").unwrap();
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let ctrl = ControlHandle {
+            tx,
+            last_keyframe_ms: Default::default(),
+        };
+        let geometry =
+            GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(480, 1056));
+        let mut ex = ActionExecutor::new(ctrl, geometry);
+        ex.attach_ime_probe(crate::ime::ImeProbe::new(
+            crate::adb::Adb::new(fake_adb),
+            "<device-serial>".to_owned(),
+            (480, 1056),
+        ));
+        let abs = |v: f64| Coord::Absolute { absolute: v };
+        let scroll = ComputerCommand::Scroll {
+            dx: Some(abs(0.0)),
+            dy: Some(abs(400.0)),
+            x: Some(abs(240.0)),
+            y: Some(abs(950.0)),
+        };
+
+        ex.execute_command(&scroll).await.unwrap();
+        let Ok(ControlMsg::GestureSequence { steps, .. }) = rx.try_recv() else {
+            panic!("expected clamped scroll gesture");
+        };
+        assert!(steps.iter().all(|s| s.y <= 678));
+
+        ex.execute_command(&ComputerCommand::Click {
+            button: None,
+            x: Some(abs(240.0)),
+            y: Some(abs(400.0)),
+        })
+        .await
+        .unwrap();
+        while rx.try_recv().is_ok() {}
+        std::fs::write(&mode, "fail").unwrap();
+        ex.execute_command(&scroll).await.unwrap();
+        let Ok(ControlMsg::GestureSequence { steps, .. }) = rx.try_recv() else {
+            panic!("expected fallback scroll gesture");
+        };
+        assert_eq!(steps.first().unwrap().y, 950);
     }
 }

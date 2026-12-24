@@ -365,6 +365,15 @@ pub fn is_executable_op(op: &str) -> bool {
     op.is_empty() || op == "ready"
 }
 
+pub const NTP_UNIX_EPOCH_OFFSET_MS: u64 = 2_208_988_800_000;
+
+/// Telemetry-only age of the frame a command was planned against, converted
+/// from the server's 1900-epoch `input_video_capture_ntp_ms`.
+pub fn frame_ntp_age_ms(ntp_ms: Option<u64>, now_unix_ms: u64) -> Option<u64> {
+    let unix_ms = ntp_ms?.checked_sub(NTP_UNIX_EPOCH_OFFSET_MS)?;
+    (unix_ms > 0 && unix_ms <= now_unix_ms).then(|| now_unix_ms - unix_ms)
+}
+
 fn fmt_coord(c: &Coord) -> String {
     match c {
         Coord::Absolute { absolute } => format!("abs:{absolute:.0}"),
@@ -650,6 +659,23 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn frame_ntp_age_converts_1900_epoch_and_filters_invalid_values() {
+        let now = 1_735_000_400_000u64;
+        assert_eq!(frame_ntp_age_ms(None, now), None);
+        assert_eq!(frame_ntp_age_ms(Some(0), now), None);
+        assert_eq!(frame_ntp_age_ms(Some(123), now), None);
+        assert_eq!(frame_ntp_age_ms(Some(NTP_UNIX_EPOCH_OFFSET_MS), now), None);
+        assert_eq!(
+            frame_ntp_age_ms(Some(NTP_UNIX_EPOCH_OFFSET_MS + now - 250), now),
+            Some(250)
+        );
+        assert_eq!(
+            frame_ntp_age_ms(Some(NTP_UNIX_EPOCH_OFFSET_MS + now + 5_000), now),
+            None
+        );
+    }
 
     #[test]
     fn parses_all_computer_commands() {

@@ -240,7 +240,7 @@ impl Feedback {
         self.blocked = None;
         let snap = ex.snapshot();
         let control = ex.control_handle();
-        ex.execute(cmd)?;
+        ex.execute_command(cmd).await?;
         drop(ex);
         if !control
             .finish_motion()
@@ -278,7 +278,7 @@ impl Feedback {
         {
             return Ok(());
         }
-        ex.execute(&short)?;
+        ex.execute_command(&short).await?;
         drop(ex);
         if !control
             .finish_motion()

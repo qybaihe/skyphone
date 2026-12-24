@@ -36,8 +36,9 @@ use crate::scrcpy::{
 };
 
 use self::events::{
-    build_command_results, build_input_text_append, build_session_close, is_executable_op,
-    summarize_command, unix_millis_f64, CommandResult, ComputerCommand, ServerEvent,
+    build_command_results, build_input_text_append, build_session_close, frame_ntp_age_ms,
+    is_executable_op, summarize_command, unix_millis_f64, CommandResult, ComputerCommand,
+    ServerEvent,
 };
 use self::handshake::{
     create_session_for_screen, SessionConfig, TargetDevice, DEFAULT_MODEL, ULTRAFAST_MODEL,
@@ -1710,6 +1711,14 @@ async fn run_session_supervisor(
         Arc::clone(geometry),
         opts.restore_clipboard,
     )));
+    executor
+        .lock()
+        .await
+        .attach_ime_probe(crate::ime::ImeProbe::new(
+            opts.adb.clone(),
+            opts.serial.clone(),
+            physical_size,
+        ));
     let mut input_watchdog = crate::adapt::InputWatchdog::default();
     let mut pending_paste: Option<(Instant, u64)> = None;
     let mut shutdown = ShutdownWatch::new(&mut stop_rx).await?;
@@ -2469,6 +2478,7 @@ async fn run_session_supervisor(
                                         resume.completed.take().expect("scroll resumed").1
                                     }
                                     ComputerCommand::LaunchApp { app } => {
+                                        executor.lock().await.invalidate_ime();
                                         crate::apps::launch_app(&opts.adb, &opts.serial, app)
                                             .await
                                             .map(|msg| tracing::info!("[action] computer.launch_app app={app} -> {msg}"))
@@ -2489,7 +2499,11 @@ async fn run_session_supervisor(
                                             let (wx, wy) = el.center_wire(physical_size.0, physical_size.1, &snap);
                                             let (vx, vy) = snap.map_point(wx as f64, wy as f64);
                                             extra_timing = format!("video_xy=({vx},{vy})");
-                                            let ctrl = executor.lock().await.control_handle();
+                                            let ctrl = {
+                                                let mut ex = executor.lock().await;
+                                                ex.invalidate_ime();
+                                                ex.control_handle()
+                                            };
                                             ctrl.tap_pixel(vx, vy, snap.video_w, snap.video_h).await
                                         }
                                         .await;
@@ -2526,9 +2540,17 @@ async fn run_session_supervisor(
                                             let (vx, vy) = ex.cursor_video_pos();
                                             extra_timing = format!("video_xy=({vx},{vy})");
                                         }
-                                        ex.execute(&u.command)
+                                        ex.execute_command(&u.command).await
                                     }
                                 };
+                                if let Some(age) =
+                                    frame_ntp_age_ms(u.input_video_capture_ntp_ms, ts as u64)
+                                {
+                                    if !extra_timing.is_empty() {
+                                        extra_timing.push(' ');
+                                    }
+                                    extra_timing.push_str(&format!("frame_ntp_age={age}ms"));
+                                }
                                 let elapsed_ms = action_start.elapsed().as_secs_f64() * 1000.0;
                                 let entry = match outcome {
                                     Ok(()) => {

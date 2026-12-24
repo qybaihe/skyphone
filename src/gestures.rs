@@ -47,6 +47,7 @@ pub struct GestureStep {
 /// Translate a desktop scroll into a bounded Android drag. Slow the fingertip
 /// before release so that the list does not continue flinging past the target.
 /// Intentional flings and Android navigation gestures have separate paths.
+/// `avoid_bottom` is the visible IME top edge in video pixels.
 pub(crate) fn scroll_steps(
     x: u32,
     y: u32,
@@ -54,6 +55,7 @@ pub(crate) fn scroll_steps(
     dy: f64,
     width: u32,
     height: u32,
+    avoid_bottom: Option<u32>,
 ) -> Vec<GestureStep> {
     if width == 0 || height == 0 || !dx.is_finite() || !dy.is_finite() {
         return Vec::new();
@@ -71,9 +73,18 @@ pub(crate) fn scroll_steps(
     if width <= 2 * mx || height <= 2 * my {
         return Vec::new();
     }
-    let (x, y) = (x.clamp(mx, width - mx), y.clamp(my, height - my));
+    let bottom = match avoid_bottom {
+        Some(ime_top) => {
+            (height - my).min(ime_top.saturating_sub((height as f64 * 0.02).ceil() as u32))
+        }
+        None => height - my,
+    };
+    if bottom <= my {
+        return Vec::new();
+    }
+    let (x, y) = (x.clamp(mx, width - mx), y.clamp(my, bottom));
     let end_x = (x as f64 - dx * scale).clamp(mx as f64, (width - mx) as f64);
-    let end_y = (y as f64 - dy * scale).clamp(my as f64, (height - my) as f64);
+    let end_y = (y as f64 - dy * scale).clamp(my as f64, bottom as f64);
     if (end_x - x as f64).abs().max((end_y - y as f64).abs()) < width.min(height) as f64 * 0.015 {
         return Vec::new();
     }
@@ -501,7 +512,7 @@ mod scroll_tests {
             (455, 520, 40., -120., 415, 640),
             (230, 720, 0., 200., 230, 520),
         ] {
-            let steps = scroll_steps(x, y, dx, dy, 1000, 1000);
+            let steps = scroll_steps(x, y, dx, dy, 1000, 1000, None);
             let up = steps.last().unwrap();
             assert_eq!((up.phase, up.x, up.y), (TouchPhase::Up, ex, ey));
             assert_eq!(
@@ -525,7 +536,7 @@ mod scroll_tests {
             (500, 500, -900.),
             (500, 500, 900.),
         ] {
-            let steps = scroll_steps(x, y, d, d, 1000, 1000);
+            let steps = scroll_steps(x, y, d, d, 1000, 1000, None);
             assert!(!steps.is_empty());
             assert!(steps
                 .iter()
@@ -536,7 +547,37 @@ mod scroll_tests {
     #[test]
     fn zero_and_clipped_scroll_do_not_emit_taps() {
         for (dx, dy) in [(0., 0.), (0., 100.), (100., 0.), (-1., -2.), (f64::NAN, 0.)] {
-            assert!(scroll_steps(0, 0, dx, dy, 460, 1056).is_empty());
+            assert!(scroll_steps(0, 0, dx, dy, 460, 1056, None).is_empty());
         }
+    }
+
+    #[test]
+    fn ime_top_clamps_corridor_with_margin_and_never_reverses() {
+        for dy in [400.0, -400.0, 2000.0, -2000.0] {
+            let steps = scroll_steps(240, 400, 0.0, dy, 480, 1056, Some(700));
+            assert!(!steps.is_empty(), "dy={dy}");
+            let first = steps.first().unwrap();
+            let last = steps.last().unwrap();
+            assert!(steps.iter().all(|s| (85..=678).contains(&s.y)));
+            if dy > 0.0 {
+                assert!(last.y < first.y);
+            } else {
+                assert!(last.y > first.y && last.y == 678);
+            }
+        }
+        let from_below = scroll_steps(240, 950, 0.0, 400.0, 480, 1056, Some(700));
+        assert_eq!(from_below.first().unwrap().y, 678);
+        assert!(from_below.last().unwrap().y < 678);
+        assert!(scroll_steps(240, 950, 0.0, -400.0, 480, 1056, Some(700)).is_empty());
+    }
+
+    #[test]
+    fn ime_covering_corridor_or_bottom_start_emits_no_gesture() {
+        assert!(scroll_steps(240, 950, 0.0, 400.0, 480, 1056, Some(100)).is_empty());
+        assert!(scroll_steps(240, 950, 0.0, -400.0, 480, 1056, Some(0)).is_empty());
+        assert!(scroll_steps(240, 950, 0.0, -400.0, 480, 1056, Some(106)).is_empty());
+        let baseline = scroll_steps(240, 500, 0.0, 400.0, 480, 1056, None);
+        let below = scroll_steps(240, 500, 0.0, 400.0, 480, 1056, Some(1056));
+        assert_eq!(baseline, below);
     }
 }
