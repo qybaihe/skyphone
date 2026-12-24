@@ -49,6 +49,8 @@ pub enum Command {
     Nav(NavArgs),
     /// Launch an app by package name or common alias (e.g. 微信, camera, settings)
     Open(OpenArgs),
+    /// Read active phone notifications (messages, verification codes, delivery status, ...)
+    Notifications(NotificationsArgs),
     /// Run a stdio Model Context Protocol (MCP) server exposing phone tools to AI agents
     #[command(subcommand_negates_reqs = true)]
     Mcp(McpArgs),
@@ -76,6 +78,25 @@ pub struct OpenArgs {
     /// Device serial (auto-selected when exactly one device is online)
     #[arg(long, short = 'd', visible_short_alias = 's')]
     pub device: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct NotificationsArgs {
+    /// Device serial (auto-selected when exactly one device is online)
+    #[arg(long, short = 'd', visible_short_alias = 's')]
+    pub device: Option<String>,
+
+    /// Include ongoing/persistent notifications (pass `--include-ongoing false` to hide them)
+    #[arg(long, num_args = 0..=1, default_value_t = true, default_missing_value = "true")]
+    pub include_ongoing: bool,
+
+    /// Filter by package name or common app alias (e.g. wechat, 微信, com.tencent.mm)
+    #[arg(long)]
+    pub package: Option<String>,
+
+    /// Output notifications as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1253,7 +1274,7 @@ mod device_alias_tests {
         };
         assert_eq!(r.device, Some(vec!["A".to_owned(), "B".to_owned()]));
 
-        for sub in ["doctor", "up", "serve", "status", "stop"] {
+        for sub in ["doctor", "up", "serve", "status", "stop", "notifications"] {
             let cli = Cli::try_parse_from(["skyphone", sub, "-s", "usb-device-1"]).unwrap();
             let got = match cli.command {
                 Command::Doctor(a) => a.device,
@@ -1261,6 +1282,7 @@ mod device_alias_tests {
                 Command::Serve(a) => a.device,
                 Command::Status(a) => a.device,
                 Command::Stop(a) => a.device,
+                Command::Notifications(a) => a.device,
                 _ => panic!("unexpected subcommand {sub}"),
             };
             assert_eq!(got.as_deref(), Some("usb-device-1"), "subcommand {sub}");
@@ -1278,5 +1300,41 @@ mod device_alias_tests {
             panic!("expected nav");
         };
         assert_eq!(a.device.as_deref(), Some("usb-device-1"));
+    }
+
+    #[test]
+    fn parses_notifications_flags_and_defaults() {
+        let cli = Cli::try_parse_from(["skyphone", "notifications"]).unwrap();
+        match cli.command {
+            Command::Notifications(a) => {
+                assert!(a.include_ongoing);
+                assert_eq!(a.package, None);
+                assert!(!a.json);
+                assert_eq!(a.device, None);
+            }
+            _ => panic!("expected notifications"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "skyphone",
+            "notifications",
+            "--device",
+            "<device-serial>",
+            "--include-ongoing",
+            "false",
+            "--package",
+            "wechat",
+            "--json",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Notifications(a) => {
+                assert_eq!(a.device.as_deref(), Some("<device-serial>"));
+                assert!(!a.include_ongoing);
+                assert_eq!(a.package.as_deref(), Some("wechat"));
+                assert!(a.json);
+            }
+            _ => panic!("expected notifications"),
+        }
     }
 }

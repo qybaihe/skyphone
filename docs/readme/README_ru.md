@@ -311,6 +311,7 @@ skyphone doctor --json
 | `tap` / `swipe` | Касание по координатам или свайп заданной длительности через `GeometrySnapshot` | Нет |
 | `tap_text` | Поиск элемента UIAutomator по тексту / content-desc и касание его центра | Нет |
 | `launch_app` | Запуск по имени пакета или псевдониму (`wechat`, `camera`, `settings`, ...) | Нет |
+| `list_notifications` | Чтение активных уведомлений телефона (`include_ongoing`, необязательный фильтр `package`) | Нет |
 | `nav` | Системная навигация (`back`, `home`, `recents`, `notifications`) | Нет |
 | `start_session` | Запуск сессии Skydive в реальном времени (`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | Да |
 | `send_instruction` | Отправка последующей текстовой инструкции в активную сессию | Да |
@@ -481,6 +482,7 @@ cargo build --release --features ios
 - **`skyphone connect <ip:port|preset>`** — Подключение по беспроводному ADB; пресеты: `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — Список устройств Android и/или iOS, DPI/точек, размера потока и дисплеев (`--platform ios` требует `--features ios`).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — Запуск по пакету или псевдониму (`wechat`, `alipay`, `camera` с определением бренда, `settings` и 20+ псевдонимов приложений CN/EN).
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — Чтение активных уведомлений (сообщения, коды подтверждения, статус доставки) от новых к старым (через `dumpsys notification --noredact` с автоматическим откатом).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — Инъекция системных жестов или нажатий клавиш.
 
 ### Сессии реального времени и серверы
@@ -491,7 +493,7 @@ cargo build --release --features ios
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Запускает MCP-сервер stdio JSON-RPC 2.0 для Claude Code, Codex, Cursor и других MCP-клиентов.`start_session` принимает `"mic": "computer|phone"` (некорректные значения возвращают ошибку).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - Локальный HTTP API: `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` или `{}` для всех).
+  - Локальный HTTP API: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications` (`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` или `{}` для всех).
 
 ---
 
@@ -520,7 +522,7 @@ cargo build --release --features ios
 <details>
 <summary><strong>Можно ли использовать skyphone с ChatGPT Plus или API-ключом?</strong></summary>
 
-Да — **ChatGPT Plus, Pro и ProMax** работают при наличии активной платной подписки ChatGPT. Управление в реальном времени обращается к `/realtime/sd` в ChatGPT, используя вашу авторизацию ChatGPT (OAuth в браузере или импортированные учётные данные Codex CLI), а не API-ключ платформы. Для тарифа Free нужна платная подписка. Прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`) не используют Skydive и работают без подписки.
+Да — **ChatGPT Plus, Pro и ProMax** работают при наличии активной платной подписки ChatGPT. Управление в реальном времени обращается к `/realtime/sd` в ChatGPT, используя вашу авторизацию ChatGPT (OAuth в браузере или импортированные учётные данные Codex CLI), а не API-ключ платформы. Для тарифа Free нужна платная подписка. Прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`) не используют Skydive и работают без подписки.
 
 </details>
 

@@ -318,6 +318,7 @@ Then prompt your agent naturally — e.g. *"Connect to my phone and open Setting
 | `tap` / `swipe` | Coordinate tap or timed swipe mapped through `GeometrySnapshot` | No |
 | `tap_text` | Find a UIAutomator element by text / content-desc and tap its center | No |
 | `launch_app` | Launch by package or alias (`wechat`, `camera`, `settings`, ...) | No |
+| `list_notifications` | Read active phone notifications (`include_ongoing`, optional `package` filter) | No |
 | `nav` | System navigation (`back`, `home`, `recents`, `notifications`) | No |
 | `start_session` | Start a real-time Skydive session (`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | Yes |
 | `send_instruction` | Send follow-up text into a running session | Yes |
@@ -488,6 +489,7 @@ Global flags (before or after any subcommand): `--auth-file <path>` (`SKYPHONE_A
 - **`skyphone connect <ip:port|preset>`** — Wireless ADB connect; presets: `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — List Android and/or iOS devices, DPI/points, stream size, and displays (`--platform ios` requires `--features ios`).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — Launch by package or alias (`wechat`, `alipay`, `camera` brand-probed, `settings`, and 20+ CN/EN app aliases).
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — Read current active phone notifications (messages, verification codes, delivery status) newest-first via `dumpsys notification --noredact` (falls back automatically when `--noredact` is unsupported).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — Inject system gestures or keyevents.
 
 ### Real-Time Sessions & Servers
@@ -498,7 +500,7 @@ Global flags (before or after any subcommand): `--auth-file <path>` (`SKYPHONE_A
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Runs the stdio JSON-RPC 2.0 MCP server for Claude Code, Codex, Cursor, and other MCP clients. `start_session` accepts `"mic": "computer|phone"` (invalid values return an error).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - Local HTTP API: `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` or `{}` for all).
+  - Local HTTP API: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications` (`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` or `{}` for all).
 
 ---
 
@@ -527,7 +529,7 @@ Global flags (before or after any subcommand): `--auth-file <path>` (`SKYPHONE_A
 <details>
 <summary><strong>Can I use skyphone with ChatGPT Plus or an API key?</strong></summary>
 
-Yes — **ChatGPT Plus, Pro, and ProMax** all work with an active paid ChatGPT subscription. Realtime control calls ChatGPT's `/realtime/sd` endpoint using your ChatGPT sign-in (browser OAuth or imported Codex CLI credentials), not a platform API key. Free accounts need an active paid subscription for Skydive sessions. Direct MCP device tools (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`) do not use Skydive and work without a plan.
+Yes — **ChatGPT Plus, Pro, and ProMax** all work with an active paid ChatGPT subscription. Realtime control calls ChatGPT's `/realtime/sd` endpoint using your ChatGPT sign-in (browser OAuth or imported Codex CLI credentials), not a platform API key. Free accounts need an active paid subscription for Skydive sessions. Direct MCP device tools (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`) do not use Skydive and work without a plan.
 
 </details>
 

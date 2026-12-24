@@ -311,6 +311,7 @@ skyphone doctor --json
 | `tap` / `swipe` | 通过 `GeometrySnapshot` 映射坐标，执行点按或定时滑动 | 否 |
 | `tap_text` | 按文本 / content-desc 查找 UIAutomator 控件并点击其中心 | 否 |
 | `launch_app` | 通过包名或别名启动应用（`微信`/`wechat`、`相机`/`camera`、`设置`/`settings` 等） | 否 |
+| `list_notifications` | 读取手机当前活动通知（支持 `include_ongoing` 与可选 `package` 过滤） | 否 |
 | `nav` | 系统导航操作（`back`、`home`、`recents`、`notifications`） | 否 |
 | `start_session` | 启动实时 Skydive 会话（支持 `serial`、`text`、`voice`、`uiautomator`、`phone_audio`、`max_duration`、`speed`、`model`） | 是 |
 | `send_instruction` | 向正在运行的会话追加文字指令 | 是 |
@@ -481,6 +482,7 @@ cargo build --release --features ios
 - **`skyphone connect <ip:port|preset>`** — 连接无线 ADB；内置预设：`mumu`、`ldplayer`、`nox`、`bluestacks`。
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — 列出安卓和/或 iOS 设备、DPI/逻辑点、推流分辨率与显示器（`--platform ios` 需开启 `--features ios`）。
 - **`skyphone open <app|package> [--device <serial|udid>]`** — 按包名或别名启动应用（`微信`/`wechat`、`支付宝`/`alipay`、`相机`/`camera` 自动探测品牌相机、`设置`/`settings`、`抖音`、`淘宝`、`高德地图`、`bilibili`、`小红书` 等 20+ 中英文别名）。
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — 读取手机当前活动通知（微信消息、验证码、外卖进度等），按时间从新到旧排序（基于 `dumpsys notification --noredact`，不支持时自动回退）。
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — 注入系统导航手势或按键事件。
 
 ### 实时会话与服务
@@ -491,7 +493,7 @@ cargo build --release --features ios
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - 启动基于 stdio 的 JSON-RPC 2.0 MCP 服务，供 Claude Code、Codex、Cursor 及其他 MCP 客户端调用。`start_session` 支持 `"mic": "computer|phone"` 参数（非法值会明确报错）。
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - 本地 HTTP API：`GET /healthz`、`GET /v1/sessions`、`POST /v1/tasks`（请求体 `{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` 或 `{}` 停止全部）。
+  - 本地 HTTP API：`GET /healthz`、`GET /v1/sessions`、`GET /v1/notifications`（`?serial=...&include_ongoing=true&package=...`）、`POST /v1/tasks`（请求体 `{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` 或 `{}` 停止全部）。
 
 ---
 
@@ -520,7 +522,7 @@ cargo build --release --features ios
 <details>
 <summary><strong>可以使用 ChatGPT Plus 或 OpenAI API 密钥吗？</strong></summary>
 
-可以 —— **ChatGPT Plus / Pro / ProMax** 均可使用，只需有效的 ChatGPT 付费订阅。实时控制使用你的 ChatGPT 登录态（浏览器 OAuth 或导入的 Codex CLI 凭据）调用 `/realtime/sd` 接口，而非开放平台 API 密钥；Free 免费账号需升级为付费订阅才能开启 Skydive 会话。直接操作设备的 MCP 工具（`screenshot`、`tap`、`swipe`、`tap_text`、`launch_app`、`nav`）不经过 Skydive，无需订阅即可使用。
+可以 —— **ChatGPT Plus / Pro / ProMax** 均可使用，只需有效的 ChatGPT 付费订阅。实时控制使用你的 ChatGPT 登录态（浏览器 OAuth 或导入的 Codex CLI 凭据）调用 `/realtime/sd` 接口，而非开放平台 API 密钥；Free 免费账号需升级为付费订阅才能开启 Skydive 会话。直接操作设备的 MCP 工具（`screenshot`、`tap`、`swipe`、`tap_text`、`launch_app`、`list_notifications`、`nav`）不经过 Skydive，无需订阅即可使用。
 
 </details>
 

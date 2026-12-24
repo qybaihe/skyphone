@@ -105,6 +105,25 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "list_notifications",
+            "description": "Read current active phone notifications (e.g. WeChat messages, SMS verification codes, delivery updates). Returns package, app_name, title, text, big_text, sub_text, post_time_ms, ongoing, clearable, key, id, tag, channel, and category.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "serial": {"type": "string"},
+                    "include_ongoing": {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "Include ongoing/persistent notifications (default true; set false to hide them)."
+                    },
+                    "package": {
+                        "type": "string",
+                        "description": "Optional package name or common app alias to filter by (e.g. wechat, 微信, com.tencent.mm)."
+                    }
+                }
+            }
+        },
+        {
             "name": "nav",
             "description": "Perform a system navigation action: back, home, recents, or notifications.",
             "inputSchema": {
@@ -378,6 +397,25 @@ impl McpContext {
                     .await
                     .map_err(|e| e.to_string())?;
                 Ok(vec![json!({"type": "text", "text": msg})])
+            }
+            "list_notifications" | "get_notifications" => {
+                let serial = self.resolve_serial(args).await?;
+                let include_ongoing = args
+                    .get("include_ongoing")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let package = args.get("package").and_then(|v| v.as_str());
+                let items = crate::notifications::read_notifications(
+                    &self.adb,
+                    &serial,
+                    include_ongoing,
+                    package,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(vec![
+                    json!({"type": "text", "text": serde_json::to_string_pretty(&items).unwrap_or_default()}),
+                ])
             }
             "nav" => {
                 let serial = self.resolve_serial(args).await?;
@@ -692,6 +730,7 @@ mod tests {
             "swipe",
             "tap_text",
             "launch_app",
+            "list_notifications",
             "stop_session",
         ] {
             assert!(names.contains(&expected), "missing MCP tool {expected}");
@@ -737,6 +776,18 @@ mod tests {
         let resp = ctx.dispatch(list).await.unwrap();
         let tools = resp.result.unwrap();
         let arr = tools["tools"].as_array().unwrap();
+        let notif = arr
+            .iter()
+            .find(|t| t["name"] == "list_notifications")
+            .unwrap();
+        assert_eq!(
+            notif["inputSchema"]["properties"]["include_ongoing"]["default"],
+            json!(true)
+        );
+        assert_eq!(
+            notif["inputSchema"]["properties"]["package"]["type"],
+            "string"
+        );
         let start = arr.iter().find(|t| t["name"] == "start_session").unwrap();
         assert_eq!(
             start["inputSchema"]["properties"]["speed"]["enum"],
@@ -900,5 +951,99 @@ mod tests {
         assert!(text.contains("skyphone login"));
         assert!(text.contains("skyphone login --manual"));
         assert!(text.contains("skyphone login --import-codex"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn list_notifications_reads_and_filters_device_dump() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            r#"#!/bin/sh
+if [ "$1" = "devices" ]; then
+  printf 'List of devices attached\n<device-serial> device\n'
+  exit 0
+fi
+if [ "$4" = "getprop ro.product.brand" ]; then
+  echo "OPPO"
+  exit 0
+fi
+if [ "$4" = "dumpsys notification --noredact" ]; then
+  cat <<'EOF'
+Current Notification Manager state:
+  Notification List:
+    NotificationRecord(0x01: pkg=com.tencent.mm user=UserHandle{0} id=10 tag=null key=0|com.tencent.mm|10|null|10001: Notification(channel=msg flags=0x10))
+      when=1735000200000
+      extras={
+        android.title=String (测试联系人)
+        android.text=String (验证码 112233)
+      }
+    NotificationRecord(0x02: pkg=android user=UserHandle{0} id=20 tag=null key=0|android|20|null|1000: Notification(channel=sys flags=0x02))
+      when=1735000100000
+      extras={
+        android.title=String (系统常驻)
+        android.text=String (正在运行)
+      }
+EOF
+  exit 0
+fi
+exit 1
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = McpContext {
+            adb: Adb::new(fake_adb),
+            registry: SessionRegistry::new(),
+            auth_file: tmp.path().join("auth.json"),
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            default_scrcpy: crate::scrcpy::ScrcpyConfig::default(),
+            default_uiautomator: false,
+            default_mic: crate::cli::MicSource::Computer,
+        };
+
+        let resp = ctx
+            .dispatch(JsonRpcRequest {
+                jsonrpc: "2.0".to_owned(),
+                id: Some(json!(21)),
+                method: "tools/call".to_owned(),
+                params: json!({
+                    "name": "list_notifications",
+                    "arguments": {"serial": "<device-serial>", "include_ongoing": false}
+                }),
+            })
+            .await
+            .unwrap();
+        let result = resp.result.unwrap();
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let items: Vec<crate::notifications::NotificationItem> =
+            serde_json::from_str(text).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].package, "com.tencent.mm");
+        assert_eq!(items[0].title, "测试联系人");
+        assert_eq!(items[0].text, "验证码 112233");
+
+        let alias_resp = ctx
+            .dispatch(JsonRpcRequest {
+                jsonrpc: "2.0".to_owned(),
+                id: Some(json!(22)),
+                method: "tools/call".to_owned(),
+                params: json!({
+                    "name": "get_notifications",
+                    "arguments": {"serial": "<device-serial>", "package": "wechat"}
+                }),
+            })
+            .await
+            .unwrap();
+        let alias_result = alias_resp.result.unwrap();
+        assert_eq!(alias_result["isError"], json!(false));
+        let alias_items: Vec<crate::notifications::NotificationItem> =
+            serde_json::from_str(alias_result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(alias_items.len(), 1);
+        assert_eq!(alias_items[0].app_name.as_deref(), Some("微信 (WeChat)"));
     }
 }

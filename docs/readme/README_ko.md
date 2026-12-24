@@ -311,6 +311,7 @@ skyphone doctor --json
 | `tap` / `swipe` | `GeometrySnapshot`으로 매핑된 좌표 탭 또는 시간 지정 스와이프 | 아니요 |
 | `tap_text` | 텍스트 / content-desc로 UIAutomator 요소를 찾아 중앙을 탭 | 아니요 |
 | `launch_app` | 패키지명 또는 별칭(`wechat`, `camera`, `settings` 등)으로 앱 실행 | 아니요 |
+| `list_notifications` | 기기의 현재 활성 알림 읽기(`include_ongoing` 및 선택적 `package` 필터 지원) | 아니요 |
 | `nav` | 시스템 탐색(`back`, `home`, `recents`, `notifications`) | 아니요 |
 | `start_session` | 실시간 Skydive 세션 시작(`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | 예 |
 | `send_instruction` | 실행 중인 세션에 후속 텍스트 지시 전송 | 예 |
@@ -481,6 +482,7 @@ cargo build --release --features ios
 - **`skyphone connect <ip:port|preset>`** — 무선 ADB 연결; 프리셋: `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — 안드로이드 및/또는 iOS 기기, DPI/포인트, 스트림 크기, 디스플레이 목록 조회(`--platform ios`는 `--features ios` 필요).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — 패키지명 또는 별칭(`wechat`, `alipay`, 제조사 탐색 `camera`, `settings` 및 20+ 중/영 앱 별칭)으로 실행.
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — 기기의 현재 활성 알림(메시지, 인증 코드, 배달 상태 등)을 최신순으로 읽기(`dumpsys notification --noredact` 사용, 미지원 시 자동 대체).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — 시스템 제스처 또는 키 이벤트 주입.
 
 ### 실시간 세션 및 서버
@@ -491,7 +493,7 @@ cargo build --release --features ios
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Claude Code, Codex, Cursor 등 MCP 클라이언트를 위한 stdio JSON-RPC 2.0 MCP 서버를 실행합니다.`start_session`은 `"mic": "computer|phone"`을 지원합니다(잘못된 값은 오류를 반환).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - 로컬 HTTP API: `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks`(`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop`(`{"serial": "..."}` 또는 전체 중지용 `{}`).
+  - 로컬 HTTP API: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications`(`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks`(`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop`(`{"serial": "..."}` 또는 전체 중지용 `{}`).
 
 ---
 
@@ -520,7 +522,7 @@ cargo build --release --features ios
 <details>
 <summary><strong>ChatGPT Plus나 API 키로 skyphone을 사용할 수 있나요?</strong></summary>
 
-네, **ChatGPT Plus / Pro / ProMax** 모두 유효한 유료 구독이 있으면 사용할 수 있습니다. 실시간 제어는 플랫폼 API 키가 아니라 ChatGPT 로그인 정보(브라우저 OAuth 또는 가져온 Codex CLI 자격 증명)를 사용해 `/realtime/sd` 엔드포인트를 호출합니다. Free 계정은 Skydive 세션을 위해 유료 구독이 필요합니다. 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`)는 Skydive를 사용하지 않으므로 구독 없이 작동합니다.
+네, **ChatGPT Plus / Pro / ProMax** 모두 유효한 유료 구독이 있으면 사용할 수 있습니다. 실시간 제어는 플랫폼 API 키가 아니라 ChatGPT 로그인 정보(브라우저 OAuth 또는 가져온 Codex CLI 자격 증명)를 사용해 `/realtime/sd` 엔드포인트를 호출합니다. Free 계정은 Skydive 세션을 위해 유료 구독이 필요합니다. 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`)는 Skydive를 사용하지 않으므로 구독 없이 작동합니다.
 
 </details>
 

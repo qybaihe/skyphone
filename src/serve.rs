@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -59,8 +59,22 @@ struct StopRequest {
     serial: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct NotificationsQuery {
+    #[serde(default)]
+    serial: Option<String>,
+    #[serde(default = "default_include_ongoing")]
+    include_ongoing: bool,
+    #[serde(default)]
+    package: Option<String>,
+}
+
 fn default_wait_ms() -> u64 {
     30_000
+}
+
+fn default_include_ongoing() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize)]
@@ -110,6 +124,7 @@ pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String
             get(|| async { Json(serde_json::json!({"ok": true})) }),
         )
         .route("/v1/sessions", get(list_sessions))
+        .route("/v1/notifications", get(handle_notifications))
         .route("/v1/tasks", post(handle_task))
         .route("/stop", post(handle_stop))
         .with_state(state.clone());
@@ -132,6 +147,29 @@ pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String
 
 async fn list_sessions(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({"sessions": state.registry.list().await}))
+}
+
+async fn handle_notifications(
+    State(state): State<AppState>,
+    Query(query): Query<NotificationsQuery>,
+) -> std::result::Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let serial = state
+        .adb
+        .select_serial(query.serial.as_deref().or(state.default_serial.as_deref()))
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let notifications = crate::notifications::read_notifications(
+        &state.adb,
+        &serial,
+        query.include_ongoing,
+        query.package.as_deref(),
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "serial": serial,
+        "notifications": notifications,
+    })))
 }
 
 async fn handle_stop(
@@ -318,5 +356,93 @@ mod tests {
             serde_json::from_str(r#"{"text":"open settings","mic":"phone","wait_ms":1000}"#)
                 .unwrap();
         assert_eq!(req.mic.as_deref(), Some("phone"));
+    }
+
+    #[test]
+    fn notifications_query_defaults_to_include_ongoing() {
+        let empty: NotificationsQuery = serde_json::from_str("{}").unwrap();
+        assert!(empty.include_ongoing);
+        assert_eq!(empty.serial, None);
+        assert_eq!(empty.package, None);
+
+        let custom: NotificationsQuery = serde_json::from_str(
+            r#"{"serial":"<device-serial>","include_ongoing":false,"package":"wechat"}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.serial.as_deref(), Some("<device-serial>"));
+        assert!(!custom.include_ongoing);
+        assert_eq!(custom.package.as_deref(), Some("wechat"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn handle_notifications_returns_parsed_active_items() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            r#"#!/bin/sh
+if [ "$1" = "devices" ]; then
+  printf 'List of devices attached\n<device-serial> device\n'
+  exit 0
+fi
+if [ "$4" = "dumpsys notification --noredact" ]; then
+  cat <<'EOF'
+Current Notification Manager state:
+  Notification List:
+    NotificationRecord(0x01: pkg=com.sankuai.meituan user=UserHandle{0} id=7 tag=null key=0|com.sankuai.meituan|7|null|10007: Notification(channel=delivery flags=0x10))
+      when=1735000300000
+      extras={
+        android.title=String (外卖已送达)
+        android.text=String (请凭取餐码 42 取餐)
+      }
+EOF
+  exit 0
+fi
+exit 1
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let state = AppState {
+            adb: Adb::new(fake_adb),
+            default_serial: Some("<device-serial>".to_owned()),
+            scrcpy: ScrcpyConfig::default(),
+            reasoning: "low".to_owned(),
+            speed: SpeedTier::Default,
+            model: None,
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            auth_file: tmp.path().join("auth.json"),
+            secure_hint: true,
+            restore_clipboard: true,
+            uiautomator: false,
+            phone_audio: false,
+            mic: MicSource::Computer,
+            registry: SessionRegistry::new(),
+            device_locks: Arc::new(Mutex::new(HashMap::new())),
+            shutdown_rx,
+        };
+
+        let Json(body) = handle_notifications(
+            State(state),
+            Query(NotificationsQuery {
+                serial: None,
+                include_ongoing: true,
+                package: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(body["serial"], "<device-serial>");
+        let arr = body["notifications"].as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["package"], "com.sankuai.meituan");
+        assert_eq!(arr[0]["app_name"], "美团 (Meituan)");
+        assert_eq!(arr[0]["title"], "外卖已送达");
+        assert_eq!(arr[0]["text"], "请凭取餐码 42 取餐");
     }
 }

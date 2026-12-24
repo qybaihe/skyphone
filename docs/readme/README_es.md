@@ -311,6 +311,7 @@ Después pídelo con naturalidad — por ejemplo: *"Conéctate a mi teléfono y 
 | `tap` / `swipe` | Toque por coordenadas o deslizamiento temporizado mapeado mediante `GeometrySnapshot` | No |
 | `tap_text` | Busca un elemento UIAutomator por texto / content-desc y toca su centro | No |
 | `launch_app` | Inicia por paquete o alias (`wechat`, `camera`, `settings`, ...) | No |
+| `list_notifications` | Lee las notificaciones activas del teléfono (`include_ongoing`, filtro opcional `package`) | No |
 | `nav` | Navegación del sistema (`back`, `home`, `recents`, `notifications`) | No |
 | `start_session` | Inicia una sesión Skydive en tiempo real (`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | Sí |
 | `send_instruction` | Envía texto de seguimiento a una sesión en curso | Sí |
@@ -481,6 +482,7 @@ Opciones globales (antes o después de cualquier subcomando): `--auth-file <path
 - **`skyphone connect <ip:port|preset>`** — Conexión ADB inalámbrica; presets: `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — Lista dispositivos Android y/o iOS, DPI/puntos, tamaño de flujo y pantallas (`--platform ios` requiere `--features ios`).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — Inicia por paquete o alias (`wechat`, `alipay`, `camera` con detección por marca, `settings` y 20+ alias de apps CN/EN).
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — Lee las notificaciones activas (mensajes, códigos de verificación, estado de entregas) de más reciente a más antigua (vía `dumpsys notification --noredact` con respaldo automático).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — Inyecta gestos del sistema o eventos de teclas.
 
 ### Sesiones en tiempo real y servidores
@@ -491,7 +493,7 @@ Opciones globales (antes o después de cualquier subcomando): `--auth-file <path
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Ejecuta el servidor MCP stdio JSON-RPC 2.0 para Claude Code, Codex, Cursor y otros clientes MCP.`start_session` acepta `"mic": "computer|phone"` (los valores no válidos devuelven un error).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - API HTTP local: `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` o `{}` para todas).
+  - API HTTP local: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications` (`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` o `{}` para todas).
 
 ---
 
@@ -520,7 +522,7 @@ Opciones globales (antes o después de cualquier subcomando): `--auth-file <path
 <details>
 <summary><strong>¿Puedo usar skyphone con ChatGPT Plus o una clave de API?</strong></summary>
 
-Sí — **ChatGPT Plus, Pro y ProMax** funcionan con una suscripción de pago activa de ChatGPT. El control en tiempo real llama al endpoint `/realtime/sd` de ChatGPT usando tu inicio de sesión de ChatGPT (OAuth del navegador o credenciales importadas de Codex CLI), no una clave de API de la plataforma. Las cuentas Free necesitan una suscripción de pago para las sesiones de Skydive. Las herramientas MCP directas (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`) no usan Skydive y funcionan sin plan.
+Sí — **ChatGPT Plus, Pro y ProMax** funcionan con una suscripción de pago activa de ChatGPT. El control en tiempo real llama al endpoint `/realtime/sd` de ChatGPT usando tu inicio de sesión de ChatGPT (OAuth del navegador o credenciales importadas de Codex CLI), no una clave de API de la plataforma. Las cuentas Free necesitan una suscripción de pago para las sesiones de Skydive. Las herramientas MCP directas (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`) no usan Skydive y funcionan sin plan.
 
 </details>
 

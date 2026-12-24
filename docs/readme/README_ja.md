@@ -311,6 +311,7 @@ skyphone doctor --json
 | `tap` / `swipe` | `GeometrySnapshot` を介して座標マッピングされたタップ・時間指定スワイプ | いいえ |
 | `tap_text` | テキスト / content-desc で UIAutomator 要素を探し、中心をタップ | いいえ |
 | `launch_app` | パッケージ名またはエイリアス（`wechat`、`camera`、`settings` など）でアプリを起動 | いいえ |
+| `list_notifications` | 端末の現在のアクティブ通知を取得（`include_ongoing` と任意の `package` フィルタ対応） | いいえ |
 | `nav` | システムナビゲーション（`back`、`home`、`recents`、`notifications`） | いいえ |
 | `start_session` | リアルタイム Skydive セッションを開始（`serial`、`text`、`voice`、`uiautomator`、`phone_audio`、`max_duration`、`speed`、`model`） | はい |
 | `send_instruction` | 実行中のセッションに後続のテキスト指示を送信 | はい |
@@ -481,6 +482,7 @@ cargo build --release --features ios
 - **`skyphone connect <ip:port|preset>`** — ワイヤレス ADB 接続。プリセット：`mumu`、`ldplayer`、`nox`、`bluestacks`。
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — Android / iOS デバイス、DPI/ポイント、配信サイズ、ディスプレイを一覧表示（`--platform ios` には `--features ios` が必要）。
 - **`skyphone open <app|package> [--device <serial|udid>]`** — パッケージ名またはエイリアス（`wechat`、`alipay`、メーカー別探索対応の `camera`、`settings`、その他 20 以上の中国語/英語アプリエイリアス）で起動。
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — 端末の現在のアクティブ通知（メッセージ、認証コード、配達状況など）を新しい順に取得（`dumpsys notification --noredact` を使用し、未対応時は自動フォールバック）。
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — システムジェスチャーまたはキーイベントを注入。
 
 ### リアルタイムセッションとサーバー
@@ -491,7 +493,7 @@ cargo build --release --features ios
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Claude Code、Codex、Cursor などの MCP クライアント向けに stdio JSON-RPC 2.0 MCP サーバーを実行します。`start_session` は `"mic": "computer|phone"` を受け付けます（不正な値はエラーになります）。
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - ローカル HTTP API：`GET /healthz`、`GET /v1/sessions`、`POST /v1/tasks`（`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` または全停止用の `{}`）。
+  - ローカル HTTP API：`GET /healthz`、`GET /v1/sessions`、`GET /v1/notifications`（`?serial=...&include_ongoing=true&package=...`）、`POST /v1/tasks`（`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` または全停止用の `{}`）。
 
 ---
 
@@ -520,7 +522,7 @@ cargo build --release --features ios
 <details>
 <summary><strong>ChatGPT Plus や API キーで skyphone を使えますか？</strong></summary>
 
-はい。**ChatGPT Plus / Pro / ProMax** のいずれも、有効な有料サブスクリプションがあれば利用できます。リアルタイム制御はプラットフォームの API キーではなく、ChatGPT のログイン情報（ブラウザ OAuth またはインポートした Codex CLI 認証情報）を使って `/realtime/sd` エンドポイントを呼び出します。Free プランでは Skydive セッションに有料サブスクリプションが必要です。直接の MCP デバイスツール（`screenshot`、`tap`、`swipe`、`tap_text`、`launch_app`、`nav`）は Skydive を使わず、プランなしで動作します。
+はい。**ChatGPT Plus / Pro / ProMax** のいずれも、有効な有料サブスクリプションがあれば利用できます。リアルタイム制御はプラットフォームの API キーではなく、ChatGPT のログイン情報（ブラウザ OAuth またはインポートした Codex CLI 認証情報）を使って `/realtime/sd` エンドポイントを呼び出します。Free プランでは Skydive セッションに有料サブスクリプションが必要です。直接の MCP デバイスツール（`screenshot`、`tap`、`swipe`、`tap_text`、`launch_app`、`list_notifications`、`nav`）は Skydive を使わず、プランなしで動作します。
 
 </details>
 
