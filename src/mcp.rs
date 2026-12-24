@@ -48,8 +48,25 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "screenshot",
-            "description": "Capture the current device screen as a PNG image.",
-            "inputSchema": {"type": "object", "properties": {"serial": {"type": "string"}}}
+            "description": "Capture the current device screen as a PNG image. Optionally crop and upscale a region to inspect small icons, buttons, or text: pass x, y, width, height (screenshot pixels) or center_x, center_y with optional size (small=1/6, medium=1/3, large=1/2 of the screen). Cropped results report the crop origin and scale for mapping local coordinates back to full-screen pixels.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "serial": {"type": "string"},
+                    "x": {"type": "number", "description": "Explicit crop left edge in screenshot pixels (requires y, width, height)."},
+                    "y": {"type": "number", "description": "Explicit crop top edge in screenshot pixels (requires x, width, height)."},
+                    "width": {"type": "number", "description": "Explicit crop width in screenshot pixels (> 0)."},
+                    "height": {"type": "number", "description": "Explicit crop height in screenshot pixels (> 0)."},
+                    "center_x": {"type": "number", "description": "Zoom center X in screenshot pixels (requires center_y; mutually exclusive with x/y/width/height)."},
+                    "center_y": {"type": "number", "description": "Zoom center Y in screenshot pixels (requires center_x; mutually exclusive with x/y/width/height)."},
+                    "size": {
+                        "type": "string",
+                        "enum": ["small", "medium", "large"],
+                        "default": "medium",
+                        "description": "Zoom region size as a fraction of the screen: small=1/6, medium=1/3, large=1/2 (used with center_x, center_y)."
+                    }
+                }
+            }
         },
         {
             "name": "tap",
@@ -275,15 +292,28 @@ impl McpContext {
                 ])
             }
             "screenshot" => {
+                let crop = crate::screenshot::parse_crop_request(args)?;
                 let serial = self.resolve_serial(args).await?;
                 let png = self
                     .adb
                     .screenshot_png(&serial)
                     .await
                     .map_err(|e| e.to_string())?;
+                let Some(request) = crop else {
+                    return Ok(vec![
+                        json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(&png), "mimeType": "image/png"}),
+                        json!({"type": "text", "text": format!("Screenshot captured on {serial}")}),
+                    ]);
+                };
+                let (cropped, plan, full_w, full_h) =
+                    crate::screenshot::crop_png(&png, request).map_err(|e| e.to_string())?;
+                let tap_space = self.registry.get(&serial).await.and_then(|s| {
+                    let snap = s.geometry.load();
+                    (snap.rotation_epoch > 0).then_some((snap.wire_w, snap.wire_h))
+                });
                 Ok(vec![
-                    json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(png), "mimeType": "image/png"}),
-                    json!({"type": "text", "text": format!("Screenshot captured on {serial}")}),
+                    json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(cropped), "mimeType": "image/png"}),
+                    json!({"type": "text", "text": format!("Screenshot captured on {serial}: {}", plan.mapping_hint(full_w, full_h, tap_space))}),
                 ])
             }
             "tap" => {
@@ -788,6 +818,17 @@ mod tests {
             notif["inputSchema"]["properties"]["package"]["type"],
             "string"
         );
+        let shot = arr.iter().find(|t| t["name"] == "screenshot").unwrap();
+        let shot_props = &shot["inputSchema"]["properties"];
+        for key in ["x", "y", "width", "height", "center_x", "center_y"] {
+            assert_eq!(shot_props[key]["type"], "number", "missing {key}");
+        }
+        assert_eq!(
+            shot_props["size"]["enum"],
+            json!(["small", "medium", "large"])
+        );
+        assert_eq!(shot_props["size"]["default"], "medium");
+        assert!(shot["inputSchema"].get("required").is_none());
         let start = arr.iter().find(|t| t["name"] == "start_session").unwrap();
         assert_eq!(
             start["inputSchema"]["properties"]["speed"]["enum"],
@@ -1045,5 +1086,183 @@ exit 1
             serde_json::from_str(alias_result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(alias_items.len(), 1);
         assert_eq!(alias_items[0].app_name.as_deref(), Some("微信 (WeChat)"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn screenshot_crop_zoom_and_backward_compatibility() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut img = image::RgbImage::new(1080, 2400);
+        for (x, _y, px) in img.enumerate_pixels_mut() {
+            *px = if x < 540 {
+                image::Rgb([220, 30, 30])
+            } else {
+                image::Rgb([30, 30, 220])
+            };
+        }
+        let png_path = tmp.path().join("screen.png");
+        img.save(&png_path).unwrap();
+        let original_png = std::fs::read(&png_path).unwrap();
+
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"devices\" ]; then\n  printf 'List of devices attached\\n<device-serial> device\\n'\n  exit 0\nfi\nif [ \"$4\" = \"screencap\" ]; then\n  cat \"{}\"\n  exit 0\nfi\nexit 1\n",
+                png_path.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = McpContext {
+            adb: Adb::new(fake_adb),
+            registry: SessionRegistry::new(),
+            auth_file: tmp.path().join("auth.json"),
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            default_scrcpy: crate::scrcpy::ScrcpyConfig::default(),
+            default_uiautomator: false,
+            default_mic: crate::cli::MicSource::Computer,
+        };
+
+        let call = |id: i64, arguments: Value| {
+            let ctx = ctx.clone();
+            async move {
+                ctx.dispatch(JsonRpcRequest {
+                    jsonrpc: "2.0".to_owned(),
+                    id: Some(json!(id)),
+                    method: "tools/call".to_owned(),
+                    params: json!({"name": "screenshot", "arguments": arguments}),
+                })
+                .await
+                .unwrap()
+                .result
+                .unwrap()
+            }
+        };
+
+        let full = call(30, json!({"serial": "<device-serial>"})).await;
+        assert_eq!(full["isError"], json!(false));
+        assert_eq!(full["content"][0]["mimeType"], "image/png");
+        assert_eq!(
+            full["content"][0]["data"],
+            base64::engine::general_purpose::STANDARD.encode(&original_png)
+        );
+        assert_eq!(
+            full["content"][1]["text"],
+            "Screenshot captured on <device-serial>"
+        );
+
+        let zoomed = call(
+            31,
+            json!({"serial": "<device-serial>", "center_x": 900, "center_y": 1200, "size": "small"}),
+        )
+        .await;
+        assert_eq!(zoomed["isError"], json!(false));
+        let zoomed_bytes = base64::engine::general_purpose::STANDARD
+            .decode(zoomed["content"][0]["data"].as_str().unwrap())
+            .unwrap();
+        let zoomed_img = image::load_from_memory(&zoomed_bytes).unwrap();
+        assert_eq!((zoomed_img.width(), zoomed_img.height()), (540, 1200));
+        assert_eq!(
+            zoomed_img.to_rgb8().get_pixel(10, 10).0,
+            [30, 30, 220],
+            "small zoom around x=900 should sample the right half"
+        );
+        let zoom_text = zoomed["content"][1]["text"].as_str().unwrap();
+        assert!(
+            zoom_text.contains("crop origin=(810,1000) size=180x400 of 1080x2400"),
+            "{zoom_text}"
+        );
+        assert!(zoom_text.contains("scale=3 -> 540x1200"), "{zoom_text}");
+        assert!(
+            zoom_text.contains("original_x = 810 + local_x / 3"),
+            "{zoom_text}"
+        );
+        assert!(
+            zoom_text.contains("original_y = 1000 + local_y / 3"),
+            "{zoom_text}"
+        );
+
+        let rect = call(
+            32,
+            json!({"serial": "<device-serial>", "x": 0, "y": 0, "width": 360, "height": 800}),
+        )
+        .await;
+        assert_eq!(rect["isError"], json!(false));
+        let rect_bytes = base64::engine::general_purpose::STANDARD
+            .decode(rect["content"][0]["data"].as_str().unwrap())
+            .unwrap();
+        let rect_img = image::load_from_memory(&rect_bytes).unwrap();
+        assert_eq!((rect_img.width(), rect_img.height()), (1080, 2400));
+        assert!(rect["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("crop origin=(0,0) size=360x800 of 1080x2400"));
+
+        let (itx, _irx) = tokio::sync::mpsc::unbounded_channel();
+        let (stx, _srx) = tokio::sync::watch::channel(false);
+        let (_ctx_tx, crx) = tokio::sync::watch::channel(None);
+        ctx.registry
+            .insert(
+                "<device-serial>",
+                Arc::new(crate::session::ActiveSession {
+                    serial: "<device-serial>".to_owned(),
+                    instruction_tx: itx,
+                    control_rx: crx,
+                    geometry: crate::geometry::GeometryTracker::new(
+                        crate::geometry::GeometrySnapshot::new(480, 1056, 480, 1056, 1),
+                    ),
+                    stop_tx: stx,
+                    summary: Arc::new(tokio::sync::Mutex::new(
+                        crate::skydive::SessionSummary::default(),
+                    )),
+                }),
+            )
+            .await;
+        let with_session = call(
+            33,
+            json!({"serial": "<device-serial>", "center_x": 100, "center_y": 100, "size": "large"}),
+        )
+        .await;
+        let session_text = with_session["content"][1]["text"].as_str().unwrap();
+        assert!(
+            session_text.contains("tap_x = original_x * 480 / 1080"),
+            "{session_text}"
+        );
+
+        for (id, bad, needle) in [
+            (
+                34,
+                json!({"serial": "<device-serial>", "x": 10, "y": 10}),
+                "requires x, y, width, and height",
+            ),
+            (
+                35,
+                json!({"serial": "<device-serial>", "center_x": 10, "center_y": 10, "size": "huge"}),
+                "invalid size 'huge'",
+            ),
+            (
+                36,
+                json!({"serial": "<device-serial>", "x": 5000, "y": 0, "width": 100, "height": 100}),
+                "outside the 1080x2400 screenshot",
+            ),
+            (
+                37,
+                json!({"serial": "<device-serial>", "x": 1075, "y": 0, "width": 50, "height": 50}),
+                "too small",
+            ),
+            (
+                38,
+                json!({"serial": "<device-serial>", "x": 0, "y": 0, "width": 100, "height": 100, "center_x": 50, "center_y": 50}),
+                "cannot combine",
+            ),
+        ] {
+            let res = call(id, bad).await;
+            assert_eq!(res["isError"], json!(true), "id={id}");
+            let text = res["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(needle), "id={id} text={text}");
+        }
     }
 }

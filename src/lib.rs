@@ -19,6 +19,7 @@ pub mod media;
 pub mod notifications;
 pub mod reconnect;
 pub mod scrcpy;
+pub mod screenshot;
 pub mod serve;
 pub mod session;
 mod signal;

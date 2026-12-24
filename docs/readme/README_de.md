@@ -307,7 +307,7 @@ Formulieren Sie dann ganz natürlich Ihren Auftrag — z. B. *„Verbinde dich m
 | Tool | Funktion | Skydive-Anmeldung nötig? |
 | :--- | :--- | :---: |
 | `list_devices` | Online-Geräte, Modell, OS-Version, Auflösung und Displays auflisten | Nein |
-| `screenshot` | Aktuellen Bildschirm als PNG-Bild aufnehmen | Nein |
+| `screenshot` | Aktuellen Bildschirm als PNG-Bild aufnehmen; optionaler Zuschnitt/Zoom (`x`, `y`, `width`, `height` oder `center_x`, `center_y`, `size` small/medium/large) liefert Ursprung und Skalierung zur Umrechnung in Vollbildkoordinaten | Nein |
 | `tap` / `swipe` | Koordinaten-Tap oder zeitgesteuerter Swipe, abgebildet über `GeometrySnapshot` | Nein |
 | `tap_text` | UIAutomator-Element per Text / content-desc finden und in der Mitte antippen | Nein |
 | `launch_app` | App per Paketname oder Alias starten (`wechat`, `camera`, `settings`, ...) | Nein |

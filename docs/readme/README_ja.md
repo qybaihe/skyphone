@@ -307,7 +307,7 @@ skyphone doctor --json
 | ツール | 機能 | Skydive ログインが必要？ |
 | :--- | :--- | :---: |
 | `list_devices` | オンライン端末、機種、OS バージョン、解像度、ディスプレイを一覧表示 | いいえ |
-| `screenshot` | 現在の画面を PNG 画像としてキャプチャ | いいえ |
+| `screenshot` | 現在の画面を PNG 画像としてキャプチャ。任意の切り抜き拡大（`x`、`y`、`width`、`height` または `center_x`、`center_y`、`size` small/medium/large）では原点と拡大率を返し全画面座標へ換算可能 | いいえ |
 | `tap` / `swipe` | `GeometrySnapshot` を介して座標マッピングされたタップ・時間指定スワイプ | いいえ |
 | `tap_text` | テキスト / content-desc で UIAutomator 要素を探し、中心をタップ | いいえ |
 | `launch_app` | パッケージ名またはエイリアス（`wechat`、`camera`、`settings` など）でアプリを起動 | いいえ |

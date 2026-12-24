@@ -307,7 +307,7 @@ skyphone doctor --json
 | 工具 | 功能说明 | 是否需要登录 Skydive？ |
 | :--- | :--- | :---: |
 | `list_devices` | 列出在线设备、机型、系统版本、分辨率与显示器信息 | 否 |
-| `screenshot` | 截取当前屏幕画面并返回 PNG 图片 | 否 |
+| `screenshot` | 截取当前屏幕画面并返回 PNG 图片；可选区域裁剪放大（`x`、`y`、`width`、`height` 或 `center_x`、`center_y`、`size` small/medium/large），返回裁剪原点与缩放倍率便于换算全屏坐标 | 否 |
 | `tap` / `swipe` | 通过 `GeometrySnapshot` 映射坐标，执行点按或定时滑动 | 否 |
 | `tap_text` | 按文本 / content-desc 查找 UIAutomator 控件并点击其中心 | 否 |
 | `launch_app` | 通过包名或别名启动应用（`微信`/`wechat`、`相机`/`camera`、`设置`/`settings` 等） | 否 |

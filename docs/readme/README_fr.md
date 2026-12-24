@@ -307,7 +307,7 @@ Formulez ensuite votre demande naturellement — par ex. *« Connecte-toi à mon
 | Outil | Rôle | Connexion Skydive requise ? |
 | :--- | :--- | :---: |
 | `list_devices` | Liste les appareils en ligne, modèle, version de l'OS, résolution et écrans | Non |
-| `screenshot` | Capture l'écran actuel en image PNG | Non |
+| `screenshot` | Capture l'écran actuel en image PNG ; recadrage/zoom optionnel (`x`, `y`, `width`, `height` ou `center_x`, `center_y`, `size` small/medium/large) renvoyant l'origine et l'échelle pour reconvertir en coordonnées plein écran | Non |
 | `tap` / `swipe` | Toucher par coordonnées ou balayage temporisé mappé via `GeometrySnapshot` | Non |
 | `tap_text` | Trouve un élément UIAutomator par texte / content-desc et touche son centre | Non |
 | `launch_app` | Lance une app par package ou alias (`wechat`, `camera`, `settings`, ...) | Non |

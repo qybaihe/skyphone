@@ -307,7 +307,7 @@ Después pídelo con naturalidad — por ejemplo: *"Conéctate a mi teléfono y 
 | Herramienta | Qué hace | ¿Requiere sesión en Skydive? |
 | :--- | :--- | :---: |
 | `list_devices` | Lista dispositivos en línea, modelo, versión del SO, resolución y pantallas | No |
-| `screenshot` | Captura la pantalla actual como imagen PNG | No |
+| `screenshot` | Captura la pantalla actual como imagen PNG; recorte/zoom opcional (`x`, `y`, `width`, `height` o `center_x`, `center_y`, `size` small/medium/large) que devuelve el origen y la escala para convertir a coordenadas de pantalla completa | No |
 | `tap` / `swipe` | Toque por coordenadas o deslizamiento temporizado mapeado mediante `GeometrySnapshot` | No |
 | `tap_text` | Busca un elemento UIAutomator por texto / content-desc y toca su centro | No |
 | `launch_app` | Inicia por paquete o alias (`wechat`, `camera`, `settings`, ...) | No |

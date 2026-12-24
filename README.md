@@ -314,7 +314,7 @@ Then prompt your agent naturally — e.g. *"Connect to my phone and open Setting
 | Tool | What it does | Needs Skydive sign-in? |
 | :--- | :--- | :---: |
 | `list_devices` | List online devices, model, OS version, resolution, and displays | No |
-| `screenshot` | Capture the current screen as a PNG image | No |
+| `screenshot` | Capture the current screen as a PNG image; optional crop/zoom (`x`, `y`, `width`, `height` or `center_x`, `center_y`, `size` small/medium/large) reports crop origin and scale for mapping back to full-screen pixels | No |
 | `tap` / `swipe` | Coordinate tap or timed swipe mapped through `GeometrySnapshot` | No |
 | `tap_text` | Find a UIAutomator element by text / content-desc and tap its center | No |
 | `launch_app` | Launch by package or alias (`wechat`, `camera`, `settings`, ...) | No |

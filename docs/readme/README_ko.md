@@ -307,7 +307,7 @@ skyphone doctor --json
 | 도구 | 기능 | Skydive 로그인 필요? |
 | :--- | :--- | :---: |
 | `list_devices` | 온라인 기기, 모델명, OS 버전, 해상도, 디스플레이 목록 조회 | 아니요 |
-| `screenshot` | 현재 화면을 PNG 이미지로 캡처 | 아니요 |
+| `screenshot` | 현재 화면을 PNG 이미지로 캡처. 선택적 영역 자르기/확대(`x`, `y`, `width`, `height` 또는 `center_x`, `center_y`, `size` small/medium/large) 시 원점과 배율을 반환해 전체 화면 좌표로 환산 가능 | 아니요 |
 | `tap` / `swipe` | `GeometrySnapshot`으로 매핑된 좌표 탭 또는 시간 지정 스와이프 | 아니요 |
 | `tap_text` | 텍스트 / content-desc로 UIAutomator 요소를 찾아 중앙을 탭 | 아니요 |
 | `launch_app` | 패키지명 또는 별칭(`wechat`, `camera`, `settings` 등)으로 앱 실행 | 아니요 |

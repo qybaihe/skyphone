@@ -10,7 +10,7 @@ license = "MIT"
 [features]
 default = []
 visual-scroll = ["dep:openh264"]
-ios = ["dep:image", "dep:openh264"]
+ios = ["dep:openh264"]
 
 [dependencies]
 anyhow = "1"
@@ -22,7 +22,7 @@ bytes = "1"
 clap = { version = "4.6", features = ["derive", "env"] }
 cpal = "0.18"
 futures-util = "0.3"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 libc = "0.2"
 openh264 = { version = "0.9", optional = true }
 opus = "0.3"
