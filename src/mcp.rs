@@ -1,4 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
+
+mod idle;
+use idle::IdleSlot;
 
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -205,6 +209,15 @@ pub struct McpContext {
 
 impl McpContext {
     pub async fn dispatch(&self, req: JsonRpcRequest) -> Option<JsonRpcResponse> {
+        self.dispatch_with_controls(req, &mut IdleSlot::default())
+            .await
+    }
+
+    async fn dispatch_with_controls(
+        &self,
+        req: JsonRpcRequest,
+        controls: &mut IdleSlot<LocalStream>,
+    ) -> Option<JsonRpcResponse> {
         // JSON-RPC notifications have no id and must not be answered.
         let id = req.id.clone()?;
         let result = match req.method.as_str() {
@@ -215,7 +228,7 @@ impl McpContext {
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({"tools": tool_definitions()})),
-            "tools/call" => self.handle_tool_call(&req.params).await,
+            "tools/call" => self.handle_tool_call(&req.params, controls).await,
             other => Err(JsonRpcError {
                 code: -32601,
                 message: format!("Method not found: {other}"),
@@ -245,11 +258,15 @@ impl McpContext {
             .map_err(|e| e.to_string())
     }
 
-    async fn handle_tool_call(&self, params: &Value) -> std::result::Result<Value, JsonRpcError> {
+    async fn handle_tool_call(
+        &self,
+        params: &Value,
+        controls: &mut IdleSlot<LocalStream>,
+    ) -> std::result::Result<Value, JsonRpcError> {
         let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let empty = json!({});
         let args = params.get("arguments").unwrap_or(&empty);
-        match self.execute_tool(name, args).await {
+        match self.execute_tool(name, args, controls).await {
             Ok(content) => Ok(json!({"content": content, "isError": false})),
             Err(msg) => Ok(json!({
                 "content": [{"type": "text", "text": msg}],
@@ -262,6 +279,7 @@ impl McpContext {
         &self,
         name: &str,
         args: &Value,
+        controls: &mut IdleSlot<LocalStream>,
     ) -> std::result::Result<Vec<Value>, String> {
         match name {
             "list_devices" => {
@@ -290,14 +308,14 @@ impl McpContext {
                 let serial = self.resolve_serial(args).await?;
                 let x = args.get("x").and_then(|v| v.as_f64()).ok_or("missing x")?;
                 let y = args.get("y").and_then(|v| v.as_f64()).ok_or("missing y")?;
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let (vx, vy) = snap.map_point(x, y);
                 let res = scoped
                     .control
                     .tap_pixel(vx, vy, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Tapped ({x},{y}) -> video ({vx},{vy}) on {serial}")}),
@@ -316,7 +334,7 @@ impl McpContext {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(240)
                     .clamp(80, 2000);
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let (sx, sy) = snap.map_point(x0, y0);
                 let (ex, ey) = snap.map_point(x1, y1);
@@ -350,7 +368,7 @@ impl McpContext {
                     .control
                     .run_gesture_sequence(seq, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Swiped ({x0},{y0}) -> ({x1},{y1}) on {serial}")}),
@@ -373,7 +391,7 @@ impl McpContext {
                     .map_err(|e| e.to_string())?;
                 let el = crate::uiautomator::find_element(&elements, query)
                     .ok_or_else(|| format!("no visible UI element matching '{query}'"))?;
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let (wx, wy) = el.center_wire(pw, ph, &snap);
                 let (vx, vy) = snap.map_point(wx as f64, wy as f64);
@@ -381,7 +399,7 @@ impl McpContext {
                     .control
                     .tap_pixel(vx, vy, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Tapped '{}' at wire ({wx},{wy}) on {serial}", el.label())}),
@@ -425,14 +443,14 @@ impl McpContext {
                     .ok_or("missing action")?;
                 let g = crate::scrcpy::control::parse_system_gesture(action)
                     .ok_or_else(|| format!("unknown nav action '{action}'"))?;
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let steps = crate::gestures::system_gesture(g, &snap);
                 let res = scoped
                     .control
                     .run_gesture_sequence(steps, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Executed nav {action} on {serial}")}),
@@ -497,6 +515,7 @@ impl McpContext {
                     stop_tx: stx,
                     summary: Arc::clone(&summary),
                 });
+                controls.clear(Some(&serial)).await;
                 self.registry.insert(&serial, handle).await;
                 let mut cfg = self.default_scrcpy;
                 cfg.phone_audio = phone_audio;
@@ -565,7 +584,8 @@ impl McpContext {
             }
             "stop_session" => {
                 let serial = args.get("serial").and_then(|v| v.as_str());
-                let count = self.registry.stop(serial).await;
+                let count =
+                    self.registry.stop(serial).await + usize::from(controls.clear(serial).await);
                 Ok(vec![
                     json!({"type": "text", "text": format!("Stopped {count} session(s)")}),
                 ])
@@ -574,17 +594,27 @@ impl McpContext {
         }
     }
 
-    /// Reuses the active session's scrcpy control channel when running; otherwise opens a scoped stream
-    /// that is deterministically torn down as soon as the one-shot action completes.
-    async fn control_for(&self, serial: &str) -> std::result::Result<ScopedControl, String> {
+    async fn control_for(
+        &self,
+        serial: &str,
+        controls: &mut IdleSlot<LocalStream>,
+    ) -> std::result::Result<ScopedControl, String> {
         if let Some(active) = self.registry.get(serial).await {
-            if let Some(ctrl) = active.control_rx.borrow().clone() {
+            let ctrl = active.control_rx.borrow().clone();
+            if let Some(control) = ctrl {
+                controls.clear(Some(serial)).await;
                 return Ok(ScopedControl {
-                    control: ctrl,
+                    control,
                     snap: active.geometry.load(),
-                    guard: None,
+                    local: None,
                 });
             }
+        }
+        if let Some(mut stream) = controls.take(serial).await {
+            if stream.healthy() {
+                return Ok(stream.scope());
+            }
+            stream.guard.cleanup().await;
         }
         let cfg = crate::scrcpy::ScrcpyConfig::default();
         let info = self
@@ -614,32 +644,76 @@ impl McpContext {
             }
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         }
-        let snap = geometry.load();
-        Ok(ScopedControl {
+        Ok(LocalStream {
             control: ctrl,
-            snap,
-            guard: Some(guard),
-        })
+            geometry,
+            video: shared,
+            guard,
+        }
+        .scope())
+    }
+}
+
+struct LocalStream {
+    control: crate::scrcpy::control::ControlHandle,
+    geometry: Arc<crate::geometry::GeometryTracker>,
+    video: Arc<crate::skydive::SharedVideo>,
+    guard: crate::scrcpy::ScrcpyGuard,
+}
+
+impl LocalStream {
+    fn healthy(&self) -> bool {
+        !self.video.is_eof() && !self.control.is_closed()
+    }
+
+    fn scope(self) -> ScopedControl {
+        ScopedControl {
+            control: self.control.clone(),
+            snap: self.geometry.load(),
+            local: Some(self),
+        }
+    }
+
+    async fn cleanup(mut self) {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        self.guard.cleanup().await;
     }
 }
 
 struct ScopedControl {
     control: crate::scrcpy::control::ControlHandle,
     snap: crate::geometry::GeometrySnapshot,
-    guard: Option<crate::scrcpy::ScrcpyGuard>,
+    local: Option<LocalStream>,
 }
 
 impl ScopedControl {
-    async fn close(mut self) {
-        if let Some(mut guard) = self.guard.take() {
-            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-            guard.cleanup().await;
+    async fn finish(self, controls: &mut IdleSlot<LocalStream>, serial: &str, success: bool) {
+        if let Some(stream) = self.local {
+            // Never cache a failed operation or defer restoring a display we woke.
+            if success && stream.healthy() && !stream.guard.woke_display {
+                controls.put(serial, stream, LocalStream::cleanup).await;
+            } else {
+                stream.cleanup().await;
+            }
         }
     }
 }
 
-/// Runs the stdio MCP JSON-RPC 2.0 loop (newline-delimited JSON).
+/// Runs the stdio MCP JSON-RPC 2.0 loop with one-shot standalone controls.
 pub async fn serve_stdio(ctx: McpContext) -> Result<()> {
+    serve_stdio_with_idle_timeout(ctx, 0).await
+}
+
+/// Keep at most one local stream between sequential calls on this stdio connection.
+pub async fn serve_stdio_with_idle_timeout(ctx: McpContext, seconds: u64) -> Result<()> {
+    anyhow::ensure!(seconds <= 60, "control idle timeout exceeds 60 seconds");
+    let mut controls = IdleSlot::new(Duration::from_secs(seconds));
+    let result = serve_loop(ctx, &mut controls).await;
+    controls.clear(None).await;
+    result
+}
+
+async fn serve_loop(ctx: McpContext, controls: &mut IdleSlot<LocalStream>) -> Result<()> {
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     let mut lines = BufReader::new(stdin).lines();
@@ -651,7 +725,7 @@ pub async fn serve_stdio(ctx: McpContext) -> Result<()> {
         let parsed = serde_json::from_str::<JsonRpcRequest>(trimmed);
         match parsed {
             Ok(req) => {
-                if let Some(resp) = ctx.dispatch(req).await {
+                if let Some(resp) = ctx.dispatch_with_controls(req, controls).await {
                     let mut s = serde_json::to_string(&resp)?;
                     s.push('\n');
                     stdout.write_all(s.as_bytes()).await?;

@@ -304,6 +304,8 @@ Formulieren Sie dann ganz natürlich Ihren Auftrag — z. B. *„Verbinde dich m
 
 ### Mitgelieferte MCP-Tools (`skyphone mcp`, Protokoll `2024-11-05`)
 
+Für mehrere Aktionen in Folge kann der MCP-Server mit `skyphone mcp --control-idle-secs 10` gestartet werden. Nach einem erfolgreichen eigenständigen Aufruf von `tap`, `tap_text`, `swipe` oder `nav` bleibt eine **lokale Bildschirmerfassung** samt Steuerkanal bis zu 10 Sekunden im Leerlauf aktiv. Standard ist 0 (nach jeder Aktion schließen), maximal 60 Sekunden. Die Steuerung eines anderen Geräts, `stop_session` für das aktuelle Gerät oder das Schließen der Standardeingabe beendet die Erfassung. Es wird keine Skydive-Sitzung gestartet.
+
 | Tool | Funktion | Skydive-Anmeldung nötig? |
 | :--- | :--- | :---: |
 | `list_devices` | Online-Geräte, Modell, OS-Version, Auflösung und Displays auflisten | Nein |

@@ -16,7 +16,7 @@ use skyphone::cli::{
 };
 use skyphone::daemon::DaemonRegistry;
 use skyphone::doctor::{print_human_report, run_doctor, DoctorOptions};
-use skyphone::mcp::{serve_stdio, McpContext};
+use skyphone::mcp::{serve_stdio_with_idle_timeout, McpContext};
 use skyphone::mcp_install::{install_mcp, render_snippet, McpInstallOutcome};
 use skyphone::scrcpy::ScrcpyConfig;
 use skyphone::session::SessionRegistry;
@@ -194,7 +194,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 default_uiautomator: args.uiautomator,
                 default_mic: args.mic,
             };
-            serve_stdio(ctx).await?;
+            serve_stdio_with_idle_timeout(ctx, args.control_idle_secs).await?;
         }
         Command::Open(args) => {
             #[cfg(feature = "ios")]

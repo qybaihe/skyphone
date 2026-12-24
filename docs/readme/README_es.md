@@ -304,6 +304,8 @@ Después pídelo con naturalidad — por ejemplo: *"Conéctate a mi teléfono y 
 
 ### Herramientas MCP incluidas (`skyphone mcp`, protocolo `2024-11-05`)
 
+Para acciones consecutivas, inicia el servidor con `skyphone mcp --control-idle-secs 10`. Tras ejecutar `tap`, `tap_text`, `swipe` o `nav` con éxito en modo independiente, se mantiene una sola **captura local de pantalla** con su canal de control hasta 10 segundos de inactividad. El valor predeterminado es 0 (cerrar tras cada acción) y el máximo es 60. Controlar otro dispositivo, llamar a `stop_session` para el actual o cerrar la entrada estándar libera el canal. No se inicia una sesión de Skydive.
+
 | Herramienta | Qué hace | ¿Requiere sesión en Skydive? |
 | :--- | :--- | :---: |
 | `list_devices` | Lista dispositivos en línea, modelo, versión del SO, resolución y pantallas | No |

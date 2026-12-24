@@ -554,6 +554,10 @@ impl WeakControlHandle {
 }
 
 impl ControlHandle {
+    pub(crate) fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
     pub fn downgrade(&self) -> WeakControlHandle {
         WeakControlHandle {
             tx: self.tx.downgrade(),

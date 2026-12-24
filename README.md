@@ -311,6 +311,8 @@ Then prompt your agent naturally — e.g. *"Connect to my phone and open Setting
 
 ### Bundled MCP Tools (`skyphone mcp`, protocol `2024-11-05`)
 
+For repeated standalone actions, set the MCP server command to `skyphone mcp --control-idle-secs 10`. This keeps one **local screen capture** and control channel open for up to 10 idle seconds after a successful `tap`, `tap_text`, `swipe` or `nav`. The default is 0 (close after each action), maximum 60. Controlling another device, calling `stop_session` for this device or closing stdin releases the stream. No Skydive session is started.
+
 | Tool | What it does | Needs Skydive sign-in? |
 | :--- | :--- | :---: |
 | `list_devices` | List online devices, model, OS version, resolution, and displays | No |

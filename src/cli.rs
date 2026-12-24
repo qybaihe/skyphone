@@ -104,6 +104,10 @@ pub struct McpArgs {
     #[command(subcommand)]
     pub command: Option<McpCommand>,
 
+    /// Keep a standalone scrcpy stream (including screen capture) idle for 0-60 seconds
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=60))]
+    pub control_idle_secs: u64,
+
     /// Enable UIAutomator clickable-element context in start_session by default
     #[arg(long)]
     pub uiautomator: bool,
@@ -1027,8 +1031,18 @@ mod phase2_tests {
                 phone_audio: true,
                 mic: MicSource::Computer,
                 command: None,
+                control_idle_secs: 0,
             })
         ));
+        let cli = Cli::try_parse_from(["skyphone", "mcp", "--control-idle-secs", "10"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Mcp(McpArgs {
+                control_idle_secs: 10,
+                ..
+            })
+        ));
+        assert!(Cli::try_parse_from(["skyphone", "mcp", "--control-idle-secs", "61"]).is_err());
 
         let cli =
             Cli::try_parse_from(["skyphone", "open", "微信", "--device", "usb-device-1"]).unwrap();

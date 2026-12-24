@@ -304,6 +304,8 @@ skyphone doctor --json
 
 ### 内置 MCP 工具（`skyphone mcp`，协议版本 `2024-11-05`）
 
+连续操作时可将 MCP 服务命令设为 `skyphone mcp --control-idle-secs 10`。独立调用 `tap`、`tap_text`、`swipe` 或 `nav` 成功后，最多保留一路**本地屏幕采集**和控制连接，空闲 10 秒后释放。默认 0（每次操作后关闭），最大 60。控制另一台设备、对当前设备调用 `stop_session` 或关闭标准输入也会释放连接。此选项不会启动 Skydive 会话。
+
 | 工具 | 功能说明 | 是否需要登录 Skydive？ |
 | :--- | :--- | :---: |
 | `list_devices` | 列出在线设备、机型、系统版本、分辨率与显示器信息 | 否 |
