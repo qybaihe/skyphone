@@ -45,6 +45,11 @@ impl AppError {
     }
 
     pub fn localize(&self, bundle: &LocaleBundle) -> String {
+        if self.code == "ios_usb" {
+            if let Some(detail) = self.detail.as_deref().filter(|s| !s.is_empty()) {
+                return detail.to_owned();
+            }
+        }
         let body_key = format!("errors.{}.body", self.code);
         let direct_key = format!("errors.{}", self.code);
         let body = bundle.format(&body_key, &self.params);
@@ -67,7 +72,9 @@ impl AppError {
     pub fn from_raw(raw: &str) -> Self {
         let lower = raw.to_ascii_lowercase();
         let first_line = sanitize_detail(raw);
-        if lower.contains("unsupported_country") || lower.contains("unsupported_region") {
+        if lower.contains("iphone usb:") {
+            Self::new("ios_usb").with_detail(first_line)
+        } else if lower.contains("unsupported_country") || lower.contains("unsupported_region") {
             Self::new("access_denied_region")
         } else if lower.contains("cloudflare")
             || lower.contains("<html")

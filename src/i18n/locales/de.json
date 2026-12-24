@@ -35,6 +35,7 @@
     "detail": {
       "android": "Android {version} · {connection}",
       "ios": "iOS {version} · {connection}",
+      "iosNoVersion": "iOS · {connection}",
       "unauthorized": "USB-Debugging nicht autorisiert · {connection}",
       "offline": "Offline · {connection}"
     },
@@ -42,6 +43,9 @@
     "unauthorizedHint": "Telefon entsperren und „USB-Debugging zulassen“ antippen",
     "offlineHint": "Kabel neu verbinden oder Gerät aufwecken, dann aktualisieren",
     "genericAndroid": "Android-Gerät",
+    "usbPreview": "Per Maus tippen oder ziehen. Erst beim Sitzungsstart wird der Bildschirm mit Skydive geteilt.",
+    "usbMouse": "Maussteuerung",
+    "iosWindows": "iPhone per USB verbinden, entsperren, dem PC vertrauen und Entwicklermodus aktivieren.",
     "emptyTips": {
       "android": "Android: Entwickleroptionen → USB-Debugging aktivieren.",
       "ios": "iOS: Simulator starten oder diesem Mac auf dem iPhone vertrauen."
@@ -408,6 +412,10 @@
     "adb_missing": {
       "title": "Android-Tools (adb) nicht gefunden",
       "body": "Installiere die Android platform-tools oder starte einen Emulator und versuche es erneut."
+    },
+    "ios_usb": {
+      "title": "iPhone-USB-Verbindung fehlgeschlagen",
+      "body": "Im Hochformat entsperren. Vertrauen, Entwicklermodus, Entwickler-Image und USB-Laufzeit prüfen."
     },
     "wda_unreachable": {
       "title": "iOS-Bridge nicht erreichbar",

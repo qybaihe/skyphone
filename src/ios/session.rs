@@ -68,11 +68,16 @@ impl IosSessionOptions {
             udid: udid.into(),
             is_simulator,
             device_name: "iPhone".to_owned(),
-            wda_url: super::discovery::default_wda_url(),
+            // An empty WDA URL selects the native Windows USB transport.
+            wda_url: if cfg!(windows) {
+                String::new()
+            } else {
+                super::discovery::default_wda_url()
+            },
             mjpeg_url: None,
             max_long_edge: 1056,
-            fps: 15,
-            bitrate: 2_000_000,
+            fps: if cfg!(windows) { 60 } else { 15 },
+            bitrate: if cfg!(windows) { 4_000_000 } else { 2_000_000 },
             platform: "macos".to_owned(),
             reasoning: "low".to_owned(),
             speed: crate::cli::SpeedTier::Default,
@@ -176,13 +181,17 @@ struct IosVideoFeed {
 struct IosSharedVideo {
     feed: Mutex<IosVideoFeed>,
     notify: Notify,
+    encode_active: AtomicBool,
+    encode_notify: Notify,
     force_seq: AtomicU64,
     keyframe_requested: AtomicBool,
     stop: AtomicBool,
+    capture_ended: AtomicBool,
+    encoder_error: tokio::sync::watch::Sender<Option<String>>,
 }
 
 impl IosSharedVideo {
-    fn new() -> Arc<Self> {
+    fn new(encode_active: bool) -> Arc<Self> {
         Arc::new(Self {
             feed: Mutex::new(IosVideoFeed {
                 latest: None,
@@ -191,10 +200,45 @@ impl IosSharedVideo {
                 frames: 0,
             }),
             notify: Notify::new(),
+            encode_active: AtomicBool::new(encode_active),
+            encode_notify: Notify::new(),
             force_seq: AtomicU64::new(0),
             keyframe_requested: AtomicBool::new(true),
             stop: AtomicBool::new(false),
+            capture_ended: AtomicBool::new(false),
+            encoder_error: tokio::sync::watch::Sender::new(None),
         })
+    }
+
+    fn fail_encoder(&self, message: String) {
+        tracing::warn!("{message}");
+        self.encoder_error.send_replace(Some(message));
+        self.capture_ended.store(true, Ordering::SeqCst);
+    }
+
+    async fn init_encoder(
+        &self,
+        init: impl FnOnce() -> Result<IosH264Encoder> + Send + 'static,
+    ) -> Option<IosH264Encoder> {
+        match tokio::task::spawn_blocking(init).await {
+            Ok(Ok(enc)) => return Some(enc),
+            Ok(Err(e)) => self.fail_encoder(format!("iOS H.264 encoder init failed: {e:#}")),
+            Err(e) => self.fail_encoder(format!("iOS H.264 encoder task failed: {e}")),
+        }
+        None
+    }
+
+    fn check_encoder(&self) -> Result<()> {
+        if let Some(message) = self.encoder_error.borrow().as_ref() {
+            anyhow::bail!("{message}");
+        }
+        Ok(())
+    }
+
+    fn enable_encoding(&self) {
+        self.encode_active.store(true, Ordering::SeqCst);
+        self.keyframe_requested.store(true, Ordering::SeqCst);
+        self.encode_notify.notify_waiters();
     }
 }
 
@@ -222,13 +266,52 @@ pub async fn probe_screen_geometry(
     )
 }
 
+#[async_trait::async_trait]
+trait SessionTransport: super::IosTransport {
+    async fn metrics(&self) -> Result<IosScreenGeometry>;
+}
+
+#[cfg(windows)]
+#[async_trait::async_trait]
+impl SessionTransport for super::windows::UsbTransport {
+    async fn metrics(&self) -> Result<IosScreenGeometry> {
+        Ok(self.geometry())
+    }
+}
+
+async fn prepare_device(
+    opts: &IosSessionOptions,
+) -> Result<(Arc<dyn SessionTransport>, IosScreenGeometry, IosFrameSource)> {
+    #[cfg(windows)]
+    if !opts.is_simulator && opts.wda_url.is_empty() {
+        let transport =
+            super::windows::UsbTransport::connect(&opts.udid, opts.max_long_edge).await?;
+        let frames = transport.subscribe_frames();
+        let source = IosFrameSource::Usb {
+            transport: transport.clone(),
+            frames,
+        };
+        let screen = transport.geometry();
+        return Ok((transport, screen, source));
+    }
+    let wda = WdaClient::new(&opts.wda_url, opts.mjpeg_url.clone()).with_video_tuning(opts.fps, 40);
+    let metrics = probe_screen_geometry(&wda, &opts.udid, opts.is_simulator).await?;
+    let source = IosFrameSource::new(&opts.udid, opts.is_simulator, wda.clone(), opts.fps);
+    let transport = Arc::new(WdaSessionTransport {
+        udid: opts.udid.clone(),
+        is_simulator: opts.is_simulator,
+        wda,
+    });
+    Ok((transport, metrics, source))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_ios_video_pipeline(
     shared: Arc<IosSharedVideo>,
     geometry: Arc<GeometryTracker>,
     screen: Arc<Mutex<IosScreenGeometry>>,
     mut source: IosFrameSource,
-    wda: WdaClient,
+    transport: Arc<dyn SessionTransport>,
     max_long_edge: u32,
     fps: u32,
     bitrate: u32,
@@ -237,11 +320,139 @@ fn spawn_ios_video_pipeline(
     mut stop_rx: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> tokio::task::JoinHandle<Result<()>> {
     tokio::spawn(async move {
-        let encode_cfg = (max_long_edge, fps, bitrate);
-        let mut encoder = tokio::task::spawn_blocking(move || {
-            IosH264Encoder::new(encode_cfg.0, encode_cfg.1, encode_cfg.2)
-        })
-        .await??;
+        struct PipelineGuard {
+            shared: Arc<IosSharedVideo>,
+            encoder_task: Option<tokio::task::JoinHandle<()>>,
+        }
+        impl Drop for PipelineGuard {
+            fn drop(&mut self) {
+                self.shared.capture_ended.store(true, Ordering::SeqCst);
+                self.shared.encode_notify.notify_waiters();
+                if let Some(task) = self.encoder_task.take() {
+                    task.abort();
+                }
+            }
+        }
+
+        let (encode_tx, mut encode_rx) =
+            tokio::sync::watch::channel::<Option<(u64, Arc<Vec<u8>>)>>(None);
+
+        let mut encoder_error = shared.encoder_error.subscribe();
+        let enc_shared = Arc::clone(&shared);
+        let enc_geometry = Arc::clone(&geometry);
+        let enc_screen = Arc::clone(&screen);
+        let enc_transport = Arc::clone(&transport);
+        let enc_metrics = Arc::clone(&metrics);
+        let encoder_task = tokio::spawn(async move {
+            let mut encoder: Option<IosH264Encoder> = None;
+            let mut last_seq = 0u64;
+            let frame_dur = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
+
+            while !enc_shared.stop.load(Ordering::SeqCst) {
+                if !enc_shared.encode_active.load(Ordering::SeqCst) {
+                    let notified = enc_shared.encode_notify.notified();
+                    if !enc_shared.encode_active.load(Ordering::SeqCst)
+                        && !enc_shared.stop.load(Ordering::SeqCst)
+                    {
+                        notified.await;
+                    }
+                    continue;
+                }
+
+                let next_frame = {
+                    let current = encode_rx.borrow_and_update().clone();
+                    match current {
+                        Some((seq, bytes)) if seq > last_seq => Some((seq, bytes)),
+                        _ => None,
+                    }
+                };
+                let (seq, img_bytes) = match next_frame {
+                    Some(pair) => pair,
+                    None => {
+                        if encode_rx.changed().await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+                last_seq = seq;
+
+                let mut enc = match encoder.take() {
+                    Some(e) => e,
+                    None => {
+                        let Some(enc) = enc_shared
+                            .init_encoder(move || IosH264Encoder::new(max_long_edge, fps, bitrate))
+                            .await
+                        else {
+                            break;
+                        };
+                        enc
+                    }
+                };
+
+                let force_idr = enc_shared.keyframe_requested.swap(false, Ordering::SeqCst);
+                let t_enc = Instant::now();
+                let encoded = tokio::task::spawn_blocking(move || {
+                    if force_idr {
+                        enc.request_keyframe();
+                    }
+                    let res = enc.encode_image(&img_bytes);
+                    (enc, res)
+                })
+                .await;
+                let (returned_encoder, encode_res) = match encoded {
+                    Ok(output) => output,
+                    Err(e) => {
+                        enc_shared.fail_encoder(format!("iOS H.264 encode task failed: {e}"));
+                        break;
+                    }
+                };
+                encoder = Some(returned_encoder);
+                let events = match encode_res {
+                    Ok(events) => events,
+                    Err(e) => {
+                        tracing::warn!("iOS frame encode failed: {e}");
+                        continue;
+                    }
+                };
+                let encode_dur = t_enc.elapsed();
+
+                for ev in events {
+                    match ev {
+                        AdapterFrame::StreamMeta { width, height } => {
+                            enc_geometry.update_video_size(width, height);
+                            if let Ok(next_geo) = enc_transport.metrics().await {
+                                *enc_screen.lock().await = next_geo;
+                            }
+                        }
+                        AdapterFrame::VideoConfig { .. } => {}
+                        AdapterFrame::VideoFrame { keyframe, data, .. } => {
+                            let mut feed = enc_shared.feed.lock().await;
+                            if keyframe {
+                                feed.last_idr = Some(data.clone());
+                            }
+                            feed.latest = Some((data, frame_dur));
+                            feed.seq += 1;
+                            feed.frames += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                {
+                    let mut m = enc_metrics.lock().await;
+                    m.frames_encoded += 1;
+                    m.total_encode_ms += encode_dur.as_secs_f64() * 1000.0;
+                    m.last_encode_ms = encode_dur.as_secs_f64() * 1000.0;
+                }
+                enc_shared.notify.notify_waiters();
+            }
+        });
+
+        let _guard = PipelineGuard {
+            shared: Arc::clone(&shared),
+            encoder_task: Some(encoder_task),
+        };
+        let mut frame_seq = 0u64;
 
         while !shared.stop.load(Ordering::SeqCst) {
             if stop_rx.as_mut().is_some_and(|rx| *rx.borrow_and_update()) {
@@ -264,65 +475,25 @@ fn spawn_ios_video_pipeline(
                     None => next.await,
                 }
             };
-            let Some((img_bytes, capture_dur, source_name)) = image.await? else {
+            let captured = tokio::select! {
+                result = image => result?,
+                _ = encoder_error.changed() => return shared.check_encoder(),
+            };
+            let Some((img_bytes, capture_dur, source_name)) = captured else {
                 break;
             };
             if let Some(obs) = &observer {
                 obs.on_preview_image(&img_bytes, img_bytes.starts_with(&[0xFF, 0xD8]));
             }
-            let force_idr = shared.keyframe_requested.swap(false, Ordering::SeqCst);
-            let t_enc = Instant::now();
-            let (returned_encoder, encode_res) = tokio::task::spawn_blocking(move || {
-                if force_idr {
-                    encoder.request_keyframe();
-                }
-                let res = encoder.encode_image(&img_bytes);
-                (encoder, res)
-            })
-            .await?;
-            encoder = returned_encoder;
-            let events = match encode_res {
-                Ok(events) => events,
-                Err(e) => {
-                    tracing::warn!("iOS frame encode failed: {e}");
-                    continue;
-                }
-            };
-            let encode_dur = t_enc.elapsed();
-            let frame_dur = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
-
-            for ev in events {
-                match ev {
-                    AdapterFrame::StreamMeta { width, height } => {
-                        geometry.update_video_size(width, height);
-                        if let Ok(next_geo) = wda.screen_metrics().await {
-                            *screen.lock().await = next_geo;
-                        }
-                    }
-                    AdapterFrame::VideoConfig { .. } => {}
-                    AdapterFrame::VideoFrame { keyframe, data, .. } => {
-                        let mut feed = shared.feed.lock().await;
-                        if keyframe {
-                            feed.last_idr = Some(data.clone());
-                        }
-                        feed.latest = Some((data, frame_dur));
-                        feed.seq += 1;
-                        feed.frames += 1;
-                    }
-                    _ => {}
-                }
-            }
+            frame_seq = frame_seq.saturating_add(1);
+            let _ = encode_tx.send_replace(Some((frame_seq, Arc::new(img_bytes))));
             {
                 let mut m = metrics.lock().await;
                 m.frames_captured += 1;
-                m.frames_encoded += 1;
                 m.total_capture_ms += capture_dur.as_secs_f64() * 1000.0;
-                m.total_encode_ms += encode_dur.as_secs_f64() * 1000.0;
                 m.last_capture_ms = capture_dur.as_secs_f64() * 1000.0;
-                m.last_encode_ms = encode_dur.as_secs_f64() * 1000.0;
                 m.source = source_name.to_owned();
             }
-            shared.notify.notify_waiters();
         }
         Ok(())
     })
@@ -330,19 +501,17 @@ fn spawn_ios_video_pipeline(
 
 /// Measures live iOS capture + H.264 encode FPS and latency without contacting Skydive.
 pub async fn dry_run_ios(opts: &IosSessionOptions, duration_secs: f64) -> Result<IosDryRunReport> {
-    let wda = WdaClient::new(&opts.wda_url, opts.mjpeg_url.clone()).with_video_tuning(opts.fps, 40);
-    let screen = probe_screen_geometry(&wda, &opts.udid, opts.is_simulator).await?;
+    let (transport, screen, source) = prepare_device(opts).await?;
     let (vw, vh) = screen.stream_size(opts.max_long_edge);
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(vw, vh));
-    let shared = IosSharedVideo::new();
+    let shared = IosSharedVideo::new(true);
     let metrics = Arc::new(Mutex::new(IosStreamMetrics::default()));
-    let source = IosFrameSource::new(&opts.udid, opts.is_simulator, wda.clone(), opts.fps);
-    let pipeline = spawn_ios_video_pipeline(
+    let mut pipeline = spawn_ios_video_pipeline(
         Arc::clone(&shared),
         geometry,
         Arc::new(Mutex::new(screen)),
         source,
-        wda,
+        transport,
         opts.max_long_edge,
         opts.fps,
         opts.bitrate,
@@ -352,11 +521,19 @@ pub async fn dry_run_ios(opts: &IosSessionOptions, duration_secs: f64) -> Result
     );
     let secs = duration_secs.clamp(1.0, 30.0);
     let t0 = Instant::now();
-    tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+    tokio::select! {
+        _ = tokio::time::sleep(Duration::from_secs_f64(secs)) => (),
+        result = &mut pipeline => {
+            result??;
+            anyhow::bail!("iOS capture ended early");
+        }
+    }
     shared.stop.store(true, Ordering::SeqCst);
     pipeline.abort();
+    shared.check_encoder()?;
     let elapsed = t0.elapsed().as_secs_f64();
     let m = metrics.lock().await.clone();
+    anyhow::ensure!(m.frames_encoded > 0, "No iOS frames encoded during dry run");
     let (pt_w, pt_h) = screen.oriented_points();
     Ok(IosDryRunReport {
         udid: opts.udid.clone(),
@@ -382,24 +559,46 @@ enum IosPreviewOutcome {
 
 /// Streams local iOS preview frames to the observer without credentials or Skydive.
 /// Upgrades in place to `run_ios_bridge` only after the observer signals retry.
-pub async fn run_local_ios_preview(mut opts: IosSessionOptions) -> Result<IosSessionSummary> {
+pub async fn run_local_ios_preview(opts: IosSessionOptions) -> Result<IosSessionSummary> {
+    preview_with_transport(opts, None, |_| {}).await
+}
+
+/// Register a weak handle so the Windows preview can share the current USB tunnel.
+#[cfg(windows)]
+pub async fn run_usb_preview(
+    opts: IosSessionOptions,
+    speed: tokio::sync::watch::Receiver<crate::cli::SpeedTier>,
+    ready: impl FnOnce(std::sync::Weak<super::windows::UsbTransport>),
+) -> Result<IosSessionSummary> {
+    preview_with_transport(opts, Some(speed), |source| {
+        if let IosFrameSource::Usb { transport, .. } = source {
+            ready(Arc::downgrade(transport));
+        }
+    })
+    .await
+}
+
+async fn preview_with_transport(
+    mut opts: IosSessionOptions,
+    speed: Option<tokio::sync::watch::Receiver<crate::cli::SpeedTier>>,
+    ready: impl FnOnce(&IosFrameSource),
+) -> Result<IosSessionSummary> {
     if let Some(obs) = &opts.observer {
         obs.on_phase(crate::skydive::SessionPhase::Connecting);
     }
-    let wda = WdaClient::new(&opts.wda_url, opts.mjpeg_url.clone()).with_video_tuning(opts.fps, 40);
-    let screen_geo = probe_screen_geometry(&wda, &opts.udid, opts.is_simulator).await?;
+    let (transport, screen_geo, source) = prepare_device(&opts).await?;
+    ready(&source);
     let (vw, vh) = screen_geo.stream_size(opts.max_long_edge);
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(vw, vh));
-    let shared = IosSharedVideo::new();
+    let shared = IosSharedVideo::new(false);
     let metrics = Arc::new(Mutex::new(IosStreamMetrics::default()));
     let screen = Arc::new(Mutex::new(screen_geo));
-    let source = IosFrameSource::new(&opts.udid, opts.is_simulator, wda.clone(), opts.fps);
-    let pipeline = spawn_ios_video_pipeline(
+    let mut pipeline = spawn_ios_video_pipeline(
         Arc::clone(&shared),
         Arc::clone(&geometry),
         Arc::clone(&screen),
         source,
-        wda.clone(),
+        transport.clone(),
         opts.max_long_edge,
         opts.fps,
         opts.bitrate,
@@ -418,7 +617,14 @@ pub async fn run_local_ios_preview(mut opts: IosSessionOptions) -> Result<IosSes
             pipeline.abort();
             anyhow::bail!("local preview requires an observer");
         };
-        match wait_for_ios_local_preview(&opts, &metrics, vw, vh, retry).await {
+        let outcome = tokio::select! {
+            result = &mut pipeline => {
+                result??;
+                Ok(IosPreviewOutcome::Stopped)
+            }
+            outcome = wait_for_ios_local_preview(&opts, &metrics, vw, vh, retry) => outcome,
+        };
+        match outcome {
             Ok(IosPreviewOutcome::Stopped) => {
                 shared.stop.store(true, Ordering::SeqCst);
                 pipeline.abort();
@@ -458,8 +664,12 @@ pub async fn run_local_ios_preview(mut opts: IosSessionOptions) -> Result<IosSes
         }
     };
 
+    if let Some(speed) = speed {
+        opts.speed = *speed.borrow();
+    }
+    shared.enable_encoding();
     let result = run_ios_bridge(
-        &mut opts, &creds, &wda, &geometry, &screen, &shared, &metrics,
+        &mut opts, &creds, &transport, &geometry, &screen, &shared, &metrics,
     )
     .await;
     shared.stop.store(true, Ordering::SeqCst);
@@ -482,7 +692,8 @@ async fn wait_for_ios_local_preview(
     let mut telemetry_tick = tokio::time::interval(Duration::from_secs(1));
     telemetry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     telemetry_tick.tick().await;
-    let started = Instant::now();
+    let mut prev_tick = Instant::now();
+    let mut prev_frames = 0u64;
     tokio::pin!(retry);
     loop {
         tokio::select! {
@@ -507,11 +718,15 @@ async fn wait_for_ios_local_preview(
             _ = telemetry_tick.tick() => {
                 if let Some(obs) = &opts.observer {
                     let frames = metrics.lock().await.frames_captured;
-                    let elapsed = started.elapsed().as_secs_f64().max(0.001);
+                    let now = Instant::now();
+                    let elapsed = now.duration_since(prev_tick).as_secs_f64().max(0.001);
+                    let fps = frames.saturating_sub(prev_frames) as f64 / elapsed;
+                    prev_frames = frames;
+                    prev_tick = now;
                     obs.on_telemetry(&crate::skydive::SessionTelemetry {
                         phase: crate::skydive::SessionPhase::Connecting,
                         device_name: opts.device_name.clone(),
-                        fps: frames as f64 / elapsed,
+                        fps,
                         bitrate_kbps: opts.bitrate / 1000,
                         rtt_ms: None,
                         width,
@@ -530,8 +745,7 @@ pub async fn run_ios_session(mut opts: IosSessionOptions) -> Result<IosSessionSu
     if let Some(obs) = &opts.observer {
         obs.on_phase(crate::skydive::SessionPhase::Connecting);
     }
-    let wda = WdaClient::new(&opts.wda_url, opts.mjpeg_url.clone()).with_video_tuning(opts.fps, 40);
-    let screen_geo = probe_screen_geometry(&wda, &opts.udid, opts.is_simulator).await?;
+    let (transport, screen_geo, source) = prepare_device(&opts).await?;
     let (vw, vh) = screen_geo.stream_size(opts.max_long_edge);
     let (pt_w, pt_h) = screen_geo.oriented_points();
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(vw, vh));
@@ -549,16 +763,15 @@ pub async fn run_ios_session(mut opts: IosSessionOptions) -> Result<IosSessionSu
     );
 
     let creds = ensure_valid_credentials(&opts.auth_file, DEFAULT_TOKEN_URL).await?;
-    let shared = IosSharedVideo::new();
+    let shared = IosSharedVideo::new(true);
     let metrics = Arc::new(Mutex::new(IosStreamMetrics::default()));
     let screen = Arc::new(Mutex::new(screen_geo));
-    let source = IosFrameSource::new(&opts.udid, opts.is_simulator, wda.clone(), opts.fps);
     let pipeline = spawn_ios_video_pipeline(
         Arc::clone(&shared),
         Arc::clone(&geometry),
         Arc::clone(&screen),
         source,
-        wda.clone(),
+        transport.clone(),
         opts.max_long_edge,
         opts.fps,
         opts.bitrate,
@@ -567,8 +780,9 @@ pub async fn run_ios_session(mut opts: IosSessionOptions) -> Result<IosSessionSu
         opts.stop_rx.clone(),
     );
 
+    shared.enable_encoding();
     let result = run_ios_bridge(
-        &mut opts, &creds, &wda, &geometry, &screen, &shared, &metrics,
+        &mut opts, &creds, &transport, &geometry, &screen, &shared, &metrics,
     )
     .await;
     shared.stop.store(true, Ordering::SeqCst);
@@ -583,20 +797,15 @@ pub async fn run_ios_session(mut opts: IosSessionOptions) -> Result<IosSessionSu
 async fn run_ios_bridge(
     opts: &mut IosSessionOptions,
     creds: &crate::auth::AuthCredentials,
-    wda: &WdaClient,
+    transport: &Arc<dyn SessionTransport>,
     geometry: &Arc<GeometryTracker>,
     screen: &Arc<Mutex<IosScreenGeometry>>,
     shared: &Arc<IosSharedVideo>,
     metrics: &Arc<Mutex<IosStreamMetrics>>,
 ) -> Result<IosSessionSummary> {
-    let transport = Arc::new(SessionTransport {
-        udid: opts.udid.clone(),
-        is_simulator: opts.is_simulator,
-        wda: wda.clone(),
-    });
     let executor = Arc::new(Mutex::new(IosActionExecutor::new(
         &opts.udid,
-        transport,
+        Arc::clone(transport),
         Arc::clone(geometry),
         *screen.lock().await,
     )));
@@ -840,9 +1049,16 @@ async fn run_ios_bridge(
     let mut telemetry_tick = tokio::time::interval(Duration::from_secs(1));
     telemetry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     telemetry_tick.tick().await;
+    let mut prev_telemetry_tick = Instant::now();
+    let mut prev_encoded_frames = metrics.lock().await.frames_encoded;
 
+    // A lazy encoder may already have failed while the handshake was in flight.
+    let mut encoder_error = shared.encoder_error.subscribe();
     let stop_reason: String = 'bridge: loop {
         tokio::select! {
+            _ = async { drop(encoder_error.wait_for(Option::is_some).await); } => {
+                break 'bridge "encoder_failed".to_owned();
+            }
             _ = tokio::signal::ctrl_c() => {
                 break 'bridge "sigint".to_owned();
             }
@@ -912,14 +1128,22 @@ async fn run_ios_bridge(
                 }
             }
             _ = telemetry_tick.tick() => {
+                if shared.capture_ended.load(Ordering::SeqCst) {
+                    break 'bridge "capture_ended".to_owned();
+                }
                 if let Some(obs) = &opts.observer {
                     let m = metrics.lock().await.clone();
                     let snap = geometry.load();
                     let rtt_ms = rtcp_stats.lock().await.sample.rtt_ms;
+                    let now = Instant::now();
+                    let elapsed = now.duration_since(prev_telemetry_tick).as_secs_f64().max(0.001);
+                    let fps = m.frames_encoded.saturating_sub(prev_encoded_frames) as f64 / elapsed;
+                    prev_encoded_frames = m.frames_encoded;
+                    prev_telemetry_tick = now;
                     obs.on_telemetry(&crate::skydive::SessionTelemetry {
                         phase: current_phase,
                         device_name: opts.device_name.clone(),
-                        fps: if m.last_capture_ms > 0.0 { 1000.0 / m.last_capture_ms.max(1.0) } else { 0.0 },
+                        fps,
                         bitrate_kbps: opts.bitrate / 1000,
                         rtt_ms,
                         width: snap.video_w,
@@ -933,6 +1157,9 @@ async fn run_ios_bridge(
                 let Some(raw) = maybe_msg else {
                     break 'bridge "channel_closed".to_owned();
                 };
+                if shared.capture_ended.load(Ordering::SeqCst) {
+                    break 'bridge "capture_ended".to_owned();
+                }
                 let event = ServerEvent::parse(&raw)?;
                 match event {
                     ServerEvent::SessionCreated(_) => {
@@ -959,7 +1186,7 @@ async fn run_ios_bridge(
                         let mut results = Vec::with_capacity(updates.len());
                         let mut stop_after_batch = false;
                         let mut hangup_after_batch = false;
-                        if let Ok(latest_geo) = wda.screen_metrics().await {
+                        if let Ok(latest_geo) = transport.metrics().await {
                             let mut ex = executor.lock().await;
                             ex.set_screen(latest_geo);
                         }
@@ -1045,6 +1272,11 @@ async fn run_ios_bridge(
         t.abort();
     }
     let _ = peer.pc.close().await;
+    shared.check_encoder()?;
+    anyhow::ensure!(
+        stop_reason != "capture_ended",
+        "iOS capture ended; reconnect the device"
+    );
     let frames = shared.feed.lock().await.frames;
     Ok(IosSessionSummary {
         base: SessionSummary {
@@ -1059,14 +1291,21 @@ async fn run_ios_bridge(
     })
 }
 
-struct SessionTransport {
+struct WdaSessionTransport {
     udid: String,
     is_simulator: bool,
     wda: WdaClient,
 }
 
 #[async_trait::async_trait]
-impl super::IosTransport for SessionTransport {
+impl SessionTransport for WdaSessionTransport {
+    async fn metrics(&self) -> Result<IosScreenGeometry> {
+        self.wda.screen_metrics().await
+    }
+}
+
+#[async_trait::async_trait]
+impl super::IosTransport for WdaSessionTransport {
     async fn screenshot_jpeg(&self, udid: &str) -> anyhow::Result<Vec<u8>> {
         self.screenshot_image(udid).await
     }
@@ -1108,5 +1347,38 @@ impl super::IosTransport for SessionTransport {
         }
         self.wda.launch_app(bundle_id).await?;
         Ok(format!("Activated {bundle_id} on {}", self.udid))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lazy_encoder_failure_wakes_capture_and_survives_late_bridge_subscription() {
+        let shared = IosSharedVideo::new(false);
+        let mut capture = shared.encoder_error.subscribe();
+        shared.enable_encoding();
+        assert!(shared
+            .init_encoder(|| anyhow::bail!("test codec unavailable"))
+            .await
+            .is_none());
+        assert!(capture.has_changed().unwrap());
+        capture.changed().await.unwrap();
+        assert!(shared.capture_ended.load(Ordering::SeqCst));
+        let mut bridge = shared.encoder_error.subscribe();
+        let reason = tokio::time::timeout(Duration::from_secs(1), bridge.wait_for(Option::is_some))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(reason
+            .as_deref()
+            .unwrap()
+            .contains("test codec unavailable"));
+        assert!(shared
+            .check_encoder()
+            .unwrap_err()
+            .to_string()
+            .contains("test codec unavailable"));
     }
 }

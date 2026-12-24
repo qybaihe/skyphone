@@ -35,6 +35,7 @@
     "detail": {
       "android": "Android {version} · {connection}",
       "ios": "iOS {version} · {connection}",
+      "iosNoVersion": "iOS · {connection}",
       "unauthorized": "USB debugging not authorized · {connection}",
       "offline": "Offline · {connection}"
     },
@@ -42,6 +43,9 @@
     "unauthorizedHint": "Unlock phone and tap “Allow USB debugging”",
     "offlineHint": "Reconnect cable or wake device, then refresh",
     "genericAndroid": "Android device",
+    "usbPreview": "Use mouse control to tap or drag. Only starting a session shares the screen with Skydive.",
+    "usbMouse": "Mouse control",
+    "iosWindows": "Connect iPhone via USB, unlock, trust this PC and enable Developer Mode.",
     "emptyTips": {
       "android": "Android: turn on Developer options → USB debugging.",
       "ios": "iOS: boot a Simulator or trust this Mac on your iPhone."
@@ -412,6 +416,10 @@
     "adb_missing": {
       "title": "Android tools (adb) not found",
       "body": "Install Android platform-tools or start an emulator, then try again."
+    },
+    "ios_usb": {
+      "title": "iPhone USB connection failed",
+      "body": "Unlock in portrait mode. Check trust, Developer Mode, the developer image and Skyphone USB runtime."
     },
     "wda_unreachable": {
       "title": "iOS bridge not reachable",

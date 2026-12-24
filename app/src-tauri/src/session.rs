@@ -36,9 +36,21 @@ struct SessionHandle {
 
 struct PreviewRetry {
     signal: tokio::sync::oneshot::Sender<()>,
-    speed: SpeedTier,
+    speed: watch::Sender<SpeedTier>,
     url: String,
     grant: Arc<Mutex<Option<crate::fastest::Grant>>>,
+}
+
+impl PreviewRetry {
+    fn reuse_stream(&self, speed: SpeedTier, usb: bool) -> bool {
+        // The USB bridge reads the approved tier when it upgrades. Restarting
+        // that transport would leave the first Start click in local preview.
+        if !usb && speed != *self.speed.borrow() {
+            return false;
+        }
+        self.speed.send_replace(speed);
+        true
+    }
 }
 
 pub struct AppController {
@@ -50,6 +62,8 @@ pub struct AppController {
     polling: std::sync::Once,
     frame_channel: Mutex<Option<tauri::ipc::Channel>>,
     poller: tokio::sync::Mutex<DevicePoller>,
+    #[cfg(all(windows, feature = "windows-iphone-usb"))]
+    usb_preview: Mutex<std::sync::Weak<skyphone::ios::windows::UsbTransport>>,
     app: AppHandle,
 }
 
@@ -67,6 +81,8 @@ impl AppController {
             polling: std::sync::Once::new(),
             frame_channel: Mutex::new(None),
             poller: tokio::sync::Mutex::new(DevicePoller::new()),
+            #[cfg(all(windows, feature = "windows-iphone-usb"))]
+            usb_preview: Mutex::default(),
             app,
         });
         controller.publish(&initial);
@@ -321,7 +337,8 @@ impl AppController {
                     } else {
                         None
                     };
-                    if speed != retry.speed {
+                    let usb = crate::WINDOWS_IPHONE_USB && device.platform == "ios";
+                    if !retry.reuse_stream(speed, usb) {
                         return self.start_with_grant(device, grant).await;
                     }
                     *retry.grant.lock().unwrap_or_else(|e| e.into_inner()) = grant;
@@ -416,7 +433,9 @@ impl AppController {
             "macos".to_owned()
         };
         let speed = SpeedTier::parse_opt(&prefs.speed).unwrap_or_default();
-        let grant = if grant.is_none() && signed_in && speed == SpeedTier::Ultrafast {
+        let usb_preview = crate::WINDOWS_IPHONE_USB && device.platform == "ios";
+        let grant = if !usb_preview && grant.is_none() && signed_in && speed == SpeedTier::Ultrafast
+        {
             Some(crate::fastest::preflight(&auth_file, &sd_url).await?)
         } else {
             grant
@@ -425,7 +444,7 @@ impl AppController {
             controller: Arc::clone(self),
             mailbox: self.start_preview_mailbox(),
             grant: Arc::new(Mutex::new(grant)),
-            speed,
+            speed: watch::Sender::new(speed),
             url: sd_url.clone(),
         });
         let mic = if !signed_in {
@@ -441,7 +460,7 @@ impl AppController {
         };
 
         if device.platform == "ios" {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", all(windows, feature = "windows-iphone-usb")))]
             {
                 let devices = skyphone::ios::discover_all_devices().await;
                 let ios_dev = devices
@@ -455,9 +474,6 @@ impl AppController {
                     sd_url,
                 );
                 opts.device_name = device.name.clone();
-                opts.fps = 15;
-                opts.max_long_edge = 1056;
-                opts.bitrate = 2_000_000;
                 opts.platform = platform;
                 opts.reasoning = prefs.reasoning;
                 opts.speed = speed;
@@ -466,7 +482,15 @@ impl AppController {
                 opts.instruction_rx = Some(instruction_rx);
                 opts.stop_rx = Some(stop_rx);
                 opts.voice_rx = Some(voice_rx);
-                opts.observer = Some(observer);
+                opts.observer = Some(observer.clone());
+                // USB hotplug may preview locally. Only an explicit Start session
+                // command may upgrade a Windows phone to a remote session.
+                #[cfg(all(windows, feature = "windows-iphone-usb"))]
+                skyphone::ios::session::run_usb_preview(opts, observer.speed.subscribe(), |usb| {
+                    *self.usb_preview.lock().unwrap_or_else(|e| e.into_inner()) = usb;
+                })
+                .await?;
+                #[cfg(target_os = "macos")]
                 if signed_in {
                     skyphone::ios::session::run_ios_session(opts).await?;
                 } else {
@@ -474,9 +498,9 @@ impl AppController {
                 }
                 return Ok(());
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", all(windows, feature = "windows-iphone-usb"))))]
             {
-                anyhow::bail!("iOS devices are supported on macOS only.");
+                anyhow::bail!("This platform has no iOS transport.");
             }
         }
 
@@ -516,6 +540,50 @@ impl AppController {
             run_local_preview(opts).await?;
         }
         Ok(())
+    }
+
+    #[cfg(all(windows, feature = "windows-iphone-usb"))]
+    pub async fn preview_touch(
+        &self,
+        device_id: &str,
+        start: [f64; 2],
+        end: [f64; 2],
+        duration_ms: u64,
+    ) -> Result<(), AppError> {
+        use skyphone::ios::{build_wda_swipe_actions, build_wda_tap_actions, IosTransport};
+        let _guard = self.transition.lock().await;
+        let snap = self.snapshot();
+        if snap.phase != AppPhase::PreviewOnly
+            || !snap
+                .active_device
+                .is_some_and(|d| d.id == device_id && d.platform == "ios")
+            || !start.iter().chain(&end).all(|v| (0.0..=1.0).contains(v))
+        {
+            return Err(AppError::new("not_connected"));
+        }
+        let usb = self
+            .usb_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade()
+            .ok_or_else(|| AppError::new("preview_ended"))?;
+        let (w, h) = usb.geometry().oriented_physical();
+        let pixel = |[x, y]: [f64; 2]| {
+            (
+                (x * (w - 1) as f64).round() as u32,
+                (y * (h - 1) as f64).round() as u32,
+            )
+        };
+        let (x, y) = pixel(start);
+        let (u, v) = pixel(end);
+        let action = if start == end {
+            build_wda_tap_actions(x, y)
+        } else {
+            build_wda_swipe_actions(x, y, u, v, duration_ms.clamp(80, 1500))
+        };
+        usb.wda_actions(device_id, action)
+            .await
+            .map_err(|e| clean_error(&format!("{e:#}")))
     }
 
     fn start_preview_mailbox(self: &Arc<Self>) -> PreviewMailbox {
@@ -682,7 +750,7 @@ struct DesktopObserver {
     controller: Arc<AppController>,
     mailbox: PreviewMailbox,
     grant: Arc<Mutex<Option<crate::fastest::Grant>>>,
-    speed: SpeedTier,
+    speed: watch::Sender<SpeedTier>,
     url: String,
 }
 
@@ -695,7 +763,7 @@ impl DesktopObserver {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(PreviewRetry {
             signal,
-            speed: self.speed,
+            speed: self.speed.clone(),
             url: self.url.clone(),
             grant: Arc::clone(&self.grant),
         });
@@ -747,7 +815,12 @@ impl SessionObserver for DesktopObserver {
         let rx = self.register_retry();
         self.controller.update(|core| core.enter_local_preview());
         let snap = self.controller.snapshot();
-        if snap.auth.signed_in {
+        let usb = crate::WINDOWS_IPHONE_USB
+            && snap
+                .active_device
+                .as_ref()
+                .is_some_and(|d| d.platform == "ios");
+        if snap.auth.signed_in && !usb {
             let ctrl = Arc::clone(&self.controller);
             tauri::async_runtime::spawn(async move {
                 let _ = ctrl.connect_device(snap.active_device.map(|d| d.id)).await;
@@ -845,6 +918,36 @@ pub fn clean_error(raw: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_preview_upgrades_in_place_with_the_authorized_speed() {
+        let (speed, bridge) = watch::channel(SpeedTier::Default);
+        let retry = PreviewRetry {
+            signal: tokio::sync::oneshot::channel().0,
+            speed,
+            url: String::new(),
+            grant: Arc::new(Mutex::new(None)),
+        };
+        assert!(!retry.reuse_stream(SpeedTier::Ultrafast, false));
+        assert_eq!(*bridge.borrow(), SpeedTier::Default);
+        assert!(retry.reuse_stream(SpeedTier::Ultrafast, true));
+        assert_eq!(*bridge.borrow(), SpeedTier::Ultrafast);
+        assert!(retry.reuse_stream(SpeedTier::Default, true));
+        assert_eq!(*bridge.borrow(), SpeedTier::Default);
+    }
+
+    #[test]
+    fn usb_errors_and_localized_connection_survive_the_desktop_boundary() {
+        let detail = "iPhone USB: ModuleNotFoundError: No module named 'av'";
+        let locale = LocaleBundle::new(Some("en"));
+        assert_eq!(clean_error(detail).localize(&locale), detail);
+        let device = DeviceSummary {
+            platform: "ios".to_owned(),
+            connection: "usb".to_owned(),
+            ..DeviceSummary::default()
+        };
+        assert_eq!(device.localized_detail("en"), "iOS · USB");
+    }
 
     #[test]
     fn error_messages_are_actionable_and_truncated() {

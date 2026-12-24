@@ -2,6 +2,11 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
+    // This desktop library exposes no C ABI. MinGW auto-exports every Rust
+    // symbol for the auxiliary DLL and overflows the PE export ordinal limit.
+    if std::env::var("TARGET").is_ok_and(|t| t.ends_with("-windows-gnu")) {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--exclude-all-symbols");
+    }
     ensure_frontend_dist();
     tauri_build::build()
 }

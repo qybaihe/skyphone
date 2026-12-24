@@ -268,10 +268,12 @@ export function OnboardingPanel({
                 <Usb className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{t("device.emptyTips.android")}</span>
               </div>
-              <div className="flex items-start gap-2">
-                <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{t("device.emptyTips.ios")}</span>
-              </div>
+              {(state.view.windows_iphone_usb || navigator.userAgent.includes("Macintosh")) && (
+                <div className="flex items-start gap-2">
+                  <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{t(state.view.windows_iphone_usb ? "device.iosWindows" : "device.emptyTips.ios")}</span>
+                </div>
+              )}
             </div>
           )}
         </StepShell>

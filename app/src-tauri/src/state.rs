@@ -112,6 +112,13 @@ impl DeviceSummary {
                 &params(&[("version", ver), ("connection", &conn)]),
             );
         }
+        if self.platform.eq_ignore_ascii_case("ios") {
+            return translate(
+                locale,
+                "device.detail.iosNoVersion",
+                &params(&[("connection", &conn)]),
+            );
+        }
         self.detail.clone()
     }
 }

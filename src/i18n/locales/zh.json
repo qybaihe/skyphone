@@ -35,6 +35,7 @@
     "detail": {
       "android": "Android {version} · {connection}",
       "ios": "iOS {version} · {connection}",
+      "iosNoVersion": "iOS · {connection}",
       "unauthorized": "USB 调试未授权 · {connection}",
       "offline": "离线 · {connection}"
     },
@@ -42,6 +43,9 @@
     "unauthorizedHint": "解锁手机并点按「允许 USB 调试」",
     "offlineHint": "重新插拔数据线或唤醒设备后刷新",
     "genericAndroid": "Android 设备",
+    "usbPreview": "可用鼠标点击或拖动预览画面。点击「开始会话」后才会向 Skydive 发送手机画面。",
+    "usbMouse": "鼠标控制",
+    "iosWindows": "用 USB 连接 iPhone，解锁并信任此电脑，开启开发者模式。",
     "emptyTips": {
       "android": "Android：开启「开发者选项」→「USB 调试」。",
       "ios": "iOS：启动模拟器，或在 iPhone 上信任这台 Mac。"
@@ -412,6 +416,10 @@
     "adb_missing": {
       "title": "未找到 Android 调试工具（adb）",
       "body": "请安装 Android platform-tools 或启动模拟器后重试。"
+    },
+    "ios_usb": {
+      "title": "iPhone 有线连接失败",
+      "body": "请保持竖屏并解锁，检查 USB 信任、开发者模式、开发者镜像和 Skyphone USB 运行环境。"
     },
     "wda_unreachable": {
       "title": "无法连接 iOS 桥接服务",

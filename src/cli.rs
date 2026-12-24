@@ -511,12 +511,13 @@ pub struct RunArgs {
     #[arg(long, short = 'd', visible_short_alias = 's')]
     pub device: Option<Vec<String>>,
 
-    /// Target an iOS simulator or physical iPhone (`--features ios`, WebDriverAgent required for touch)
+    /// Target iOS (Windows USB runtime or macOS WebDriverAgent, requires the ios feature)
     #[arg(long)]
     pub ios: bool,
 
-    /// WebDriverAgent HTTP base URL for iOS control (defaults to SKYPHONE_WDA_URL or http://127.0.0.1:8100)
-    #[arg(long, env = "SKYPHONE_WDA_URL", hide_env_values = true)]
+    /// WebDriverAgent HTTP base URL for macOS iOS control (defaults to SKYPHONE_WDA_URL or http://127.0.0.1:8100)
+    #[arg(long)]
+    #[cfg_attr(not(windows), arg(env = "SKYPHONE_WDA_URL", hide_env_values = true))]
     pub wda_url: Option<String>,
 
     /// Text instruction to send once the session is ready
@@ -955,6 +956,20 @@ mod phase1_tests {
 #[cfg(test)]
 mod ios_cli_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_usb_does_not_inherit_wda_url() {
+        use clap::CommandFactory;
+        let cli = Cli::command();
+        let mut run = cli.find_subcommand("run").unwrap().clone();
+        run.build();
+        let wda = run
+            .get_arguments()
+            .find(|arg| arg.get_id() == "wda_url")
+            .unwrap();
+        assert!(wda.get_env().is_none());
+    }
 
     #[test]
     fn parses_ios_devices_and_run_flags() {

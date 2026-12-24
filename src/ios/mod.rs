@@ -10,8 +10,12 @@ pub mod actions;
 pub mod discovery;
 pub mod geometry;
 pub mod session;
+#[cfg(any(windows, test))]
+mod usb_protocol;
 pub mod video;
 pub mod wda;
+#[cfg(windows)]
+pub mod windows;
 
 use std::sync::Arc;
 

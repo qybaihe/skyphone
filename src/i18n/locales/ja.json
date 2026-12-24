@@ -35,6 +35,7 @@
     "detail": {
       "android": "Android {version} · {connection}",
       "ios": "iOS {version} · {connection}",
+      "iosNoVersion": "iOS · {connection}",
       "unauthorized": "USB デバッグが未承認 · {connection}",
       "offline": "オフライン · {connection}"
     },
@@ -42,6 +43,9 @@
     "unauthorizedHint": "スマホのロックを解除し「USB デバッグを許可」をタップ",
     "offlineHint": "ケーブルを接続し直すか画面を点灯して再読み込み",
     "genericAndroid": "Android デバイス",
+    "usbPreview": "マウスでタップやドラッグができます。セッション開始後に画面を Skydive と共有します。",
+    "usbMouse": "マウス操作",
+    "iosWindows": "iPhone を USB 接続してロックを解除し、PC を信頼してデベロッパモードを有効にしてください。",
     "emptyTips": {
       "android": "Android：「開発者向けオプション」→「USB デバッグ」をオンにします。",
       "ios": "iOS：シミュレーターを起動するか、iPhone でこの Mac を信頼します。"
@@ -412,6 +416,10 @@
     "adb_missing": {
       "title": "Android ツール（adb）が見つかりません",
       "body": "Android platform-tools をインストールするか、エミュレーターを起動して再試行してください。"
+    },
+    "ios_usb": {
+      "title": "iPhone USB 接続エラー",
+      "body": "縦向きでロックを解除し、信頼設定、デベロッパモード、開発用イメージ、USB 実行環境を確認してください。"
     },
     "wda_unreachable": {
       "title": "iOS ブリッジに接続できません",
