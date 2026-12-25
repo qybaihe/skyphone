@@ -27,9 +27,11 @@
 ```
 
 > [!IMPORTANT]
-> **套餐要求：** 实时 Skydive 控制需**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax 均可使用）**，直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需 Skydive。
+> **接口与套餐要求：** 实时 Skydive 控制是**第三方客户端直接连接 ChatGPT 的 Skydive 产品接口**（并非 OpenAI 公开支持的 Realtime API），也不需要本机 Codex 代为转发。按项目实测需**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax）**，但并非官方资格保证，后端权限或协议变化可能导致连接失效。直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需登录 Skydive。
 >
-> **仅限授权使用：** 不设二次确认、应用白名单或频率限制，只要 ADB 能投屏，模型即可直接操作；请仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
+> **登录凭据：** 通过 `skyphone login --import-codex` 导入本机 Codex 登录会**另存一份凭据副本**；在缺少可用登录且检测到本机 Codex 凭据时，非交互启动也可能自动导入。凭据保存位置与退出清理范围请见 [SECURITY.md](../../SECURITY.md)。
+>
+> **画面、音频与授权使用：** 实时模式会向 ChatGPT 发送手机画面（启用相应选项时也会发送麦克风或手机音频）。项目不设二次确认、应用白名单或频率限制，只要 ADB 能投屏，模型即可直接操作；建议先在**模拟器或备用机**试用，仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
 
 更偏好图形界面或手动输入命令？查看[桌面应用与下载](#desktop-app)，或按[手动安装命令行](#quick-start)步骤操作。
 
