@@ -2671,11 +2671,14 @@ esac
         let geometry =
             GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(480, 1056));
         let mut ex = ActionExecutor::new(ctrl, geometry);
-        ex.attach_ime_probe(crate::ime::ImeProbe::new(
-            crate::adb::Adb::new(fake_adb),
-            "<device-serial>".to_owned(),
-            (480, 1056),
-        ));
+        ex.attach_ime_probe(
+            crate::ime::ImeProbe::new(
+                crate::adb::Adb::new(fake_adb),
+                "<device-serial>".to_owned(),
+                (480, 1056),
+            )
+            .with_timeout(std::time::Duration::from_secs(10)),
+        );
         let abs = |v: f64| Coord::Absolute { absolute: v };
         let scroll = ComputerCommand::Scroll {
             dx: Some(abs(0.0)),

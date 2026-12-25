@@ -878,28 +878,59 @@ pub async fn run_doctor(opts: &DoctorOptions) -> DoctorReport {
                         .detail(json!({ "path": adb.path() })),
                     );
                     let non_ready = parse_non_ready_devices(&raw);
-                    let infos = adb.list_devices(1056).await.unwrap_or_default();
-                    let hits = if infos.is_empty() && opts.probe_emulators {
-                        probe_emulator_ports().await
-                    } else {
-                        Vec::new()
-                    };
-                    let (mut dev_check, chosen) =
-                        classify_devices_check(&infos, &non_ready, opts.device.as_deref(), &hits);
-                    let mut displays_map = serde_json::Map::new();
-                    for d in &infos {
-                        if let Ok(disps) = adb.list_displays(&d.serial).await {
-                            displays_map.insert(
-                                d.serial.clone(),
-                                serde_json::to_value(disps).unwrap_or_default(),
-                            );
+                    let online_serials = crate::adb::parse_adb_devices(&raw);
+                    let mut infos = Vec::with_capacity(online_serials.len());
+                    let mut info_errors = Vec::new();
+                    for serial in &online_serials {
+                        match adb.device_info(serial, 1056).await {
+                            Ok(info) => infos.push(info),
+                            Err(err) => info_errors.push(format!("{serial}: {err:#}")),
                         }
                     }
-                    if let Some(detail) = dev_check.detail.as_mut() {
-                        detail["displays"] = Value::Object(displays_map);
+                    if !info_errors.is_empty() {
+                        checks.push(
+                            DoctorCheck::new(
+                                "devices",
+                                CheckStatus::Fail,
+                                format!(
+                                    "failed to query online device info ({})",
+                                    info_errors.join("; ")
+                                ),
+                            )
+                            .detail(json!({
+                                "online_serials": online_serials,
+                                "non_ready": non_ready,
+                                "errors": info_errors,
+                            }))
+                            .fix("adb devices -l"),
+                        );
+                    } else {
+                        let hits = if infos.is_empty() && opts.probe_emulators {
+                            probe_emulator_ports().await
+                        } else {
+                            Vec::new()
+                        };
+                        let (mut dev_check, chosen) = classify_devices_check(
+                            &infos,
+                            &non_ready,
+                            opts.device.as_deref(),
+                            &hits,
+                        );
+                        let mut displays_map = serde_json::Map::new();
+                        for d in &infos {
+                            if let Ok(disps) = adb.list_displays(&d.serial).await {
+                                displays_map.insert(
+                                    d.serial.clone(),
+                                    serde_json::to_value(disps).unwrap_or_default(),
+                                );
+                            }
+                        }
+                        if let Some(detail) = dev_check.detail.as_mut() {
+                            detail["displays"] = Value::Object(displays_map);
+                        }
+                        checks.push(dev_check);
+                        selected_serial = chosen;
                     }
-                    checks.push(dev_check);
-                    selected_serial = chosen;
                     adb_ready = Some(adb);
                 }
             }
@@ -1227,9 +1258,19 @@ esac
         opts.proxy = Some("http://127.0.0.1:7890".into());
         let report = run_doctor(&opts).await;
         let val = serde_json::to_value(&report).unwrap();
-        assert_eq!(val["ok"], true);
+        let failures: Vec<String> = report
+            .checks
+            .iter()
+            .filter(|c| c.status == CheckStatus::Fail)
+            .map(|c| format!("{}: {}", c.id, c.message))
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "doctor reported failing checks: {failures:#?}"
+        );
+        assert_eq!(val["ok"], true, "failing checks: {failures:#?}");
         assert!(val["checks"].is_array());
-        assert_eq!(val["summary"]["fail"], 0);
+        assert_eq!(val["summary"]["fail"], 0, "failing checks: {failures:#?}");
         assert!(val["summary"]["warn"].as_u64().unwrap() >= 2);
 
         let by_id = |id: &str| {
@@ -1239,11 +1280,16 @@ esac
                 .find(|c| c.id == id)
                 .unwrap_or_else(|| panic!("missing check {id}"))
         };
-        assert_eq!(by_id("auth").status, CheckStatus::Ok);
-        assert_eq!(by_id("adb").status, CheckStatus::Ok);
-        assert_eq!(by_id("devices").status, CheckStatus::Ok);
-        assert_eq!(by_id("scrcpy_server").status, CheckStatus::Warn);
-        assert_eq!(by_id("device_state").status, CheckStatus::Warn);
+        for (id, want) in [
+            ("auth", CheckStatus::Ok),
+            ("adb", CheckStatus::Ok),
+            ("devices", CheckStatus::Ok),
+            ("scrcpy_server", CheckStatus::Warn),
+            ("device_state", CheckStatus::Warn),
+        ] {
+            let check = by_id(id);
+            assert_eq!(check.status, want, "check {id}: {}", check.message);
+        }
 
         opts.fix = true;
         let fixed = run_doctor(&opts).await;
@@ -1251,8 +1297,48 @@ esac
             .checks
             .iter()
             .find(|c| c.id == "device_state")
-            .unwrap();
+            .unwrap_or_else(|| panic!("missing device_state check; checks: {:#?}", fixed.checks));
         assert_eq!(state.detail.as_ref().unwrap()["fix_applied"], true);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn doctor_reports_device_info_failure_instead_of_no_devices() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let fake_adb = home.join("fake-adb");
+        let script = r#"#!/bin/sh
+case "$*" in
+  *"start-server"*) exit 0 ;;
+  *"devices -l"*) printf "List of devices attached\nusb-device-1 device product:PHY110 model:PHY110\n" ;;
+  *"__BRAND__"*) echo "error: device offline" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
+"#;
+        std::fs::write(&fake_adb, script).unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut opts = DoctorOptions::isolated_for_home(home);
+        opts.adb_override = Some(fake_adb);
+        let report = run_doctor(&opts).await;
+        let dev = report
+            .checks
+            .iter()
+            .find(|c| c.id == "devices")
+            .unwrap_or_else(|| panic!("missing devices check; checks: {:#?}", report.checks));
+        assert_eq!(dev.status, CheckStatus::Fail);
+        assert!(
+            dev.message.contains("usb-device-1") && dev.message.contains("device offline"),
+            "expected query error for usb-device-1, got: {}",
+            dev.message
+        );
+        assert!(
+            !dev.message.contains("no online Android devices"),
+            "must not misreport a known-online device as absent: {}",
+            dev.message
+        );
     }
 
     #[test]
@@ -1340,7 +1426,7 @@ esac
             .checks
             .iter()
             .find(|c| c.id == "device_state")
-            .unwrap();
+            .unwrap_or_else(|| panic!("missing device_state check; checks: {:#?}", report.checks));
         let fwds = state.detail.as_ref().unwrap()["leftover_forwards"]
             .as_array()
             .unwrap();

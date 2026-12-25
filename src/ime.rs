@@ -31,11 +31,18 @@ struct CacheEntry {
     window: Option<ImeWindow>,
 }
 
+impl CacheEntry {
+    fn is_fresh(&self, rotation_epoch: u64, now: Instant) -> bool {
+        self.rotation_epoch == rotation_epoch && now.saturating_duration_since(self.at) < self.ttl
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ImeProbe {
     adb: Adb,
     serial: String,
     physical: (u32, u32),
+    timeout: Duration,
     cache: Option<CacheEntry>,
 }
 
@@ -45,8 +52,15 @@ impl ImeProbe {
             adb,
             serial,
             physical,
+            timeout: IME_PROBE_TIMEOUT,
             cache: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     pub fn invalidate(&mut self) {
@@ -54,50 +68,73 @@ impl ImeProbe {
     }
 
     pub fn cached_video_top(&self, snap: &GeometrySnapshot) -> Option<u32> {
-        let entry = self.cache.as_ref()?;
-        if entry.rotation_epoch != snap.rotation_epoch || entry.at.elapsed() >= entry.ttl {
-            return None;
-        }
-        entry
-            .window
-            .and_then(|w| video_ime_top(w, snap, self.physical))
+        cached_video_top_at(&self.cache, snap, self.physical, Instant::now())
     }
 
     pub async fn refresh(&mut self, snap: &GeometrySnapshot) -> Option<u32> {
-        if let Some(entry) = &self.cache {
-            if entry.rotation_epoch == snap.rotation_epoch && entry.at.elapsed() < entry.ttl {
-                return entry
-                    .window
-                    .and_then(|w| video_ime_top(w, snap, self.physical));
-            }
-        }
-        let probed = tokio::time::timeout(
-            IME_PROBE_TIMEOUT,
+        refresh_cache(
+            &mut self.cache,
+            snap,
+            self.physical,
+            self.timeout,
+            Instant::now,
             self.adb.shell(&self.serial, PROBE_SCRIPT),
         )
-        .await;
-        let (ttl, window) = match probed {
-            Ok(Ok(out)) => (IME_CACHE_TTL, parse_ime_probe(&out)),
-            Ok(Err(_)) => {
-                tracing::debug!("ime probe failed; using unclamped scroll");
-                (IME_FAILURE_TTL, None)
-            }
-            Err(_) => {
-                tracing::debug!(
-                    "ime probe timed out after {}ms; using unclamped scroll",
-                    IME_PROBE_TIMEOUT.as_millis()
-                );
-                (IME_FAILURE_TTL, None)
-            }
-        };
-        self.cache = Some(CacheEntry {
-            at: Instant::now(),
-            rotation_epoch: snap.rotation_epoch,
-            ttl,
-            window,
-        });
-        window.and_then(|w| video_ime_top(w, snap, self.physical))
+        .await
     }
+}
+
+fn cached_video_top_at(
+    cache: &Option<CacheEntry>,
+    snap: &GeometrySnapshot,
+    physical: (u32, u32),
+    now: Instant,
+) -> Option<u32> {
+    let entry = cache.as_ref()?;
+    if !entry.is_fresh(snap.rotation_epoch, now) {
+        return None;
+    }
+    entry.window.and_then(|w| video_ime_top(w, snap, physical))
+}
+
+async fn refresh_cache<Fut>(
+    cache: &mut Option<CacheEntry>,
+    snap: &GeometrySnapshot,
+    physical: (u32, u32),
+    timeout: Duration,
+    now: impl Fn() -> Instant,
+    probe: Fut,
+) -> Option<u32>
+where
+    Fut: std::future::Future<Output = anyhow::Result<String>>,
+{
+    if let Some(entry) = cache.as_ref() {
+        if entry.is_fresh(snap.rotation_epoch, now()) {
+            return entry.window.and_then(|w| video_ime_top(w, snap, physical));
+        }
+    }
+    let probed = tokio::time::timeout(timeout, probe).await;
+    let (ttl, window) = match probed {
+        Ok(Ok(out)) => (IME_CACHE_TTL, parse_ime_probe(&out)),
+        Ok(Err(_)) => {
+            tracing::debug!("ime probe failed; using unclamped scroll");
+            (IME_FAILURE_TTL, None)
+        }
+        Err(_) => {
+            tracing::debug!(
+                "ime probe timed out after {}ms; using unclamped scroll",
+                timeout.as_millis()
+            );
+            (IME_FAILURE_TTL, None)
+        }
+    };
+    *cache = Some(CacheEntry {
+        at: now(),
+        rotation_epoch: snap.rotation_epoch,
+        ttl,
+        window,
+    });
+    window.and_then(|w| video_ime_top(w, snap, physical))
 }
 
 /// Maps a physical-pixel IME top edge into video-frame pixels, inferring the
@@ -558,72 +595,134 @@ __WINDOW__
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn probe_caches_within_ttl_invalidates_and_falls_back_on_failure() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::cell::Cell;
 
-        let tmp = tempfile::tempdir().unwrap();
-        let log = tmp.path().join("calls.log");
-        let mode = tmp.path().join("mode");
-        let fake_adb = tmp.path().join("adb");
-        let script = format!(
-            r#"#!/bin/sh
-echo call >> "{log}"
-case "$(cat "{mode}")" in
-  visible)
-    printf '__IMMS__\n  mImeWindowVis=3\n__WINDOW__\n  InsetsSource: {{1 mType=ime mFrame=[0,2000][1440,3168] mVisible=true}}\n'
-    ;;
-  hidden)
-    printf '__IMMS__\n  mImeWindowVis=0\n'
-    ;;
-  fail)
-    exit 1
-    ;;
-esac
-"#,
-            log = log.display(),
-            mode = mode.display()
-        );
-        std::fs::write(&fake_adb, script).unwrap();
-        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::write(&mode, "visible").unwrap();
+        const VISIBLE: &str = "__IMMS__\n  mImeWindowVis=3\n__WINDOW__\n  InsetsSource: {1 mType=ime mFrame=[0,2000][1440,3168] mVisible=true}\n";
+        const HIDDEN: &str = "__IMMS__\n  mImeWindowVis=0\n";
 
+        let t0 = Instant::now();
+        let clock = Cell::new(t0);
+        let now = || clock.get();
         let mut probe = ImeProbe::new(
-            Adb::new(fake_adb),
+            Adb::new("unused-adb".into()),
             "<device-serial>".to_owned(),
             (1440, 3168),
         );
         let snap = GeometrySnapshot::new(480, 1056, 480, 1056, 1);
-        let calls = || {
-            std::fs::read_to_string(&log)
-                .unwrap_or_default()
-                .lines()
-                .count()
-        };
+        let calls = Cell::new(0u32);
+        macro_rules! refresh {
+            ($snap:expr, $result:expr) => {
+                refresh_cache(
+                    &mut probe.cache,
+                    $snap,
+                    probe.physical,
+                    IME_PROBE_TIMEOUT,
+                    now,
+                    async {
+                        calls.set(calls.get() + 1);
+                        $result
+                    },
+                )
+                .await
+            };
+        }
 
-        assert_eq!(probe.cached_video_top(&snap), None);
-        assert_eq!(probe.refresh(&snap).await, Some(667));
-        assert_eq!(calls(), 1);
-        assert_eq!(probe.cached_video_top(&snap), Some(667));
-        assert_eq!(probe.refresh(&snap).await, Some(667));
-        assert_eq!(calls(), 1, "fresh cache must not re-run adb");
+        assert_eq!(
+            cached_video_top_at(&probe.cache, &snap, probe.physical, now()),
+            None
+        );
+        assert_eq!(refresh!(&snap, Ok(VISIBLE.to_owned())), Some(667));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            cached_video_top_at(&probe.cache, &snap, probe.physical, now()),
+            Some(667)
+        );
+
+        clock.set(t0 + IME_CACHE_TTL - Duration::from_millis(1));
+        assert_eq!(
+            cached_video_top_at(&probe.cache, &snap, probe.physical, now()),
+            Some(667)
+        );
+        assert_eq!(refresh!(&snap, Ok(VISIBLE.to_owned())), Some(667));
+        assert_eq!(calls.get(), 1, "fresh cache must not re-run adb");
+
+        clock.set(t0 + IME_CACHE_TTL);
+        assert_eq!(
+            cached_video_top_at(&probe.cache, &snap, probe.physical, now()),
+            None
+        );
+        assert_eq!(refresh!(&snap, Ok(HIDDEN.to_owned())), None);
+        assert_eq!(calls.get(), 2, "expired cache must re-probe");
+        assert_eq!(
+            cached_video_top_at(&probe.cache, &snap, probe.physical, now()),
+            None
+        );
 
         probe.invalidate();
-        assert_eq!(probe.cached_video_top(&snap), None);
-        std::fs::write(&mode, "hidden").unwrap();
-        assert_eq!(probe.refresh(&snap).await, None);
-        assert_eq!(calls(), 2);
+        assert_eq!(
+            cached_video_top_at(&probe.cache, &snap, probe.physical, now()),
+            None
+        );
+        assert_eq!(refresh!(&snap, Ok(VISIBLE.to_owned())), Some(667));
+        assert_eq!(calls.get(), 3, "invalidate must force re-probe");
 
         let rotated = GeometrySnapshot::new(1056, 480, 1056, 480, 2);
-        std::fs::write(&mode, "fail").unwrap();
-        assert_eq!(probe.refresh(&rotated).await, None);
-        assert_eq!(calls(), 3, "rotation change must re-probe");
-        assert_eq!(probe.refresh(&rotated).await, None);
         assert_eq!(
-            calls(),
-            3,
+            refresh!(&rotated, Err(anyhow::anyhow!("adb shell failed"))),
+            None
+        );
+        assert_eq!(calls.get(), 4, "rotation change must re-probe");
+
+        clock.set(clock.get() + IME_FAILURE_TTL - Duration::from_millis(1));
+        assert_eq!(refresh!(&rotated, Ok(VISIBLE.to_owned())), None);
+        assert_eq!(
+            calls.get(),
+            4,
             "failure is cached briefly to avoid repeated stalls"
+        );
+
+        clock.set(clock.get() + Duration::from_millis(1));
+        assert_eq!(refresh!(&rotated, Ok(VISIBLE.to_owned())), Some(480));
+        assert_eq!(calls.get(), 5, "expired failure cache must retry");
+    }
+
+    #[tokio::test]
+    async fn probe_timeout_caches_failure_for_failure_ttl() {
+        use std::cell::Cell;
+
+        let t0 = Instant::now();
+        let clock = Cell::new(t0);
+        let probe = ImeProbe::new(
+            Adb::new("unused-adb".into()),
+            "<device-serial>".to_owned(),
+            (1440, 3168),
+        );
+        let snap = GeometrySnapshot::new(480, 1056, 480, 1056, 1);
+        let calls = Cell::new(0u32);
+        let mut cache = None;
+
+        let res = refresh_cache(
+            &mut cache,
+            &snap,
+            probe.physical,
+            Duration::from_millis(20),
+            || clock.get(),
+            async {
+                calls.set(calls.get() + 1);
+                std::future::pending::<anyhow::Result<String>>().await
+            },
+        )
+        .await;
+        assert_eq!(res, None);
+        assert_eq!(calls.get(), 1);
+        let entry = cache.as_ref().expect("timeout must cache failure");
+        assert_eq!(entry.ttl, IME_FAILURE_TTL);
+        assert_eq!(entry.window, None);
+        assert_eq!(
+            cached_video_top_at(&cache, &snap, probe.physical, clock.get()),
+            None
         );
     }
 }
