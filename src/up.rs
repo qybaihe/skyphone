@@ -28,6 +28,7 @@ pub fn scrcpy_config_for_serial(
     bitrate: Option<u32>,
     display_id: Option<u32>,
     video_codec: VideoCodec,
+    video_encoder: Option<String>,
     phone_audio: bool,
     mic: MicSource,
 ) -> ScrcpyConfig {
@@ -38,6 +39,7 @@ pub fn scrcpy_config_for_serial(
         bitrate: bitrate.unwrap_or(tier.bitrate),
         display_id,
         video_codec,
+        video_encoder,
         phone_audio,
         phone_mic: mic == MicSource::Phone,
     }
@@ -164,6 +166,7 @@ pub fn up_to_run_args(args: &UpArgs, serial: &str) -> RunArgs {
         bitrate: None,
         display: None,
         video_codec: VideoCodec::H264,
+        video_encoder: None,
         no_codec_fallback: args.no_codec_fallback,
         reasoning: args.reasoning,
         speed: args.speed,
@@ -274,6 +277,7 @@ pub async fn run_foreground_sessions(
                 args.bitrate,
                 args.display,
                 args.video_codec,
+                args.video_encoder.clone(),
                 args.phone_audio,
                 args.mic,
             );
@@ -306,6 +310,7 @@ pub async fn run_foreground_sessions(
             args.bitrate,
             args.display,
             args.video_codec,
+            args.video_encoder.clone(),
             args.phone_audio,
             args.mic,
         );

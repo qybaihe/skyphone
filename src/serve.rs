@@ -152,6 +152,7 @@ pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String
             bitrate: args.bitrate.unwrap_or(tier.bitrate),
             display_id: args.display,
             video_codec: args.video_codec,
+            video_encoder: args.video_encoder,
             phone_audio: args.phone_audio,
             phone_mic: args.mic == MicSource::Phone,
         },

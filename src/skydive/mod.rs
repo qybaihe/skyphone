@@ -282,7 +282,7 @@ impl Clone for SessionOptions {
         Self {
             adb: self.adb.clone(),
             serial: self.serial.clone(),
-            scrcpy: self.scrcpy,
+            scrcpy: self.scrcpy.clone(),
             platform: self.platform.clone(),
             reasoning: self.reasoning.clone(),
             speed: self.speed,
@@ -673,7 +673,7 @@ pub async fn dry_run_device(
         .unwrap_or((480, 1056));
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(est_w, est_h));
     let power_snap = adb.power_settings_snapshot(serial).await.ok();
-    let session = start_scrcpy(adb, serial, scrcpy_cfg).await?;
+    let session = start_scrcpy(adb, serial, scrcpy_cfg.clone()).await?;
     let ScrcpySession {
         mut guard,
         handshake,
@@ -690,7 +690,13 @@ pub async fn dry_run_device(
     let mut executor = ActionExecutor::new(control.clone(), Arc::clone(&geometry));
     let shared_video = SharedVideo::new();
     shared_video
-        .attach(video, Arc::clone(&geometry), scrcpy_cfg, true, &control)
+        .attach(
+            video,
+            Arc::clone(&geometry),
+            scrcpy_cfg.clone(),
+            true,
+            &control,
+        )
         .await;
     let sigterm = crate::signal::sigterm_future()
         .await
@@ -874,6 +880,7 @@ pub async fn run_nav_action(
         bitrate: tier.bitrate,
         display_id,
         video_codec: VideoCodec::H264,
+        video_encoder: None,
         phone_audio: false,
         phone_mic: false,
     };
@@ -885,7 +892,7 @@ pub async fn run_nav_action(
         .unwrap_or((480, 1056));
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(est_w, est_h));
     let power_snap = adb.power_settings_snapshot(serial).await.ok();
-    let session = start_scrcpy(adb, serial, cfg).await?;
+    let session = start_scrcpy(adb, serial, cfg.clone()).await?;
     let ScrcpySession {
         mut guard,
         handshake: _,
@@ -1029,7 +1036,7 @@ pub async fn run_local_preview(mut opts: SessionOptions) -> Result<SessionSummar
     let shared_video = SharedVideo::new();
     shared_video.set_observer(opts.observer.clone());
     let auto_display = opts.scrcpy.display_id.is_none();
-    let mut cfg = opts.scrcpy;
+    let mut cfg = opts.scrcpy.clone();
     cfg.phone_audio = false;
     cfg.phone_mic = false;
     let mut codec_policy = CodecPolicy::new(opts.scrcpy.video_codec, opts.codec_fallback);
@@ -1280,7 +1287,7 @@ pub async fn run_session(opts: SessionOptions) -> Result<SessionSummary> {
     let shared_video = SharedVideo::new();
     shared_video.set_observer(opts.observer.clone());
     let auto_display = opts.scrcpy.display_id.is_none();
-    let mut cfg = opts.scrcpy;
+    let mut cfg = opts.scrcpy.clone();
     let mut codec_policy = CodecPolicy::new(opts.scrcpy.video_codec, opts.codec_fallback);
     let (mut stream, initial_screen) = open_stream_attached(
         &opts.adb,
@@ -1346,13 +1353,13 @@ async fn open_stream_attached(
         }
     }
     let allow_h265 = codec_policy.allow_startup_h265_fallback();
-    let mut session = match start_scrcpy(adb, serial, *cfg).await {
+    let mut session = match start_scrcpy(adb, serial, cfg.clone()).await {
         Ok(s) => s,
         Err(e) if cfg.video_codec == VideoCodec::H264 && allow_h265 => {
             tracing::warn!("H.264 scrcpy startup failed ({e}); probing H.265 fallback");
             eprintln!("Warning: H.264 encoder failed ({e}); trying H.265 fallback...");
             cfg.video_codec = VideoCodec::H265;
-            start_scrcpy(adb, serial, *cfg).await.map_err(|e2| {
+            start_scrcpy(adb, serial, cfg.clone()).await.map_err(|e2| {
                 anyhow::anyhow!("H.264 failed ({e}); H.265 fallback also failed: {e2}")
             })?
         }
@@ -1373,7 +1380,7 @@ async fn open_stream_attached(
         if cfg.video_codec == VideoCodec::H264 && allow_h265 {
             tracing::warn!("scrcpy did not negotiate H.264; probing H.265 fallback");
             cfg.video_codec = VideoCodec::H265;
-            session = start_scrcpy(adb, serial, *cfg).await?;
+            session = start_scrcpy(adb, serial, cfg.clone()).await?;
         } else {
             anyhow::bail!(
                 "scrcpy negotiated unexpected codec {:?}",
@@ -1394,7 +1401,13 @@ async fn open_stream_attached(
     // Disarm both explicit cleanup and Drop before the next cancellation point.
     guard.woke_display &= restore_display_sleep;
     shared
-        .attach(video, Arc::clone(geometry), *cfg, secure_hint, &control)
+        .attach(
+            video,
+            Arc::clone(geometry),
+            cfg.clone(),
+            secure_hint,
+            &control,
+        )
         .await;
     Ok((
         DeviceStream {

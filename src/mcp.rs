@@ -548,7 +548,7 @@ impl McpContext {
                 controls.clear(Some(&serial)).await;
                 self.registry.insert(&serial, Arc::clone(&handle)).await;
                 let lease = crate::session::SessionLease::new(self.registry.clone(), handle);
-                let mut cfg = self.default_scrcpy;
+                let mut cfg = self.default_scrcpy.clone();
                 cfg.phone_audio = phone_audio;
                 cfg.phone_mic = mic == crate::cli::MicSource::Phone;
                 let opts = crate::skydive::SessionOptions {
@@ -665,7 +665,7 @@ impl McpContext {
         let geometry = crate::geometry::GeometryTracker::new(
             crate::geometry::GeometrySnapshot::passthrough(ew, eh),
         );
-        let session = crate::scrcpy::start_scrcpy(&self.adb, serial, cfg)
+        let session = crate::scrcpy::start_scrcpy(&self.adb, serial, cfg.clone())
             .await
             .map_err(|e| e.to_string())?;
         let mut guard = session.guard;

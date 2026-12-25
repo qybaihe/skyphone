@@ -503,6 +503,16 @@ pub fn parse_model_slug(raw: &str) -> Result<String, String> {
     }
 }
 
+pub fn parse_video_encoder(raw: &str) -> Result<String, String> {
+    if crate::scrcpy::is_valid_video_encoder(raw) {
+        Ok(raw.to_owned())
+    } else {
+        Err(format!(
+            "invalid video encoder {raw:?}: must match ^[A-Za-z0-9][A-Za-z0-9._-]{{0,127}}$"
+        ))
+    }
+}
+
 pub fn resolve_model(speed: SpeedTier, model_override: Option<&str>) -> String {
     model_override
         .map(str::trim)
@@ -575,6 +585,10 @@ pub struct RunArgs {
     /// Video codec: Skydive (/realtime/sd) currently negotiates H.264 only; h265 is for --dry-run or endpoints that negotiate H.265 in their SDP answer
     #[arg(long, value_enum, default_value_t = crate::scrcpy::VideoCodec::H264)]
     pub video_codec: crate::scrcpy::VideoCodec,
+
+    /// Explicit Android MediaCodec video encoder name (e.g. OMX.google.h264.encoder for older devices whose hardware encoder crashes)
+    #[arg(long, env = "SCRCPY_VIDEO_ENCODER", value_parser = parse_video_encoder)]
+    pub video_encoder: Option<String>,
 
     /// Disable automatic H.265 fallback when H.264 stalls (auto-fallback only switches if the remote SDP answer negotiated H.265; otherwise H.264 capture is restarted)
     #[arg(long)]
@@ -670,6 +684,10 @@ pub struct ServeArgs {
     /// Video codec (Skydive currently negotiates H.264 only; h265 requires an endpoint that negotiates H.265 in its SDP answer)
     #[arg(long, value_enum, default_value_t = crate::scrcpy::VideoCodec::H264)]
     pub video_codec: crate::scrcpy::VideoCodec,
+
+    /// Explicit Android MediaCodec video encoder name (e.g. OMX.google.h264.encoder for older devices whose hardware encoder crashes)
+    #[arg(long, env = "SCRCPY_VIDEO_ENCODER", value_parser = parse_video_encoder)]
+    pub video_encoder: Option<String>,
 
     /// Model reasoning effort
     #[arg(long, value_enum, default_value_t = ReasoningEffort::Low)]

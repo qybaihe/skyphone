@@ -102,23 +102,35 @@ pub fn is_audio_source_error(stderr: &str) -> bool {
         || l.contains("audiorecord")
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ScrcpyConfig {
     pub max_long_edge: u32,
     pub fps: u32,
     pub bitrate: u32,
     pub display_id: Option<u32>,
     pub video_codec: VideoCodec,
+    pub video_encoder: Option<String>,
     pub phone_audio: bool,
     pub phone_mic: bool,
 }
 
+/// Validates an Android MediaCodec encoder name before interpolating it into
+/// the `adb shell` command line (e.g. `OMX.google.h264.encoder`).
+pub fn is_valid_video_encoder(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 impl ScrcpyConfig {
-    pub fn audio_enabled(self) -> bool {
+    pub fn audio_enabled(&self) -> bool {
         self.phone_audio || self.phone_mic
     }
 
-    pub fn preferred_audio_source(self) -> AudioSource {
+    pub fn preferred_audio_source(&self) -> AudioSource {
         if self.phone_mic {
             AudioSource::Mic
         } else {
@@ -135,6 +147,7 @@ impl Default for ScrcpyConfig {
             bitrate: 4_000_000,
             display_id: None,
             video_codec: VideoCodec::H264,
+            video_encoder: None,
             phone_audio: false,
             phone_mic: false,
         }
@@ -184,6 +197,13 @@ pub fn build_server_command_with_source(
     );
     if let Some(id) = config.display_id {
         cmd.push_str(&format!(" display_id={id}"));
+    }
+    if let Some(encoder) = config
+        .video_encoder
+        .as_deref()
+        .filter(|e| is_valid_video_encoder(e))
+    {
+        cmd.push_str(&format!(" video_encoder={encoder}"));
     }
     cmd
 }
@@ -501,8 +521,15 @@ pub async fn start_scrcpy_with_binary(
 
     let mut reasons = Vec::new();
     for (idx, source) in AudioSource::PHONE_MIC_FALLBACKS.iter().copied().enumerate() {
-        match try_start_scrcpy_with_source(adb, serial, config, source, server_path, server_len)
-            .await
+        match try_start_scrcpy_with_source(
+            adb,
+            serial,
+            config.clone(),
+            source,
+            server_path,
+            server_len,
+        )
+        .await
         {
             Ok(SingleStartOutcome::Ready(session)) => {
                 if idx > 0 {
@@ -830,6 +857,30 @@ mod tests {
         assert!(cmd.contains("video_codec=h264"));
         assert!(cmd.contains("send_dummy_byte=true"));
         assert!(cmd.contains("scid=1234abcd"));
+        assert!(!cmd.contains("video_encoder="));
+    }
+
+    #[test]
+    fn video_encoder_is_validated_and_passed_to_server_command() {
+        assert!(is_valid_video_encoder("OMX.google.h264.encoder"));
+        assert!(is_valid_video_encoder("c2.android.avc.encoder"));
+        assert!(!is_valid_video_encoder(""));
+        assert!(!is_valid_video_encoder("bad encoder; id"));
+        assert!(!is_valid_video_encoder(".leading-dot"));
+
+        let cfg = ScrcpyConfig {
+            video_encoder: Some("OMX.google.h264.encoder".to_owned()),
+            ..Default::default()
+        };
+        let cmd = build_server_command(0x42, &cfg);
+        assert!(cmd.contains("video_encoder=OMX.google.h264.encoder"));
+
+        let rejected = ScrcpyConfig {
+            video_encoder: Some("bad;rm -rf /".to_owned()),
+            ..Default::default()
+        };
+        let cmd = build_server_command(0x42, &rejected);
+        assert!(!cmd.contains("video_encoder="));
     }
 
     #[test]
@@ -984,9 +1035,10 @@ sys.exit(0)
             phone_mic: true,
             ..Default::default()
         };
-        let mut session = start_scrcpy_with_binary(&adb, "fake-serial", cfg, &server_bin, 123)
-            .await
-            .expect("fallback to mic-voice-communication should succeed");
+        let mut session =
+            start_scrcpy_with_binary(&adb, "fake-serial", cfg.clone(), &server_bin, 123)
+                .await
+                .expect("fallback to mic-voice-communication should succeed");
         assert_eq!(
             session.audio_source,
             Some(AudioSource::MicVoiceCommunication)

@@ -156,7 +156,7 @@ impl AndroidAdapter {
         &self,
         cfg: crate::scrcpy::ScrcpyConfig,
     ) -> anyhow::Result<AndroidStream> {
-        let session = crate::scrcpy::start_scrcpy(&self.adb, &self.serial, cfg).await?;
+        let session = crate::scrcpy::start_scrcpy(&self.adb, &self.serial, cfg.clone()).await?;
         let (video_rd, _video_wr) = session.video.into_split();
         Ok(AndroidStream {
             guard: session.guard,
