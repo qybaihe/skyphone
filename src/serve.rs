@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,13 +10,13 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 use crate::adb::Adb;
 use crate::cli::{parse_model_slug, validate_audio_sources, MicSource, ServeArgs, SpeedTier};
 use crate::reconnect::{ConnectionKind, ReconnectPolicy, StreamTier};
 use crate::scrcpy::ScrcpyConfig;
-use crate::session::SessionRegistry;
+use crate::session::{ActiveSession, SessionLease, SessionRegistry};
 use crate::skydive::{run_session, ActionLogEntry, SessionOptions, SessionSummary};
 
 #[derive(Clone)]
@@ -82,6 +83,56 @@ struct TaskResponse {
     serial: String,
     summary: Option<SessionSummary>,
     actions: Vec<ActionLogEntry>,
+    /// `true` when the outer `wait_ms` deadline elapsed (HTTP 504). A session that hits
+    /// its own in-session budget completes with HTTP 200 and `stop_reason="max_duration"`.
+    timed_out: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+const TIMEOUT_TEARDOWN_GRACE: Duration = Duration::from_secs(3);
+
+#[derive(Debug)]
+enum TaskEnd {
+    Completed(SessionSummary),
+    Failed(anyhow::Error),
+    TimedOut(Option<SessionSummary>),
+}
+
+/// Bounds `session` by `wait`. If the deadline elapses, signals `stop_tx` so scrcpy and
+/// the peer unwind cleanly, and waits at most `grace` for the final summary before
+/// dropping the session future.
+async fn run_bounded_session<F>(
+    session: F,
+    wait: Duration,
+    grace: Duration,
+    stop_tx: &watch::Sender<bool>,
+) -> TaskEnd
+where
+    F: Future<Output = Result<SessionSummary>>,
+{
+    tokio::pin!(session);
+    match tokio::time::timeout(wait, &mut session).await {
+        Ok(Ok(sum)) => TaskEnd::Completed(sum),
+        Ok(Err(err)) => TaskEnd::Failed(err),
+        Err(_) => {
+            stop_tx.send_replace(true);
+            match tokio::time::timeout(grace, &mut session).await {
+                Ok(Ok(mut sum)) => {
+                    sum.stop_reason = "timeout".to_owned();
+                    TaskEnd::TimedOut(Some(sum))
+                }
+                Ok(Err(_)) | Err(_) => TaskEnd::TimedOut(None),
+            }
+        }
+    }
+}
+
+fn terminal_summary(stop_reason: &str) -> SessionSummary {
+    SessionSummary {
+        stop_reason: stop_reason.to_owned(),
+        ..Default::default()
+    }
 }
 
 pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String) -> Result<()> {
@@ -184,7 +235,7 @@ async fn handle_stop(
 async fn handle_task(
     State(state): State<AppState>,
     Json(req): Json<TaskRequest>,
-) -> std::result::Result<Json<TaskResponse>, (StatusCode, String)> {
+) -> std::result::Result<(StatusCode, Json<TaskResponse>), (StatusCode, String)> {
     if req.text.trim().is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -252,22 +303,18 @@ async fn handle_task(
     if *state.shutdown_rx.borrow() {
         stx.send_replace(true);
     }
-    state
-        .registry
-        .insert(
-            &serial,
-            Arc::new(crate::session::ActiveSession {
-                serial: serial.clone(),
-                instruction_tx: itx,
-                control_rx: crx,
-                geometry: crate::geometry::GeometryTracker::new(
-                    crate::geometry::GeometrySnapshot::passthrough(480, 1056),
-                ),
-                stop_tx: stx,
-                summary: Arc::clone(&summary_slot),
-            }),
-        )
-        .await;
+    let active = Arc::new(ActiveSession::new(
+        serial.clone(),
+        itx,
+        crx,
+        crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(
+            480, 1056,
+        )),
+        stx.clone(),
+        summary_slot,
+    ));
+    state.registry.insert(&serial, Arc::clone(&active)).await;
+    let lease = SessionLease::new(state.registry.clone(), active);
 
     let opts = SessionOptions {
         adb: state.adb.clone(),
@@ -303,16 +350,39 @@ async fn handle_task(
         observer: None,
     };
     let wait = Duration::from_millis(req.wait_ms.clamp(1_000, 300_000));
-    let summary = tokio::time::timeout(wait, run_session(opts))
-        .await
-        .ok()
-        .and_then(|r| r.ok());
+    let end = run_bounded_session(run_session(opts), wait, TIMEOUT_TEARDOWN_GRACE, &stx).await;
+    let (status, summary, timed_out, error, recorded) = match end {
+        TaskEnd::Completed(sum) => (StatusCode::OK, Some(sum.clone()), false, None, sum),
+        TaskEnd::Failed(err) => (
+            StatusCode::OK,
+            None,
+            false,
+            Some(format!("{err:#}")),
+            terminal_summary("error"),
+        ),
+        TaskEnd::TimedOut(sum) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            sum.clone(),
+            true,
+            Some(format!(
+                "task did not finish within wait_ms={}",
+                req.wait_ms
+            )),
+            sum.unwrap_or_else(|| terminal_summary("timeout")),
+        ),
+    };
+    lease.finish(recorded).await;
     let actions = log.lock().await.clone();
-    Ok(Json(TaskResponse {
-        serial,
-        summary,
-        actions,
-    }))
+    Ok((
+        status,
+        Json(TaskResponse {
+            serial,
+            summary,
+            actions,
+            timed_out,
+            error,
+        }),
+    ))
 }
 
 pub fn resolve_task_mic(
@@ -356,6 +426,88 @@ mod tests {
             serde_json::from_str(r#"{"text":"open settings","mic":"phone","wait_ms":1000}"#)
                 .unwrap();
         assert_eq!(req.mic.as_deref(), Some("phone"));
+    }
+
+    #[tokio::test]
+    async fn bounded_session_distinguishes_completion_failure_and_timeout() {
+        let (stx, _srx) = watch::channel(false);
+
+        let ok_sum = SessionSummary {
+            stop_reason: "computer_stop".to_owned(),
+            actions_executed: 2,
+            ..Default::default()
+        };
+        let expected = ok_sum.clone();
+        let end = run_bounded_session(
+            async move { Ok(ok_sum) },
+            Duration::from_secs(1),
+            Duration::from_millis(50),
+            &stx,
+        )
+        .await;
+        match end {
+            TaskEnd::Completed(sum) => assert_eq!(sum.stop_reason, expected.stop_reason),
+            other => panic!("expected Completed, got {other:?}"),
+        }
+        assert!(!*stx.borrow());
+
+        let end = run_bounded_session(
+            async { Err(anyhow::anyhow!("handshake forbidden")) },
+            Duration::from_secs(1),
+            Duration::from_millis(50),
+            &stx,
+        )
+        .await;
+        match end {
+            TaskEnd::Failed(err) => assert!(err.to_string().contains("handshake forbidden")),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert!(!*stx.borrow());
+    }
+
+    #[tokio::test]
+    async fn bounded_session_timeout_signals_stop_and_keeps_unwound_stats() {
+        let (stx, mut srx) = watch::channel(false);
+        let end = run_bounded_session(
+            async move {
+                srx.wait_for(|stop| *stop).await.unwrap();
+                Ok(SessionSummary {
+                    frames_received: 42,
+                    actions_executed: 5,
+                    stop_reason: "stopped".to_owned(),
+                    ..Default::default()
+                })
+            },
+            Duration::from_millis(30),
+            Duration::from_secs(1),
+            &stx,
+        )
+        .await;
+        assert!(*stx.borrow());
+        match end {
+            TaskEnd::TimedOut(Some(sum)) => {
+                assert_eq!(sum.stop_reason, "timeout");
+                assert_eq!(sum.frames_received, 42);
+                assert_eq!(sum.actions_executed, 5);
+            }
+            other => panic!("expected TimedOut(Some), got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn bounded_session_timeout_gives_up_after_grace_when_session_hangs() {
+        let (stx, _srx) = watch::channel(false);
+        let started = std::time::Instant::now();
+        let end = run_bounded_session(
+            std::future::pending::<Result<SessionSummary>>(),
+            Duration::from_millis(20),
+            Duration::from_millis(40),
+            &stx,
+        )
+        .await;
+        assert!(*stx.borrow());
+        assert!(matches!(end, TaskEnd::TimedOut(None)), "got {end:?}");
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

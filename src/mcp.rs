@@ -515,7 +515,7 @@ impl McpContext {
                     .registry
                     .get(&serial)
                     .await
-                    .is_some_and(|s| !*s.stop_tx.borrow())
+                    .is_some_and(|s| s.is_running())
                 {
                     return Ok(vec![
                         json!({"type": "text", "text": format!("Session already running on {serial}")}),
@@ -537,16 +537,17 @@ impl McpContext {
                 let summary = Arc::new(tokio::sync::Mutex::new(
                     crate::skydive::SessionSummary::default(),
                 ));
-                let handle = Arc::new(crate::session::ActiveSession {
-                    serial: serial.clone(),
-                    instruction_tx: itx,
-                    control_rx: crx,
-                    geometry: Arc::clone(&geometry),
-                    stop_tx: stx,
-                    summary: Arc::clone(&summary),
-                });
+                let handle = Arc::new(crate::session::ActiveSession::new(
+                    serial.clone(),
+                    itx,
+                    crx,
+                    Arc::clone(&geometry),
+                    stx,
+                    summary,
+                ));
                 controls.clear(Some(&serial)).await;
-                self.registry.insert(&serial, handle).await;
+                self.registry.insert(&serial, Arc::clone(&handle)).await;
+                let lease = crate::session::SessionLease::new(self.registry.clone(), handle);
                 let mut cfg = self.default_scrcpy;
                 cfg.phone_audio = phone_audio;
                 cfg.phone_mic = mic == crate::cli::MicSource::Phone;
@@ -584,10 +585,17 @@ impl McpContext {
                     observer: None,
                 };
                 tokio::spawn(async move {
-                    match crate::skydive::run_session(opts).await {
-                        Ok(sum) => *summary.lock().await = sum,
-                        Err(err) => tracing::warn!("MCP session ended with error: {err:#}"),
-                    }
+                    let final_summary = match crate::skydive::run_session(opts).await {
+                        Ok(sum) => sum,
+                        Err(err) => {
+                            tracing::warn!("MCP session ended with error: {err:#}");
+                            crate::skydive::SessionSummary {
+                                stop_reason: "error".to_owned(),
+                                ..Default::default()
+                            }
+                        }
+                    };
+                    lease.finish(final_summary).await;
                 });
                 Ok(vec![
                     json!({"type": "text", "text": format!("Started session on {serial} (mic={mic})")}),
@@ -603,6 +611,7 @@ impl McpContext {
                     .registry
                     .get(&serial)
                     .await
+                    .filter(|s| !s.is_finished())
                     .ok_or_else(|| format!("no active session on {serial}"))?;
                 session
                     .instruction_tx
@@ -630,8 +639,7 @@ impl McpContext {
         controls: &mut IdleSlot<LocalStream>,
     ) -> std::result::Result<ScopedControl, String> {
         if let Some(active) = self.registry.get(serial).await {
-            let ctrl = active.control_rx.borrow().clone();
-            if let Some(control) = ctrl {
+            if let Some(control) = live_shared_control(&active) {
                 controls.clear(Some(serial)).await;
                 return Ok(ScopedControl {
                     control,
@@ -682,6 +690,21 @@ impl McpContext {
         }
         .scope())
     }
+}
+
+/// Borrows a running session's scrcpy control handle only while both the session and the
+/// underlying control channel are still live; otherwise the caller opens a standalone stream.
+fn live_shared_control(
+    active: &crate::session::ActiveSession,
+) -> Option<crate::scrcpy::control::ControlHandle> {
+    if !active.is_running() {
+        return None;
+    }
+    active
+        .control_rx
+        .borrow()
+        .clone()
+        .filter(|ctrl| !ctrl.is_closed())
 }
 
 struct LocalStream {
@@ -1281,18 +1304,18 @@ exit 1
         ctx.registry
             .insert(
                 "<device-serial>",
-                Arc::new(crate::session::ActiveSession {
-                    serial: "<device-serial>".to_owned(),
-                    instruction_tx: itx,
-                    control_rx: crx,
-                    geometry: crate::geometry::GeometryTracker::new(
-                        crate::geometry::GeometrySnapshot::new(480, 1056, 480, 1056, 1),
-                    ),
-                    stop_tx: stx,
-                    summary: Arc::new(tokio::sync::Mutex::new(
+                Arc::new(crate::session::ActiveSession::new(
+                    "<device-serial>".to_owned(),
+                    itx,
+                    crx,
+                    crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::new(
+                        480, 1056, 480, 1056, 1,
+                    )),
+                    stx,
+                    Arc::new(tokio::sync::Mutex::new(
                         crate::skydive::SessionSummary::default(),
                     )),
-                }),
+                )),
             )
             .await;
         let with_session = call(
@@ -1338,5 +1361,131 @@ exit 1
             let text = res["content"][0]["text"].as_str().unwrap();
             assert!(text.contains(needle), "id={id} text={text}");
         }
+    }
+
+    #[tokio::test]
+    async fn shared_control_is_rejected_when_closed_cleared_or_session_ended() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let ctrl = crate::scrcpy::control::ControlHandle::new(rd, wr, true);
+
+        let (itx, _irx) = tokio::sync::mpsc::unbounded_channel();
+        let (stx, _srx) = tokio::sync::watch::channel(false);
+        let (ctx, crx) = tokio::sync::watch::channel(Some(ctrl));
+        let active = crate::session::ActiveSession::new(
+            "<device-serial>".to_owned(),
+            itx,
+            crx,
+            crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(
+                480, 1056,
+            )),
+            stx,
+            Arc::new(tokio::sync::Mutex::new(
+                crate::skydive::SessionSummary::default(),
+            )),
+        );
+
+        // Live session with an open control channel: handle is handed out.
+        let handed = live_shared_control(&active).expect("live handle should be shared");
+        assert!(!handed.is_closed());
+
+        // Session ends and clears shared_control: no handle even if the channel were open.
+        let _ = ctx.send(None);
+        assert!(live_shared_control(&active).is_none());
+
+        // Session ends without clearing shared_control, and the peer socket closes while a
+        // stale handle is still in the watch slot: is_closed() must force standalone fallback.
+        let _ = ctx.send(Some(handed));
+        assert!(live_shared_control(&active).is_some());
+        drop(server);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while live_shared_control(&active).is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("closed shared control must not be handed out");
+
+        // Stop-signalled or finished sessions never lend their control handle either.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (_server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let fresh = crate::scrcpy::control::ControlHandle::new(rd, wr, true);
+        let _ = ctx.send(Some(fresh));
+        assert!(live_shared_control(&active).is_some());
+        active.stop_tx.send_replace(true);
+        assert!(live_shared_control(&active).is_none());
+        active.stop_tx.send_replace(false);
+        active.mark_finished();
+        assert!(live_shared_control(&active).is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn send_instruction_and_stop_ignore_finished_session() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            "#!/bin/sh\nif [ \"$1\" = \"devices\" ]; then printf 'List of devices attached\\n<device-serial> device\\n'; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = McpContext {
+            adb: Adb::new(fake_adb),
+            registry: SessionRegistry::new(),
+            auth_file: tmp.path().join("auth.json"),
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            default_scrcpy: crate::scrcpy::ScrcpyConfig::default(),
+            default_uiautomator: false,
+            default_mic: crate::cli::MicSource::Computer,
+        };
+        let (itx, _irx) = tokio::sync::mpsc::unbounded_channel();
+        let (stx, _srx) = tokio::sync::watch::channel(false);
+        let (_ctx_tx, crx) = tokio::sync::watch::channel(None);
+        let session = Arc::new(crate::session::ActiveSession::new(
+            "<device-serial>".to_owned(),
+            itx,
+            crx,
+            crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(
+                480, 1056,
+            )),
+            stx,
+            Arc::new(tokio::sync::Mutex::new(
+                crate::skydive::SessionSummary::default(),
+            )),
+        ));
+        ctx.registry
+            .insert("<device-serial>", Arc::clone(&session))
+            .await;
+        session.mark_finished();
+
+        let mut controls = IdleSlot::default();
+        let err = ctx
+            .execute_tool(
+                "send_instruction",
+                &json!({"serial": "<device-serial>", "text": "open settings"}),
+                &mut controls,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.contains("no active session"), "{err}");
+
+        let stopped = ctx
+            .execute_tool(
+                "stop_session",
+                &json!({"serial": "<device-serial>"}),
+                &mut controls,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stopped[0]["text"], "Stopped 0 session(s)");
     }
 }

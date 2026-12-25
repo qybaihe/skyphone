@@ -994,6 +994,7 @@ enum LocalPreviewOutcome {
 /// Streams local scrcpy H.264 frames to the observer without credentials, WebRTC, or Skydive.
 /// Upgrades in place to `run_session_supervisor` only after the observer signals retry.
 pub async fn run_local_preview(mut opts: SessionOptions) -> Result<SessionSummary> {
+    let _shared_control = SharedControlGuard(opts.shared_control.clone());
     if let Some(obs) = &opts.observer {
         obs.on_phase(SessionPhase::Connecting);
     }
@@ -1229,7 +1230,21 @@ async fn wait_for_local_preview_until<F: std::future::Future<Output = ()>>(
     }
 }
 
+/// Clears the shared control watch slot when the session future ends for any reason
+/// (normal return, error, or cancellation) so registry readers never keep a dead
+/// `ControlHandle` alive or hand it out after the session is over.
+struct SharedControlGuard(Option<tokio::sync::watch::Sender<Option<ControlHandle>>>);
+
+impl Drop for SharedControlGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(None);
+        }
+    }
+}
+
 pub async fn run_session(opts: SessionOptions) -> Result<SessionSummary> {
+    let _shared_control = SharedControlGuard(opts.shared_control.clone());
     if let Some(obs) = &opts.observer {
         obs.on_phase(SessionPhase::Connecting);
     }
@@ -3090,6 +3105,21 @@ mod tests {
     use super::*;
     use crate::cli::SpeedTier;
     use crate::scrcpy::protocol::{FLAG_CODEC_CONFIG, FLAG_KEYFRAME, FLAG_STREAM_META};
+
+    #[tokio::test]
+    async fn shared_control_guard_clears_handle_on_drop() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (_server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let ctrl = ControlHandle::new(rd, wr, true);
+
+        let (tx, rx) = tokio::sync::watch::channel(Some(ctrl));
+        assert!(rx.borrow().is_some());
+        drop(SharedControlGuard(Some(tx)));
+        assert!(rx.borrow().is_none());
+    }
 
     #[tokio::test]
     async fn audio_tick_releases_idle_receivers_for_mute_and_reenable() {

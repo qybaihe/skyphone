@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -527,6 +527,7 @@ fn long_press_steps(x: u32, y: u32, dur_ms: u64) -> Vec<crate::gestures::Gesture
 pub struct ControlHandle {
     tx: mpsc::UnboundedSender<ControlMsg>,
     last_keyframe_ms: Arc<std::sync::atomic::AtomicU64>,
+    closed: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone)]
@@ -555,7 +556,7 @@ impl WeakControlHandle {
 
 impl ControlHandle {
     pub(crate) fn is_closed(&self) -> bool {
-        self.tx.is_closed()
+        self.tx.is_closed() || self.closed.load(Ordering::Acquire)
     }
 
     pub fn downgrade(&self) -> WeakControlHandle {
@@ -577,9 +578,11 @@ impl ControlHandle {
         let notify = Arc::new(Notify::new());
         let (tx, mut rx) = mpsc::unbounded_channel::<ControlMsg>();
         let weak_tx = tx.downgrade();
+        let closed = Arc::new(AtomicBool::new(false));
 
         let reader_sync = Arc::clone(&sync);
         let reader_notify = Arc::clone(&notify);
+        let reader_closed = Arc::clone(&closed);
         tokio::spawn(async move {
             loop {
                 match read_device_message(&mut reader).await {
@@ -603,8 +606,10 @@ impl ControlHandle {
                     }
                 }
             }
+            reader_closed.store(true, Ordering::Release);
         });
 
+        let writer_closed = Arc::clone(&closed);
         tokio::spawn(async move {
             let mut writer = writer;
             while let Some(msg) = rx.recv().await {
@@ -736,10 +741,12 @@ impl ControlHandle {
                 }
             }
             let _ = writer.shutdown().await;
+            writer_closed.store(true, Ordering::Release);
         });
         Self {
             tx,
             last_keyframe_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            closed,
         }
     }
 
@@ -2254,6 +2261,28 @@ mod clipboard_tests {
             assert!(saw_eof);
         }
     }
+
+    #[tokio::test]
+    async fn is_closed_turns_true_on_peer_eof_even_while_handle_is_retained() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let ctrl = ControlHandle::new(rd, wr, true);
+        assert!(!ctrl.is_closed());
+
+        // Peer (scrcpy-server) goes away while a stale ControlHandle clone is still held,
+        // e.g. inside a session registry's watch channel.
+        drop(server);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !ctrl.is_closed() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("is_closed() must report peer EOF without waiting for a failed write");
+    }
 }
 
 #[cfg(test)]
@@ -2266,6 +2295,7 @@ mod action_executor_tests {
         let ctrl = ControlHandle {
             tx,
             last_keyframe_ms: Default::default(),
+            closed: Default::default(),
         };
         let (result, _) = tokio::join!(ctrl.finish_motion(), async {
             let Some(ControlMsg::Flush(done)) = rx.recv().await else {
@@ -2282,6 +2312,7 @@ mod action_executor_tests {
         let ctrl = ControlHandle {
             tx,
             last_keyframe_ms: Default::default(),
+            closed: Default::default(),
         };
         let geometry =
             GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(460, 1056));
@@ -2667,6 +2698,7 @@ esac
         let ctrl = ControlHandle {
             tx,
             last_keyframe_ms: Default::default(),
+            closed: Default::default(),
         };
         let geometry =
             GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(480, 1056));
