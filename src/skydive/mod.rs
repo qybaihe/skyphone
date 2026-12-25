@@ -21,7 +21,7 @@ use crate::adb::{active_display_id, Adb};
 use crate::auth::{ensure_valid_credentials, DEFAULT_TOKEN_URL};
 use crate::cli::MicSource;
 use crate::geometry::{compute_stream_size, GeometrySnapshot, GeometryTracker};
-use crate::media::audio::{AudioUplinkMixer, MicrophoneCapture, OpusVoipEncoder};
+use crate::media::audio::{AudioUplinkMixer, MicSlot, MicrophoneCapture, OpusVoipEncoder};
 use crate::media::h264::{contains_idr, H264ConfigCache};
 use crate::media::hevc::{is_hevc_keyframe, HevcConfigCache};
 use crate::media::webrtc::{answer_supports_codec, create_peer_and_offer_with_codec, RtcpStats};
@@ -34,6 +34,7 @@ use crate::scrcpy::protocol::{read_video_packet, VideoPacket};
 use crate::scrcpy::{
     start_scrcpy, AudioSource, ScrcpyConfig, ScrcpyGuard, ScrcpySession, VideoCodec,
 };
+use crate::session::AbortOnDrop;
 
 use self::events::{
     build_command_results, build_input_text_append, build_session_close, frame_ntp_age_ms,
@@ -1537,6 +1538,29 @@ fn spawn_phone_audio_task(
     })
 }
 
+async fn drain_pcm_queue(rx: &Mutex<mpsc::UnboundedReceiver<Vec<i16>>>) {
+    let mut drained = rx.lock().await;
+    while drained.try_recv().is_ok() {}
+}
+
+/// Opens or releases the computer microphone to match `want`, keeping `voice_active` in sync.
+/// Releasing always stops the cpal producer before draining queued frames so mute never keeps
+/// the OS input device open or leaves stale frames accumulating while no consumer is reading.
+async fn sync_computer_mic<T>(
+    mic: &mut MicSlot<T>,
+    want: bool,
+    open: impl FnOnce() -> Result<T>,
+    mic_pcm_rx: &Mutex<mpsc::UnboundedReceiver<Vec<i16>>>,
+    voice_active: &AtomicBool,
+) -> Result<bool> {
+    let opened = mic.sync(want, open)?;
+    voice_active.store(opened, Ordering::SeqCst);
+    if !opened {
+        drain_pcm_queue(mic_pcm_rx).await;
+    }
+    Ok(opened)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PreviewRetryOutcome {
     Retry,
@@ -1748,24 +1772,24 @@ async fn run_session_supervisor(
     let (mic_pcm_tx, mic_pcm_rx) = mpsc::unbounded_channel::<Vec<i16>>();
     let mic_pcm_rx = Arc::new(Mutex::new(mic_pcm_rx));
     let voice_active = Arc::new(AtomicBool::new(false));
-    let mut _mic = None;
+    let mut mic = MicSlot::new();
     let (phone_pcm_tx, phone_pcm_rx) = mpsc::unbounded_channel::<Vec<i16>>();
     let phone_pcm_rx = Arc::new(Mutex::new(phone_pcm_rx));
     let phone_audio_active = Arc::new(AtomicBool::new(false));
-    let mut phone_audio_task: Option<tokio::task::JoinHandle<()>> = None;
-    let reattach_phone_audio = |task: &mut Option<tokio::task::JoinHandle<()>>,
-                                active: &Arc<AtomicBool>,
-                                stream: &mut DeviceStream| {
-        if let Some(old) = task.take() {
-            old.abort();
-        }
-        if let Some(audio_stream) = stream.audio.take() {
-            active.store(true, Ordering::SeqCst);
-            *task = Some(spawn_phone_audio_task(audio_stream, phone_pcm_tx.clone()));
-        } else {
-            active.store(false, Ordering::SeqCst);
-        }
-    };
+    let mut phone_audio_task: Option<AbortOnDrop> = None;
+    let reattach_phone_audio =
+        |task: &mut Option<AbortOnDrop>, active: &Arc<AtomicBool>, stream: &mut DeviceStream| {
+            *task = None;
+            if let Some(audio_stream) = stream.audio.take() {
+                active.store(true, Ordering::SeqCst);
+                *task = Some(AbortOnDrop(spawn_phone_audio_task(
+                    audio_stream,
+                    phone_pcm_tx.clone(),
+                )));
+            } else {
+                active.store(false, Ordering::SeqCst);
+            }
+        };
     reattach_phone_audio(&mut phone_audio_task, &phone_audio_active, stream);
     let mut current_phase = SessionPhase::Connecting;
     let mut last_telemetry_at = Instant::now();
@@ -2048,7 +2072,7 @@ async fn run_session_supervisor(
         let video_track = Arc::clone(&peer.video_track);
         let pc_for_video = Arc::clone(&peer.pc);
         let sv = Arc::clone(shared_video);
-        let video_task = tokio::spawn(async move {
+        let video_task = AbortOnDrop(tokio::spawn(async move {
             let mut last_sent_seq = 0u64;
             let mut last_force = 0u64;
             loop {
@@ -2090,38 +2114,42 @@ async fn run_session_supervisor(
                 }
                 let _ = tokio::time::timeout(Duration::from_millis(200), notified).await;
             }
-        });
+        }));
 
         let want_voice = opts.voice || voice_rx.as_ref().is_some_and(|rx| *rx.borrow());
         match opts.mic {
             MicSource::Computer => {
-                if want_voice && _mic.is_none() {
-                    match MicrophoneCapture::start_pcm(mic_pcm_tx.clone()) {
-                        Ok(mic) => {
-                            println!(
-                                "Voice input active (mic=computer). Speak to control your phone (Ctrl+C to stop)."
-                            );
-                            voice_active.store(true, Ordering::SeqCst);
-                            _mic = Some(mic);
-                        }
-                        Err(e) => {
-                            tracing::warn!("{e}");
-                            eprintln!("Warning: {e}");
-                            if opts.voice
-                                && opts.text.is_none()
-                                && !opts.interactive_stdin
-                                && !opts.phone_audio
-                                && instruction_rx.is_none()
-                                && voice_rx.is_none()
-                            {
-                                close_peer_bounded(&peer.pc).await;
-                                video_task.abort();
-                                return Err(e);
-                            }
+                let was_open = mic.is_open();
+                match sync_computer_mic(
+                    &mut mic,
+                    want_voice,
+                    || MicrophoneCapture::start_pcm(mic_pcm_tx.clone()),
+                    &mic_pcm_rx,
+                    &voice_active,
+                )
+                .await
+                {
+                    Ok(true) if !was_open => {
+                        println!(
+                            "Voice input active (mic=computer). Speak to control your phone (Ctrl+C to stop)."
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!("{e}");
+                        eprintln!("Warning: {e}");
+                        if opts.voice
+                            && opts.text.is_none()
+                            && !opts.interactive_stdin
+                            && !opts.phone_audio
+                            && instruction_rx.is_none()
+                            && voice_rx.is_none()
+                        {
+                            close_peer_bounded(&peer.pc).await;
+                            video_task.abort();
+                            return Err(e);
                         }
                     }
-                } else if !want_voice {
-                    voice_active.store(false, Ordering::SeqCst);
                 }
                 if opts.phone_audio && phone_audio_active.load(Ordering::SeqCst) {
                     println!("Phone audio capture active (48kHz Opus -> WebRTC uplink).");
@@ -2162,7 +2190,7 @@ async fn run_session_supervisor(
         let phone_audio_for_task = Arc::clone(&phone_audio_active);
         let mic_source = opts.mic;
         let voice_mutable = voice_rx.is_some();
-        let audio_task = tokio::spawn(async move {
+        let audio_task = AbortOnDrop(tokio::spawn(async move {
             let mut encoder = match OpusVoipEncoder::new() {
                 Ok(e) => Some(e),
                 Err(e) => {
@@ -2235,7 +2263,7 @@ async fn run_session_supervisor(
                     AudioInput::Tick => {}
                 }
             }
-        });
+        }));
 
         let stdin_task = if opts.interactive_stdin && !opts.once && std::io::stdin().is_terminal() {
             println!("Type instructions and press Enter (Ctrl+C to stop).");
@@ -2279,10 +2307,13 @@ async fn run_session_supervisor(
         let mut send_session_close = false;
         let mut reconnect_session = false;
         let mut codec_rebuild = false;
+        let mut bridge_error: Option<anyhow::Error> = None;
         let mut inbox = motion::Inbox::new(dc_msg_rx, shared_video.motion.subscribe());
         let mut session_established = false;
         let mut initial_ice_failure = false;
 
+        // Bridge errors break out to the shared teardown below (instead of returning early
+        // with `?`) so tasks, the microphone, and the peer are always released.
         'bridge: loop {
             tokio::select! {
                 signal = shutdown.wait() => {
@@ -2312,28 +2343,29 @@ async fn run_session_supervisor(
                     let want = voice_rx.as_mut().is_some_and(|rx| *rx.borrow_and_update());
                     match opts.mic {
                         MicSource::Computer => {
-                            if want && _mic.is_none() {
-                                match MicrophoneCapture::start_pcm(mic_pcm_tx.clone()) {
-                                    Ok(mic) => {
-                                        voice_active.store(true, Ordering::SeqCst);
-                                        _mic = Some(mic);
-                                        tracing::info!("voice input enabled (mic=computer)");
-                                    }
-                                    Err(e) => tracing::warn!("failed to enable voice input: {e}"),
+                            let was_open = mic.is_open();
+                            match sync_computer_mic(
+                                &mut mic,
+                                want,
+                                || MicrophoneCapture::start_pcm(mic_pcm_tx.clone()),
+                                &mic_pcm_rx,
+                                &voice_active,
+                            )
+                            .await
+                            {
+                                Ok(true) if !was_open => {
+                                    tracing::info!("voice input enabled (mic=computer)");
                                 }
-                            } else if !want && _mic.is_some() {
-                                _mic = None;
-                                voice_active.store(false, Ordering::SeqCst);
-                                let mut drained = mic_pcm_rx.lock().await;
-                                while drained.try_recv().is_ok() {}
-                                tracing::info!("voice input muted (mic=computer)");
+                                Ok(false) if was_open => {
+                                    tracing::info!("voice input muted (mic=computer)");
+                                }
+                                Ok(_) => {}
+                                Err(e) => tracing::warn!("failed to enable voice input: {e}"),
                             }
                         }
                         MicSource::Phone => {
                             if want && phone_audio_active.load(Ordering::SeqCst) {
-                                let mut drained = phone_pcm_rx.lock().await;
-                                while drained.try_recv().is_ok() {}
-                                drop(drained);
+                                drain_pcm_queue(&phone_pcm_rx).await;
                                 voice_active.store(true, Ordering::SeqCst);
                                 tracing::info!(
                                     "voice input enabled (mic=phone, audio_source={})",
@@ -2346,8 +2378,7 @@ async fn run_session_supervisor(
                                     );
                                 }
                                 voice_active.store(false, Ordering::SeqCst);
-                                let mut drained = phone_pcm_rx.lock().await;
-                                while drained.try_recv().is_ok() {}
+                                drain_pcm_queue(&phone_pcm_rx).await;
                                 tracing::info!("voice input muted (mic=phone)");
                             }
                         }
@@ -2363,7 +2394,10 @@ async fn run_session_supervisor(
                         Some(text) => {
                             let enriched = enrich_instruction(opts, geometry, physical_size, &text).await;
                             let payload = build_input_text_append(&enriched).to_string();
-                            peer.data_channel.send_text(payload).await?;
+                            if let Err(e) = peer.data_channel.send_text(payload).await {
+                                bridge_error = Some(e.into());
+                                break 'bridge;
+                            }
                             set_phase(SessionPhase::Controlling, &mut current_phase);
                             println!("Sent instruction: {text}");
                         }
@@ -2393,7 +2427,14 @@ async fn run_session_supervisor(
                     break 'bridge;
                 }
                 incoming = inbox.next() => {
-                    let Some((event, mut resume)) = incoming? else {
+                    let incoming = match incoming {
+                        Ok(v) => v,
+                        Err(e) => {
+                            bridge_error = Some(e.into());
+                            break 'bridge;
+                        }
+                    };
+                    let Some((event, mut resume)) = incoming else {
                         reconnect_session = true;
                         break 'bridge;
                     };
@@ -2413,7 +2454,10 @@ async fn run_session_supervisor(
                                 if let Some(prompt) = &opts.text {
                                     let enriched = enrich_instruction(opts, geometry, physical_size, prompt).await;
                                     let payload = build_input_text_append(&enriched).to_string();
-                                    peer.data_channel.send_text(payload).await?;
+                                    if let Err(e) = peer.data_channel.send_text(payload).await {
+                                        bridge_error = Some(e.into());
+                                        break 'bridge;
+                                    }
                                     initial_prompt_sent = true;
                                     set_phase(SessionPhase::Controlling, &mut current_phase);
                                     println!("Sent instruction: {prompt}");
@@ -2613,7 +2657,10 @@ async fn run_session_supervisor(
                             if !results.is_empty() {
                                 let held_modifiers = executor.lock().await.held_modifiers();
                                 let ack = build_command_results(results, &held_modifiers).to_string();
-                                peer.data_channel.send_text(ack).await?;
+                                if let Err(e) = peer.data_channel.send_text(ack).await {
+                                    bridge_error = Some(e.into());
+                                    break 'bridge;
+                                }
                             }
                             shared_video.force_seq.fetch_add(1, Ordering::SeqCst);
                             shared_video.notify.notify_waiters();
@@ -2876,12 +2923,20 @@ async fn run_session_supervisor(
         if let Some(t) = stdin_task {
             t.abort();
         }
+        // Release the OS microphone before any bounded close/reconnect/preview-retry wait so
+        // the input device is never held while no bridge loop is consuming frames.
+        voice_active.store(false, Ordering::SeqCst);
+        mic.release();
+        drain_pcm_queue(&mic_pcm_rx).await;
         executor.lock().await.release_all_modifiers();
         if exit_all {
             flush_data_channel_on_exit(&peer.data_channel, send_session_close).await;
         }
         close_peer_bounded(&peer.pc).await;
 
+        if let Some(err) = bridge_error {
+            return Err(err);
+        }
         if exit_all {
             break 'session;
         }
@@ -2921,9 +2976,7 @@ async fn run_session_supervisor(
         }
     }
 
-    if let Some(t) = phone_audio_task {
-        t.abort();
-    }
+    drop(phone_audio_task);
     let final_frames = shared_video.feed.lock().await.frame_count;
     let snap = geometry.load();
     Ok(SessionSummary {
@@ -3086,6 +3139,105 @@ mod tests {
             next_audio_input(&rx, &rx, false, &mut tick).await,
             AudioInput::Tick
         ));
+    }
+
+    #[tokio::test]
+    async fn computer_mic_releases_on_mute_reconnect_and_teardown_without_leaking() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct FakeMic(Arc<AtomicUsize>);
+        impl Drop for FakeMic {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let drops = Arc::new(AtomicUsize::new(0));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = mpsc::unbounded_channel::<Vec<i16>>();
+        let rx = Arc::new(Mutex::new(rx));
+        let (_phone_tx, phone_rx) = mpsc::unbounded_channel::<Vec<i16>>();
+        let phone_rx = Arc::new(Mutex::new(phone_rx));
+        let voice_active = Arc::new(AtomicBool::new(false));
+        let mut mic = MicSlot::new();
+
+        let open = || {
+            let drops = Arc::clone(&drops);
+            let opens = Arc::clone(&opens);
+            move || {
+                opens.fetch_add(1, Ordering::SeqCst);
+                Ok(FakeMic(drops))
+            }
+        };
+
+        assert!(
+            sync_computer_mic(&mut mic, true, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert!(voice_active.load(Ordering::SeqCst));
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+
+        assert!(
+            sync_computer_mic(&mut mic, true, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+
+        // Mirror the real audio uplink task while muting: it parks on `next_audio_input`
+        // holding the receiver lock until the next tick observes `voice_active == false`.
+        let consumer = tokio::spawn({
+            let rx = Arc::clone(&rx);
+            let phone_rx = Arc::clone(&phone_rx);
+            let voice_active = Arc::clone(&voice_active);
+            async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(5));
+                loop {
+                    let enabled = voice_active.load(Ordering::SeqCst);
+                    let _ = next_audio_input(&rx, &phone_rx, enabled, &mut tick).await;
+                }
+            }
+        });
+        tx.send(vec![1]).unwrap();
+        tx.send(vec![2]).unwrap();
+        tokio::task::yield_now().await;
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            sync_computer_mic(&mut mic, false, open(), &rx, &voice_active),
+        )
+        .await
+        .expect("mute must not deadlock on the receiver lock")
+        .unwrap();
+        consumer.abort();
+
+        assert!(!mic.is_open());
+        assert!(!voice_active.load(Ordering::SeqCst));
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert!(rx.lock().await.try_recv().is_err());
+
+        assert!(
+            !sync_computer_mic(&mut mic, false, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert!(
+            sync_computer_mic(&mut mic, true, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        tx.send(vec![3]).unwrap();
+
+        // Bridge teardown (stop, reconnect, preview-only fallback) releases before any wait.
+        voice_active.store(false, Ordering::SeqCst);
+        assert!(mic.release());
+        assert!(!mic.release());
+        drain_pcm_queue(&rx).await;
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert!(rx.lock().await.try_recv().is_err());
     }
 
     #[tokio::test]

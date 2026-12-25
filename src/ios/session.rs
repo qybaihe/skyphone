@@ -15,9 +15,10 @@ use webrtc::rtp_transceiver::rtp_codec::RTPCodecType;
 use crate::adapter::AdapterFrame;
 use crate::auth::{ensure_valid_credentials, DEFAULT_TOKEN_URL};
 use crate::geometry::{GeometrySnapshot, GeometryTracker};
-use crate::media::audio::{MicrophoneCapture, OpusVoipEncoder};
+use crate::media::audio::{MicSlot, MicrophoneCapture, OpusVoipEncoder};
 use crate::media::webrtc::{create_peer_and_offer_with_codec, RtcpStats};
 use crate::scrcpy::VideoCodec;
+use crate::session::AbortOnDrop;
 use crate::skydive::events::{
     build_command_results, build_input_text_append, unix_millis_f64, CommandResult, ServerEvent,
 };
@@ -694,8 +695,13 @@ async fn run_ios_bridge(
         opts.bitrate / 1000,
         opts.fps
     );
-    peer.apply_answer_with_codec(&hs.transport.sdp, VideoCodec::H264)
-        .await?;
+    if let Err(e) = peer
+        .apply_answer_with_codec(&hs.transport.sdp, VideoCodec::H264)
+        .await
+    {
+        let _ = peer.pc.close().await;
+        return Err(e);
+    }
 
     let rtcp_stats = Arc::new(Mutex::new(RtcpStats::default()));
     for sender in peer.pc.get_senders().await {
@@ -716,7 +722,7 @@ async fn run_ios_bridge(
     let video_track = Arc::clone(&peer.video_track);
     let pc_for_video = Arc::clone(&peer.pc);
     let sv = Arc::clone(shared);
-    let video_task = tokio::spawn(async move {
+    let video_task = AbortOnDrop(tokio::spawn(async move {
         let mut last_sent_seq = 0u64;
         let mut last_force = 0u64;
         loop {
@@ -756,26 +762,23 @@ async fn run_ios_bridge(
             }
             let _ = tokio::time::timeout(Duration::from_millis(200), notified).await;
         }
-    });
+    }));
 
     let (mic_pcm_tx, mic_pcm_rx) = mpsc::unbounded_channel::<Vec<i16>>();
     let mic_pcm_rx = Arc::new(Mutex::new(mic_pcm_rx));
     let voice_active = Arc::new(AtomicBool::new(false));
-    let mut _mic = None;
+    let mut mic = MicSlot::new();
     let want_voice = opts.voice || voice_rx.as_ref().is_some_and(|rx| *rx.borrow());
-    if want_voice {
-        match MicrophoneCapture::start_pcm(mic_pcm_tx.clone()) {
-            Ok(mic) => {
-                voice_active.store(true, Ordering::SeqCst);
-                _mic = Some(mic);
-            }
-            Err(e) => tracing::warn!("microphone unavailable for iOS session: {e}"),
-        }
+    match mic.sync(want_voice, || {
+        MicrophoneCapture::start_pcm(mic_pcm_tx.clone())
+    }) {
+        Ok(opened) => voice_active.store(opened, Ordering::SeqCst),
+        Err(e) => tracing::warn!("microphone unavailable for iOS session: {e}"),
     }
     let audio_track = Arc::clone(&peer.audio_track);
     let voice_flag = Arc::clone(&voice_active);
     let mic_rx_for_task = Arc::clone(&mic_pcm_rx);
-    let audio_task = tokio::spawn(async move {
+    let audio_task = AbortOnDrop(tokio::spawn(async move {
         let mut encoder = OpusVoipEncoder::new().ok();
         let mut tick = tokio::time::interval(Duration::from_millis(20));
         loop {
@@ -805,7 +808,7 @@ async fn run_ios_bridge(
                 }
             }
         }
-    });
+    }));
 
     let stdin_task = if opts.interactive_stdin && !opts.once && std::io::stdin().is_terminal() {
         let dc_stdin = Arc::clone(&peer.data_channel);
@@ -840,7 +843,10 @@ async fn run_ios_bridge(
     let mut telemetry_tick = tokio::time::interval(Duration::from_secs(1));
     telemetry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     telemetry_tick.tick().await;
+    let mut bridge_error: Option<anyhow::Error> = None;
 
+    // Bridge errors break out to the teardown below (instead of returning early with `?`)
+    // so audio/video tasks, the microphone, and the peer connection are always released.
     let stop_reason: String = 'bridge: loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {
@@ -883,16 +889,12 @@ async fn run_ios_bridge(
                 }
             } => {
                 let want = voice_rx.as_mut().is_some_and(|rx| *rx.borrow_and_update());
-                if want && _mic.is_none() {
-                    if let Ok(mic) = MicrophoneCapture::start_pcm(mic_pcm_tx.clone()) {
-                        voice_active.store(true, Ordering::SeqCst);
-                        _mic = Some(mic);
+                if let Ok(opened) = mic.sync(want, || MicrophoneCapture::start_pcm(mic_pcm_tx.clone())) {
+                    voice_active.store(opened, Ordering::SeqCst);
+                    if !opened {
+                        let mut drained = mic_pcm_rx.lock().await;
+                        while drained.try_recv().is_ok() {}
                     }
-                } else if !want && _mic.is_some() {
-                    _mic = None;
-                    voice_active.store(false, Ordering::SeqCst);
-                    let mut drained = mic_pcm_rx.lock().await;
-                    while drained.try_recv().is_ok() {}
                 }
             }
             maybe_instruction = async {
@@ -903,9 +905,13 @@ async fn run_ios_bridge(
             } => {
                 match maybe_instruction {
                     Some(text) => {
-                        peer.data_channel
+                        if let Err(e) = peer.data_channel
                             .send_text(build_input_text_append(&text).to_string())
-                            .await?;
+                            .await
+                        {
+                            bridge_error = Some(e.into());
+                            break 'bridge "error".to_owned();
+                        }
                         set_phase(crate::skydive::SessionPhase::Controlling, &mut current_phase);
                     }
                     None => instruction_rx = None,
@@ -933,7 +939,13 @@ async fn run_ios_bridge(
                 let Some(raw) = maybe_msg else {
                     break 'bridge "channel_closed".to_owned();
                 };
-                let event = ServerEvent::parse(&raw)?;
+                let event = match ServerEvent::parse(&raw) {
+                    Ok(event) => event,
+                    Err(e) => {
+                        bridge_error = Some(e.into());
+                        break 'bridge "error".to_owned();
+                    }
+                };
                 match event {
                     ServerEvent::SessionCreated(_) => {
                         set_phase(crate::skydive::SessionPhase::Streaming, &mut current_phase);
@@ -942,9 +954,13 @@ async fn run_ios_bridge(
                         shared.notify.notify_waiters();
                         if !initial_prompt_sent {
                             if let Some(prompt) = &opts.text {
-                                peer.data_channel
+                                if let Err(e) = peer.data_channel
                                     .send_text(build_input_text_append(prompt).to_string())
-                                    .await?;
+                                    .await
+                                {
+                                    bridge_error = Some(e.into());
+                                    break 'bridge "error".to_owned();
+                                }
                                 initial_prompt_sent = true;
                                 set_phase(crate::skydive::SessionPhase::Controlling, &mut current_phase);
                                 println!("Sent instruction: {prompt}");
@@ -1007,9 +1023,13 @@ async fn run_ios_bridge(
                             results.push(entry);
                         }
                         if !results.is_empty() {
-                            peer.data_channel
+                            if let Err(e) = peer.data_channel
                                 .send_text(build_command_results(results, &[]).to_string())
-                                .await?;
+                                .await
+                            {
+                                bridge_error = Some(e.into());
+                                break 'bridge "error".to_owned();
+                            }
                         }
                         shared.force_seq.fetch_add(1, Ordering::SeqCst);
                         shared.notify.notify_waiters();
@@ -1044,7 +1064,17 @@ async fn run_ios_bridge(
     if let Some(t) = stdin_task {
         t.abort();
     }
+    // Release the OS microphone before closing the peer so the input device is freed promptly.
+    voice_active.store(false, Ordering::SeqCst);
+    mic.release();
+    {
+        let mut drained = mic_pcm_rx.lock().await;
+        while drained.try_recv().is_ok() {}
+    }
     let _ = peer.pc.close().await;
+    if let Some(err) = bridge_error {
+        return Err(err);
+    }
     let frames = shared.feed.lock().await.frames;
     Ok(IosSessionSummary {
         base: SessionSummary {

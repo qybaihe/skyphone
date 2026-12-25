@@ -188,6 +188,54 @@ impl MicrophoneCapture {
     }
 }
 
+/// Owns at most one live microphone capture and releases it deterministically.
+///
+/// Every transition goes through [`MicSlot::sync`] or [`MicSlot::release`], and dropping the
+/// slot drops the underlying `cpal::Stream`, so mute, session rebuild, early return, and
+/// unwind paths all stop holding the OS input device. `sync(true, ..)` is idempotent so
+/// reconnects never open a second input stream while one is already live.
+pub struct MicSlot<T = MicrophoneCapture> {
+    capture: Option<T>,
+}
+
+impl<T> MicSlot<T> {
+    pub fn new() -> Self {
+        Self { capture: None }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.capture.is_some()
+    }
+
+    /// Aligns capture state with `want`; returns `Ok(true)` when a capture is live afterwards.
+    /// When `want` is false, any live capture is released before returning.
+    pub fn sync<E>(
+        &mut self,
+        want: bool,
+        open: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<bool, E> {
+        if !want {
+            self.release();
+            return Ok(false);
+        }
+        if self.capture.is_none() {
+            self.capture = Some(open()?);
+        }
+        Ok(true)
+    }
+
+    /// Releases the live capture if any. Idempotent; returns whether a capture was released.
+    pub fn release(&mut self) -> bool {
+        self.capture.take().is_some()
+    }
+}
+
+impl<T> Default for MicSlot<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Decodes scrcpy phone Opus audio (48 kHz stereo) into 20 ms mono PCM frames.
 pub struct PhoneAudioDecoder {
     decoder: opus::Decoder,
@@ -450,5 +498,74 @@ mod tests {
         let n = dec.decode(&pkt, &mut decoded, false).unwrap();
         assert_eq!(n, OPUS_FRAME_SAMPLES);
         assert!(decoded.iter().any(|&s| s.abs() > 1000));
+    }
+}
+
+#[cfg(test)]
+mod mic_slot_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use super::MicSlot;
+
+    struct FakeCapture(Arc<AtomicUsize>);
+
+    impl Drop for FakeCapture {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn opener(
+        drops: &Arc<AtomicUsize>,
+        opens: &Arc<AtomicUsize>,
+    ) -> impl FnOnce() -> Result<FakeCapture, &'static str> {
+        let drops = Arc::clone(drops);
+        let opens = Arc::clone(opens);
+        move || {
+            opens.fetch_add(1, Ordering::SeqCst);
+            Ok(FakeCapture(drops))
+        }
+    }
+
+    #[test]
+    fn sync_opens_once_reuses_across_reconnect_and_releases_on_mute_and_drop() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let mut slot = MicSlot::new();
+        assert!(!slot.is_open());
+
+        assert_eq!(slot.sync(true, opener(&drops, &opens)), Ok(true));
+        assert!(slot.is_open());
+        assert_eq!(slot.sync(true, opener(&drops, &opens)), Ok(true));
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+
+        assert_eq!(slot.sync(false, opener(&drops, &opens)), Ok(false));
+        assert!(!slot.is_open());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+        assert_eq!(slot.sync(false, opener(&drops, &opens)), Ok(false));
+        assert!(!slot.release());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+        assert_eq!(slot.sync(true, opener(&drops, &opens)), Ok(true));
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        drop(slot);
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn failed_open_leaves_slot_closed_and_release_is_idempotent() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let mut slot: MicSlot<FakeCapture> = MicSlot::default();
+        assert_eq!(slot.sync(true, || Err("busy")), Err("busy"));
+        assert!(!slot.is_open());
+
+        assert_eq!(slot.sync(true, opener(&drops, &opens)), Ok(true));
+        assert!(slot.release());
+        assert!(!slot.release());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
 }

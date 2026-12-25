@@ -93,6 +93,22 @@ impl SessionRegistry {
     }
 }
 
+/// Aborts the spawned task when dropped so early returns, errors, and unwinds never leak
+/// background audio/video tasks past the session that owns them.
+pub(crate) struct AbortOnDrop(pub(crate) tokio::task::JoinHandle<()>);
+
+impl AbortOnDrop {
+    pub(crate) fn abort(&self) {
+        self.0.abort();
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +148,33 @@ mod tests {
             assert_eq!(scid_arg(scid), format!("scid={scid:08x}"));
         }
         assert_eq!(sockets.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn abort_on_drop_cancels_spawned_task() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Flag(Arc<AtomicBool>);
+        impl Drop for Flag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Flag(Arc::clone(&cancelled));
+        let guard = AbortOnDrop(tokio::spawn(async move {
+            let _flag = flag;
+            std::future::pending::<()>().await;
+        }));
+        tokio::task::yield_now().await;
+        drop(guard);
+        for _ in 0..50 {
+            if cancelled.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(cancelled.load(Ordering::SeqCst));
     }
 }
