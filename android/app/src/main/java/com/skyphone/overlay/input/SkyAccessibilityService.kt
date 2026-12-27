@@ -2,13 +2,13 @@ package com.skyphone.overlay.input
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.accessibilityservice.InputMethod
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +18,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import androidx.annotation.RequiresApi
 import com.skyphone.overlay.OverlayLog
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,6 +43,32 @@ internal suspend fun completeScrollStroke(
         if (moved == false) return@withContext false
         val lifted = withTimeoutOrNull(600L) { release() }
         moved == true && lifted == true
+    }
+}
+
+// Keep Android 13's accessibility IME types out of the service's method signatures.
+private interface ImeConnection {
+    val options: Int
+    fun commitText(text: String)
+    fun performEditorAction(action: Int)
+    fun deletePrevious()
+    fun performContextMenuAction(id: Int)
+    fun sendKeyEvent(event: KeyEvent)
+}
+
+@RequiresApi(33)
+private object Api33Ime {
+    fun current(service: AccessibilityService): ImeConnection? {
+        val ime = service.inputMethod ?: return null
+        val connection = ime.currentInputConnection ?: return null
+        return object : ImeConnection {
+            override val options get() = ime.currentInputEditorInfo?.imeOptions ?: 0
+            override fun commitText(text: String) { connection.commitText(text, 1, null) }
+            override fun performEditorAction(action: Int) { connection.performEditorAction(action) }
+            override fun deletePrevious() { connection.deleteSurroundingText(1, 0) }
+            override fun performContextMenuAction(id: Int) { connection.performContextMenuAction(id) }
+            override fun sendKeyEvent(event: KeyEvent) { connection.sendKeyEvent(event) }
+        }
     }
 }
 
@@ -277,12 +304,16 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
     override suspend fun globalRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
     override suspend fun globalNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
 
+    // On Android 11–12 use the same node actions as when no IME is connected.
+    private fun currentIme(): ImeConnection? =
+        if (Build.VERSION.SDK_INT >= 33) runCatching { Api33Ime.current(this) }.getOrNull() else null
+
     override suspend fun typeText(text: String): String {
         if (text.isEmpty()) return InputStatus.EMPTY
         runCatching {
-            val ic = inputMethod?.currentInputConnection
+            val ic = currentIme()
             if (ic != null) {
-                ic.commitText(text, 1, null)
+                ic.commitText(text)
                 lastTextTarget = null
                 return InputStatus.IME_COMMIT_TEXT
             }
@@ -315,9 +346,8 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
     }
 
     override suspend fun pressEnter(): String {
-        val im = runCatching { inputMethod }.getOrNull()
-        val ic = runCatching { im?.currentInputConnection }.getOrNull()
-        val options = runCatching { im?.currentInputEditorInfo?.imeOptions ?: 0 }.getOrDefault(0)
+        val ic = currentIme()
+        val options = runCatching { ic?.options ?: 0 }.getOrDefault(0)
         return dispatchEnter(
             hasImeConnection = ic != null,
             imeAction = options and EditorInfo.IME_MASK_ACTION,
@@ -335,12 +365,12 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
     }
 
     override suspend fun pressKeyCode(keyCode: Int): Boolean =
-        sendImeKey(inputMethod?.currentInputConnection, keyCode)
+        sendImeKey(currentIme(), keyCode)
 
     override suspend fun backspace(): String {
-        val ic = inputMethod?.currentInputConnection
+        val ic = currentIme()
         if (ic != null) {
-            if (runCatching { ic.deleteSurroundingText(1, 0); true }.getOrDefault(false)) {
+            if (runCatching { ic.deletePrevious(); true }.getOrDefault(false)) {
                 return InputStatus.IME_DELETE
             }
             if (sendImeKey(ic, KeyEvent.KEYCODE_DEL)) return InputStatus.IME_KEYEVENT
@@ -354,7 +384,7 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
     }
 
     override suspend fun performHotkey(chord: String): String {
-        val ic = runCatching { inputMethod?.currentInputConnection }.getOrNull()
+        val ic = currentIme()
         val root = rootInActiveWindow
         val target = root?.let(::resolveKeyTarget)
         try {
@@ -406,7 +436,7 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         }
     }
 
-    private fun sendImeKey(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int): Boolean {
+    private fun sendImeKey(ic: ImeConnection?, keyCode: Int): Boolean {
         if (ic == null) return false
         return runCatching {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
@@ -415,7 +445,7 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         }.getOrDefault(false)
     }
 
-    private fun sendImeKeyWithMeta(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int, meta: Int): Boolean {
+    private fun sendImeKeyWithMeta(ic: ImeConnection?, keyCode: Int, meta: Int): Boolean {
         if (ic == null) return false
         return runCatching {
             val now = SystemClock.uptimeMillis()

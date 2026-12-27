@@ -21,6 +21,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
+import androidx.core.content.IntentCompat
 import com.skyphone.overlay.marks.MarkWindow
 import com.skyphone.overlay.MainActivity
 import com.skyphone.overlay.OverlayLog
@@ -183,7 +184,7 @@ class OverlayService : Service() {
                 permissions = intent.getLongExtra("permissions", 0)
                 startupJob = scope.launch {
                     try {
-                        val data = requireNotNull(intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java))
+                        val data = requireNotNull(IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java))
                         val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                         require(code == Activity.RESULT_OK)
                         startForeground(NOTIF_ID, buildNotification("连接中"),
@@ -734,8 +735,10 @@ class OverlayService : Service() {
             .setColor(Color.BLACK)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                }
                 if (Build.VERSION.SDK_INT >= 36 &&
                     getSystemService(NotificationManager::class.java).canPostPromotedNotifications()) {
                     setShortCriticalText(text)

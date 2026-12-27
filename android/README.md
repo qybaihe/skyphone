@@ -5,6 +5,7 @@
 
 ## 构建要求
 
+- 从当前源码构建的 APK 支持 Android 11（API 30）及以上，编译和目标版本仍为 API 36。已发布的 v0.3.2 APK 仍需 Android 13 及以上。
 - JDK 21（例如 `export JAVA_HOME=/opt/homebrew/opt/openjdk@21`）
 - Android SDK：`platform-tools`、`platforms;android-36`、`build-tools;36.0.0`
   （`export ANDROID_HOME=~/Library/Android/sdk`）
@@ -15,6 +16,13 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug
 # 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
+
+## Android 11 和 12
+
+- 通过系统的返回键或返回手势导航。通知开关由系统设置管理。录屏仍须每次授权，悬浮窗可选。
+- 文字输入使用无障碍节点操作。部分输入框可能只支持替换整段文字，粘贴回退可能覆盖剪贴板。需要无障碍输入法连接的独立按键及撤销、重做快捷键可能不可用。
+- 控制条占用独立的小悬浮窗，标注层保持不可触摸。可在首页或通知中结束共享。Android 11 的耳机路由由系统处理。
+- 开启无障碍后，可在「设置 → 诊断与测试」中离线测试中文输入。普通模式无需 Root 或 LSPosed。
 
 ## 使用
 

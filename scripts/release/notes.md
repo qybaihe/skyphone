@@ -22,7 +22,7 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 
 ## {apk}
 
-**Android 13 or newer** · Install the signed APK directly on your phone. Runs standalone — no computer, USB, ADB or desktop client is needed.
+**Android 11 or newer** · Install the signed APK directly on your phone. Runs standalone — no computer, USB, ADB or desktop client is needed.
 
 Android signing certificate SHA-256: `{cert}`
 
@@ -41,7 +41,7 @@ Allow installation from your browser or file manager if prompted. Enable the Sky
 
 The release app (`com.skyphone.overlay`) installs alongside the debug preview (`.debug`) with separate data and permissions. Disable the preview service before enabling the release service.
 
-**安卓 13 及以上** · 在手机上直接安装已签名的 APK，独立运行，无需电脑、USB、ADB 或桌面客户端。
+**安卓 11 及以上** · 在手机上直接安装已签名的 APK，独立运行，无需电脑、USB、ADB 或桌面客户端。
 
 安卓签名证书 SHA-256：`{cert}`
 

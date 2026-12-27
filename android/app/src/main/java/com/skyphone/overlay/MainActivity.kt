@@ -94,7 +94,9 @@ class MainActivity : Activity() {
             replay = it.getBoolean("replay")
             accountFromHome = it.getBoolean("accountFromHome")
         }
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        }
         refreshAccount()
         show(page)
         if (savedInstanceState == null) handle(intent)
@@ -285,6 +287,9 @@ class MainActivity : Activity() {
         scope.cancel()
         super.onDestroy()
     }
+
+    @Deprecated("Used by Android 11 and 12")
+    override fun onBackPressed() = back()
 
     fun back() {
         when (page) {
@@ -560,7 +565,7 @@ class MainActivity : Activity() {
                 }.setNegativeButton("稍后", null).show()
             Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED -> OverlayService.instance?.stopSession("user_stop")
             Step.READY, Step.CANCELLED, Step.RETRY -> {
-                if (!prefs.getBoolean("asked_notify", false) &&
+                if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked_notify", false) &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     prefs.edit().putBoolean("asked_notify", true).apply()
                     prompt(Step.READY)

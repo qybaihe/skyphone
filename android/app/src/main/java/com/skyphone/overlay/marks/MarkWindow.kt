@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import android.os.Build
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
@@ -15,7 +16,7 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.function.Consumer
 
-/** One window for annotations and optional phone session controls. Main thread only. */
+/** Annotations and optional phone session controls. Main thread only. */
 internal class MarkWindow private constructor(private val app: Context, stop: (() -> Unit)?) : AutoCloseable {
     companion object {
         const val REPLY_TRANSPARENCY = BoardMetrics.REPLY_TRANSPARENCY
@@ -34,14 +35,17 @@ internal class MarkWindow private constructor(private val app: Context, stop: ((
     val controls = stop?.let { SessionOverlay(ctx, it, ::activateControls) }
     val annotationsEnabled get() = prefs.getBoolean("marks_text", true) || prefs.getBoolean("marks_shapes", true)
     private val board = Board(ctx)
-    private val root = controls ?: board
+    // Before Android 13 we cannot restrict the touch region of a full-screen window.
+    // Keep annotations non-touchable and give just the controls a snug, separate window.
+    private val combined = controls != null && Build.VERSION.SDK_INT >= 33
+    private val root = if (combined) requireNotNull(controls) else board
     private val stream = MarkStream()
     private lateinit var params: LayoutParams
     private var controlsActivated = false
 
     init {
         if (controls != null) {
-            controls.addView(board, 0)
+            if (combined) controls.addView(board, 0)
             board.captions = Consumer(controls::setCaption)
             redraw()
         }
@@ -56,15 +60,34 @@ internal class MarkWindow private constructor(private val app: Context, stop: ((
             // alpha exceeds maximumObscuringOpacityForTouch. Pure annotation windows stay pass-through
             // and keep that cap; the session window starts transparent + NOT_TOUCHABLE, then becomes
             // fully opaque once its touchable region is restricted to the control panel.
-            alpha = BoardMetrics.windowAlpha(controls != null, false,
-                ctx.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch)
-            title = if (controls == null) "Skyphone Marks" else "Skyphone"
+            val maxOpacity = if (Build.VERSION.SDK_INT >= 31) {
+                ctx.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
+            } else 1f
+            alpha = BoardMetrics.windowAlpha(combined, false, maxOpacity)
+            title = if (combined) "Skyphone" else "Skyphone Marks"
         }
         wm.addView(root, params)
+        if (controls != null && !combined) {
+            val panel = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                LayoutParams.TYPE_APPLICATION_OVERLAY, params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv(),
+                PixelFormat.TRANSLUCENT).apply {
+                // OverlayGeometry already resolves RTL and returns physical screen coordinates.
+                gravity = Gravity.TOP or Gravity.LEFT
+                setFitInsetsTypes(0)
+                layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                title = "Skyphone"
+            }
+            try {
+                wm.addView(controls, panel)
+            } catch (e: RuntimeException) {
+                wm.removeViewImmediate(root)
+                throw e
+            }
+        }
     }
 
     private fun activateControls() {
-        if (controls == null || controlsActivated || !root.isAttachedToWindow) return
+        if (!combined || controlsActivated || !root.isAttachedToWindow) return
         params.flags = params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         params.alpha = BoardMetrics.windowAlpha(true, true, 1f)
         runCatching { wm.updateViewLayout(root, params) }.onSuccess { controlsActivated = true }
@@ -100,6 +123,9 @@ internal class MarkWindow private constructor(private val app: Context, stop: ((
         if (current !== this) return
         active = null
         clear()
+        if (!combined && controls != null && controls.parent != null) {
+            runCatching { wm.removeViewImmediate(controls) }
+        }
         if (root.parent != null) runCatching { wm.removeViewImmediate(root) }
     }
 }

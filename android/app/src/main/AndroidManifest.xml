@@ -33,6 +33,7 @@
         android:description="@string/lsposed_module_description"
         android:theme="@style/Theme.SkyphoneOverlay"
         android:allowBackup="false"
+        android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true"
         tools:targetApi="36">

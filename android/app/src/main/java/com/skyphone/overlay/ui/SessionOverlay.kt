@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Region
+import android.os.Build
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.view.Gravity
@@ -13,6 +14,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.Chronometer
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -21,7 +23,7 @@ import androidx.core.view.isVisible
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The interactive part of the shared annotation window. */
+/** Session controls share the annotation window on Android 13+ and use a separate window on 11–12. */
 internal class SessionOverlay(
     context: Context,
     stop: () -> Unit,
@@ -32,6 +34,8 @@ internal class SessionOverlay(
     }
 
     private val screenBounds = Rect()
+    private val screenLocation = IntArray(2)
+    private val separateWindow = if (Build.VERSION.SDK_INT < 33) context.getSystemService(WindowManager::class.java) else null
     private val touchRegion = Region()
     private val touchTracker = TouchRegionTracker()
     private var lastSafeInsets: SafeInsets? = null
@@ -207,16 +211,18 @@ internal class SessionOverlay(
     }
 
     private fun currentInsets(): SafeInsets? {
-        val bars = rootWindowInsets?.getInsetsIgnoringVisibility(
+        val windowInsets = separateWindow?.currentWindowMetrics?.windowInsets ?: rootWindowInsets
+        val bars = windowInsets?.getInsetsIgnoringVisibility(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) ?: return null
         return SafeInsets(bars.left, bars.top, bars.right, bars.bottom)
     }
 
     private fun position(x: Int, y: Int) {
         if (width <= 0 || height <= 0 || panel.width <= 0 || panel.height <= 0) return
+        val displayBounds = separateWindow?.currentWindowMetrics?.bounds
         val placement = OverlayGeometry.place(
-            windowWidth = width,
-            windowHeight = height,
+            windowWidth = displayBounds?.width() ?: width,
+            windowHeight = displayBounds?.height() ?: height,
             panelWidth = panel.width,
             panelHeight = panel.height,
             insets = currentInsets(),
@@ -226,6 +232,15 @@ internal class SessionOverlay(
         )
         endOffset = placement.endOffset
         topOffset = placement.topOffset
+        if (Build.VERSION.SDK_INT < 33) {
+            val params = layoutParams as? WindowManager.LayoutParams ?: return
+            if (isAttachedToWindow && (params.x != placement.left || params.y != placement.top)) {
+                params.x = placement.left
+                params.y = placement.top
+                separateWindow?.updateViewLayout(this, params)
+            }
+            return
+        }
         panel.x = placement.left.toFloat()
         panel.y = placement.top.toFloat()
         val surface = rootSurfaceControl ?: return
@@ -237,7 +252,14 @@ internal class SessionOverlay(
         }
     }
 
-    fun bounds(): Rect? = if (panel.isShown && panel.getGlobalVisibleRect(screenBounds)) screenBounds else null
+    fun bounds(): Rect? {
+        if (!panel.isShown || !panel.getGlobalVisibleRect(screenBounds)) return null
+        if (separateWindow != null) {
+            getLocationOnScreen(screenLocation)
+            screenBounds.offset(screenLocation[0], screenLocation[1])
+        }
+        return screenBounds
+    }
 
     override fun onDetachedFromWindow() {
         timer.stop()

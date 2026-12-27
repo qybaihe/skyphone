@@ -2,8 +2,21 @@ package com.skyphone.overlay.service
 
 import android.content.Context
 import android.media.*
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+
+/** The legacy speaker switch overrides system routing, including plugged-in headsets. */
+internal fun useLegacySpeaker(outputs: Iterable<Int>): Boolean =
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER in outputs && outputs.none {
+        when (it) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_HEARING_AID -> true
+            else -> false
+        }
+    }
 
 /** Platform audio operations owned by [VoiceAudioSession], abstracted so teardown is unit-testable. */
 internal interface VoiceAudioOps {
@@ -77,6 +90,7 @@ class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioD
         .setOnAudioFocusChangeListener({ if (session.active && it < 0) interrupted() }, handler)
         .build()
     private val session: VoiceAudioSession = VoiceAudioSession(object : VoiceAudioOps {
+        private var previousSpeaker: Boolean? = null
         override fun isMicrophoneMuted(): Boolean = manager.isMicrophoneMute
         override fun requestFocus(): Boolean =
             manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -84,6 +98,7 @@ class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioD
             manager.abandonAudioFocusRequest(focus)
         }
         override fun setModeInCommunication() {
+            if (Build.VERSION.SDK_INT < 31) previousSpeaker = manager.isSpeakerphoneOn
             manager.mode = AudioManager.MODE_IN_COMMUNICATION
         }
         override fun setModeNormal() {
@@ -99,7 +114,12 @@ class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioD
             selectPreferredDevice()
         }
         override fun clearCommunicationDevice() {
-            manager.clearCommunicationDevice()
+            if (Build.VERSION.SDK_INT >= 31) {
+                manager.clearCommunicationDevice()
+            } else {
+                previousSpeaker?.let { manager.isSpeakerphoneOn = it }
+                previousSpeaker = null
+            }
         }
     })
 
@@ -116,6 +136,13 @@ class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioD
     }
 
     private fun selectPreferredDevice() {
+        if (Build.VERSION.SDK_INT < 31) {
+            // On Android 11 leave headset routing to the OS. Don't force speaker over a headset.
+            val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+            val speaker = useLegacySpeaker(outputs)
+            if (manager.isSpeakerphoneOn != speaker) manager.isSpeakerphoneOn = speaker
+            return
+        }
         val devices = manager.availableCommunicationDevices
         val preferred = devices.firstOrNull { it.type in setOf(AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_WIRED_HEADSET,
