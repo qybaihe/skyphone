@@ -94,16 +94,21 @@ class SkydiveRtcClient(
     @Volatile private var firstSample = true
     private val meter = TurnMeter { line -> scope.launch { OverlayLog.i(line) } }
     @Volatile private var muted = false
+    private var playbackPaused = false
 
     private var releaseMic: Job? = null
 
     // All track changes and disposal run on the service's main thread.
-    fun setMuted(value: Boolean, stopping: Boolean = false) {
+    fun setMuted(value: Boolean, stopping: Boolean = false, pausePlayback: Boolean = false) {
         releaseMic?.cancel()
         releaseMic = null
         muted = value
         meter.setMuted(value)
         audioDeviceModule?.setMicrophoneMute(value)
+        if (!stopping) {
+            playbackPaused = pausePlayback
+            duck(false)
+        }
         if (value && !stopping) {
             // ADM already zeroes PCM. Abrupt RTP suspension can leave the receiver's
             // jitter buffer holding the last syllable until the next unmute.
@@ -117,7 +122,8 @@ class SkydiveRtcClient(
     }
 
     fun duck(value: Boolean) {
-        audioDeviceModule?.setSpeakerMute(value)
+        // Speaking callbacks and peer replacements must not override a focus pause.
+        audioDeviceModule?.setSpeakerMute(playbackPaused || value)
     }
 
     fun firstAction() = meter.response(SystemClock.elapsedRealtime(), false)

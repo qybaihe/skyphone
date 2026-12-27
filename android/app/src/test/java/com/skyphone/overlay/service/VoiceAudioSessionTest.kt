@@ -1,5 +1,6 @@
 package com.skyphone.overlay.service
 
+import android.media.AudioManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -142,5 +143,76 @@ class VoiceAudioSessionTest {
         ops.failOn += "route"
         session.route()
         assertEquals(listOf("route"), ops.calls)
+    }
+
+    @Test fun transientLossAndDuckingPauseOnlyVoiceUntilGain() {
+        for (loss in listOf(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)) {
+            val ops = FakeOps()
+            var changes = 0
+            val session = VoiceAudioSession(ops) { changes++ }
+            session.start()
+            ops.calls.clear()
+
+            session.onFocusChange(loss)
+            session.onFocusChange(loss)
+            assertTrue(session.active)
+            assertTrue(session.paused)
+            assertEquals(1, changes)
+            session.onFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(session.paused)
+            assertEquals(2, changes)
+            assertTrue(ops.calls.isEmpty())
+        }
+    }
+
+    @Test fun permanentLossRequiresSuccessfulManualResumeEvenAfterTransientLoss() {
+        val ops = FakeOps()
+        var changes = 0
+        val session = VoiceAudioSession(ops) { changes++ }
+        session.start()
+        session.onFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        session.onFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        session.onFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(session.active)
+        assertTrue(session.paused)
+        ops.focusGranted = false
+        assertFalse(session.resume())
+        ops.focusGranted = true
+        ops.muted = true
+        assertFalse(session.resume())
+        assertTrue(session.paused)
+        assertEquals(1, changes)
+
+        ops.muted = false
+        assertTrue(session.resume())
+        assertFalse(session.paused)
+        assertEquals(2, changes)
+        session.close()
+        assertEquals(1, ops.calls.count { it == "abandonFocus" })
+    }
+
+    @Test fun closingWhilePausedIgnoresLateGainAndResume() {
+        val ops = FakeOps()
+        var changes = 0
+        val session = VoiceAudioSession(ops) { changes++ }
+        session.start()
+        session.onFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        session.close()
+        ops.calls.clear()
+        session.onFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(session.resume())
+        assertFalse(session.active)
+        assertEquals(1, changes)
+        assertTrue(ops.calls.isEmpty())
+    }
+
+    @Test fun ordinaryPlaybackAndOurOwnCommunicationRouteAreNotPhoneCalls() {
+        assertFalse(isCallMode(AudioManager.MODE_NORMAL))
+        assertFalse(isCallMode(AudioManager.MODE_IN_COMMUNICATION))
+        assertTrue(isCallMode(AudioManager.MODE_RINGTONE))
+        assertTrue(isCallMode(AudioManager.MODE_IN_CALL))
+        assertTrue(isCallMode(AudioManager.MODE_CALL_SCREENING))
+        assertTrue(isCallMode(AudioManager.MODE_CALL_REDIRECT))
+        assertTrue(isCallMode(AudioManager.MODE_COMMUNICATION_REDIRECT))
     }
 }

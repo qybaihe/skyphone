@@ -4,6 +4,14 @@ import android.content.Context
 import android.media.*
 import android.os.Handler
 import android.os.Looper
+import com.skyphone.overlay.OverlayLog
+
+// MODE_IN_COMMUNICATION is also our own WebRTC route, so it cannot identify a call.
+internal fun isCallMode(mode: Int) = when (mode) {
+    AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_CALL_SCREENING,
+    AudioManager.MODE_CALL_REDIRECT, AudioManager.MODE_COMMUNICATION_REDIRECT -> true
+    else -> false
+}
 
 /** Platform audio operations owned by [VoiceAudioSession], abstracted so teardown is unit-testable. */
 internal interface VoiceAudioOps {
@@ -23,17 +31,19 @@ internal interface VoiceAudioOps {
  * Every exit path (normal close, partial start failure, repeated close) releases everything
  * that was acquired, and a failing teardown step never skips the remaining ones.
  */
-internal class VoiceAudioSession(private val ops: VoiceAudioOps) {
+internal class VoiceAudioSession(private val ops: VoiceAudioOps, private val onPauseChanged: () -> Unit = {}) {
     var active = false
         private set
-    private var focusHeld = false
+    private var focusRequested = false
+    private var focusLoss = AudioManager.AUDIOFOCUS_NONE
+    val paused get() = focusLoss != AudioManager.AUDIOFOCUS_NONE
     private var callbackRegistered = false
 
     fun start() {
         if (active) return
         check(!ops.isMicrophoneMuted()) { "microphone is muted by the system" }
-        focusHeld = ops.requestFocus()
-        check(focusHeld) { "audio focus request was not granted" }
+        focusRequested = ops.requestFocus()
+        check(focusRequested) { "audio focus request was not granted" }
         active = true
         try {
             ops.setModeInCommunication()
@@ -50,31 +60,56 @@ internal class VoiceAudioSession(private val ops: VoiceAudioOps) {
         if (active) runCatching { ops.route() }
     }
 
+    fun onFocusChange(change: Int) {
+        // Permanent loss removes us from Android's focus stack. Only a user action can resume.
+        if (!active || focusLoss == AudioManager.AUDIOFOCUS_LOSS) return
+        val wasPaused = paused
+        focusLoss = when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> change
+            AudioManager.AUDIOFOCUS_GAIN -> AudioManager.AUDIOFOCUS_NONE
+            else -> return
+        }
+        if (paused != wasPaused) onPauseChanged()
+    }
+
+    fun resume(): Boolean {
+        if (!active || !paused || ops.isMicrophoneMuted() || !ops.requestFocus()) return false
+        focusLoss = AudioManager.AUDIOFOCUS_NONE
+        onPauseChanged()
+        return true
+    }
+
     fun close() {
-        if (!active && !focusHeld && !callbackRegistered) return
+        if (!active && !focusRequested && !callbackRegistered) return
         active = false
+        focusLoss = AudioManager.AUDIOFOCUS_NONE
         if (callbackRegistered) {
             callbackRegistered = false
             runCatching { ops.unregisterDeviceCallback() }
         }
         runCatching { ops.clearCommunicationDevice() }
         runCatching { ops.setModeNormal() }
-        if (focusHeld) {
-            focusHeld = false
+        if (focusRequested) {
+            focusRequested = false
             runCatching { ops.abandonFocus() }
         }
     }
 }
 
 /** Own the communication route only for the lifetime of this foreground session. */
-class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioDeviceCallback() {
+class VoiceAudio(context: Context, onPauseChanged: () -> Unit) : AudioDeviceCallback() {
     private val manager = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val focus: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        .setOnAudioFocusChangeListener({ if (session.active && it < 0) interrupted() }, handler)
+        .setWillPauseWhenDucked(true)
+        .setOnAudioFocusChangeListener({ change ->
+            OverlayLog.i("Audio focus change=$change mode=${manager.mode}")
+            session.onFocusChange(change)
+        }, handler)
         .build()
     private val session: VoiceAudioSession = VoiceAudioSession(object : VoiceAudioOps {
         override fun isMicrophoneMuted(): Boolean = manager.isMicrophoneMute
@@ -101,7 +136,11 @@ class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioD
         override fun clearCommunicationDevice() {
             manager.clearCommunicationDevice()
         }
-    })
+    }, onPauseChanged)
+
+    val paused get() = session.paused
+    val inCall get() = isCallMode(manager.mode)
+    fun resume() = session.resume()
 
     fun start() {
         session.start()

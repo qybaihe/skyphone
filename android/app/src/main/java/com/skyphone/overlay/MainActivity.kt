@@ -70,7 +70,7 @@ class MainActivity : Activity() {
     private val inputReady get() = rootMode || SkyAccessibilityService.instance != null
     fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     private fun step() = nextStep(status, account, hasMic(),
-        inputReady, OverlayService.instance?.muted == true, cancelled)
+        inputReady, OverlayService.instance?.muted == true, cancelled, OverlayService.instance?.voicePaused == true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -403,11 +403,16 @@ class MainActivity : Activity() {
             put(label(hint, 15, muted).apply { minimumHeight = dp(28) }, 6)
             if (sessionControls && current != Step.CONNECTING) {
                 // Keep Stop attached so a tap immediately after Mute cannot be lost during layout.
-                fun muteLabel(step: Step) = if (step == Step.MUTED) "恢复麦克风" else "静音"
+                fun muteLabel(step: Step) = when (step) {
+                    Step.VOICE_PAUSED -> "恢复语音"
+                    Step.MUTED -> "恢复麦克风"
+                    else -> "静音"
+                }
                 lateinit var muteButton: TextView
                 muteButton = button(muteLabel(current)) {
                     if (status.active) {
-                        OverlayService.instance?.toggleMute()
+                        if (rendered == Step.VOICE_PAUSED) OverlayService.instance?.resumeVoice()
+                        else OverlayService.instance?.toggleMute()
                         val next = step()
                         heading.text = next.title
                         muteButton.text = muteLabel(next)
@@ -558,7 +563,8 @@ class MainActivity : Activity() {
                     prompt(current)
                     open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }.setNegativeButton("稍后", null).show()
-            Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED -> OverlayService.instance?.stopSession("user_stop")
+            Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED, Step.VOICE_PAUSED ->
+                OverlayService.instance?.stopSession("user_stop")
             Step.READY, Step.CANCELLED, Step.RETRY -> {
                 if (!prefs.getBoolean("asked_notify", false) &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
