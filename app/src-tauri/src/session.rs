@@ -491,6 +491,7 @@ impl AppController {
             video_codec: VideoCodec::H264,
             phone_audio: false,
             phone_mic: signed_in && mic == MicSource::Phone,
+            keep_active: false,
         };
         let mut opts =
             SessionOptions::for_device(adb, device.id.clone(), scrcpy, auth_file, sd_url);
