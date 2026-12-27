@@ -331,7 +331,7 @@ pub fn classify_auth_check(
             "auth",
             CheckStatus::Warn,
             format!(
-                "signed in as {} (plan: {plan_label}); live Skydive control requires an active paid ChatGPT subscription (Plus, Pro, or ProMax)",
+                "signed in as {} (plan: {plan_label}); live Skydive control requires an active paid ChatGPT subscription (Plus, Pro, Pro Lite, or ProMax)",
                 creds.account_id
             ),
         )
@@ -341,7 +341,7 @@ pub fn classify_auth_check(
             "auth",
             CheckStatus::Warn,
             format!(
-                "signed in as {} (plan: unknown); live Skydive control requires an active paid ChatGPT subscription (Plus, Pro, or ProMax)",
+                "signed in as {} (plan: unknown); live Skydive control requires an active paid ChatGPT subscription (Plus, Pro, Pro Lite, or ProMax)",
                 creds.account_id
             ),
         )
@@ -1052,6 +1052,15 @@ mod tests {
             1000,
         );
         assert_eq!(promax.status, CheckStatus::Ok);
+
+        let prolite = classify_auth_check(
+            Ok(sample_creds(Some("prolite"), 5000, false)),
+            false,
+            false,
+            1000,
+        );
+        assert_eq!(prolite.status, CheckStatus::Ok);
+        assert!(!prolite.message.contains("paid ChatGPT subscription"));
 
         let plus = classify_auth_check(
             Ok(sample_creds(Some("plus"), 5000, true)),
