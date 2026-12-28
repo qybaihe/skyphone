@@ -227,7 +227,10 @@ impl UsbTransport {
                 if budget > 0 {
                     let count = n.min(budget);
                     let message = String::from_utf8_lossy(&buf[..count]);
-                    tracing::warn!(target: "skyphone::ios", "USB worker: {:?}", message.trim_end());
+                    let message = message.trim();
+                    if !message.is_empty() {
+                        tracing::warn!(target: "skyphone::ios", "USB worker: {message:?}");
+                    }
                     budget -= count;
                 }
             }
