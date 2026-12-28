@@ -20,7 +20,7 @@ pub const DEFAULT_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 pub const DEFAULT_CALLBACK_PORT: u16 = 1455;
 pub const CALLBACK_PATH: &str = "/auth/callback";
 pub const OAUTH_SCOPE: &str = "openid profile email offline_access";
-pub const PAID_PLAN_NOTICE: &str = "Note: live Skydive control requires an active paid ChatGPT subscription (Plus, Pro, or ProMax); Free accounts are not supported.";
+pub const PAID_PLAN_NOTICE: &str = "Note: live Skydive control requires an active paid ChatGPT subscription (Plus, Pro, Pro Lite, or ProMax); Free accounts are not supported.";
 const REFRESH_SKEW_SECS: i64 = 60;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -64,7 +64,7 @@ pub fn plan_warning(creds: &AuthCredentials) -> Option<String> {
     } else {
         Some(format!(
             "ChatGPT plan '{}' does not include live Skydive control; \
-             an active paid ChatGPT subscription (Plus, Pro, or ProMax) is required.",
+             an active paid ChatGPT subscription (Plus, Pro, Pro Lite, or ProMax) is required.",
             display_plan(creds.plan_type.as_deref())
         ))
     }
@@ -131,6 +131,9 @@ pub fn is_paid_plan(plan_type: Option<&str>) -> bool {
         Some(
             "plus"
                 | "pro"
+                | "prolite"
+                | "pro_lite"
+                | "pro-lite"
                 | "promax"
                 | "pro_max"
                 | "pro-max"
@@ -1537,6 +1540,11 @@ mod tests {
             "Plus",
             " plus ",
             "pro",
+            "prolite",
+            "ProLite",
+            "PROLITE",
+            " pro_lite ",
+            "pro-lite",
             "promax",
             "Pro",
             "ProMax",

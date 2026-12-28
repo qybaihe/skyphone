@@ -23,15 +23,25 @@ internal interface VoiceAudioOps {
  * Every exit path (normal close, partial start failure, repeated close) releases everything
  * that was acquired, and a failing teardown step never skips the remaining ones.
  */
-internal class VoiceAudioSession(private val ops: VoiceAudioOps) {
+internal class VoiceAudioSession(private val ops: VoiceAudioOps, private val coexist: Boolean = false) {
     var active = false
         private set
     private var focusHeld = false
     private var callbackRegistered = false
+    val ownsFocus get() = active && focusHeld
+
+    // The mic may pick up existing media rather than a user interruption.
+    fun shouldDuck(muted: Boolean, speaking: Boolean) = ownsFocus && !muted && speaking
 
     fun start() {
         if (active) return
         check(!ops.isMicrophoneMuted()) { "microphone is muted by the system" }
+        // For optional mixed playback, leave media focus and device selection with Android.
+        // No call route is acquired, so teardown must not reset one owned by another app.
+        if (coexist) {
+            active = true
+            return
+        }
         focusHeld = ops.requestFocus()
         check(focusHeld) { "audio focus request was not granted" }
         active = true
@@ -47,12 +57,13 @@ internal class VoiceAudioSession(private val ops: VoiceAudioOps) {
     }
 
     fun route() {
-        if (active) runCatching { ops.route() }
+        if (ownsFocus) runCatching { ops.route() }
     }
 
     fun close() {
         if (!active && !focusHeld && !callbackRegistered) return
         active = false
+        if (coexist) return
         if (callbackRegistered) {
             callbackRegistered = false
             runCatching { ops.unregisterDeviceCallback() }
@@ -66,15 +77,35 @@ internal class VoiceAudioSession(private val ops: VoiceAudioOps) {
     }
 }
 
-/** Own the communication route only for the lifetime of this foreground session. */
-class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioDeviceCallback() {
+/** The audio policy is fixed for the projection, including peer replacements. */
+class VoiceAudio(
+    context: Context,
+    private val coexist: Boolean = false,
+    private val interrupted: () -> Unit,
+) : AudioDeviceCallback() {
+    companion object {
+        const val MEDIA_COEXIST = "media_coexist"
+
+        // Only the default path sets MODE_IN_COMMUNICATION itself. In mixed mode,
+        // treat communication, telephony and call redirection as external, not media.
+        internal fun callInMixedMode(mode: Int) = when (mode) {
+            AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION,
+            AudioManager.MODE_CALL_SCREENING, AudioManager.MODE_CALL_REDIRECT,
+            AudioManager.MODE_COMMUNICATION_REDIRECT -> true
+            else -> false
+        }
+    }
+
     private val manager = context.getSystemService(AudioManager::class.java)
+    val externalCall get() = coexist && callInMixedMode(manager.mode)
+
+    fun shouldDuck(muted: Boolean, speaking: Boolean) = session.shouldDuck(muted, speaking)
     private val handler = Handler(Looper.getMainLooper())
     private val focus: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        .setOnAudioFocusChangeListener({ if (session.active && it < 0) interrupted() }, handler)
+        .setOnAudioFocusChangeListener({ if (session.ownsFocus && it < 0) interrupted() }, handler)
         .build()
     private val session: VoiceAudioSession = VoiceAudioSession(object : VoiceAudioOps {
         override fun isMicrophoneMuted(): Boolean = manager.isMicrophoneMute
@@ -101,7 +132,7 @@ class VoiceAudio(context: Context, private val interrupted: () -> Unit) : AudioD
         override fun clearCommunicationDevice() {
             manager.clearCommunicationDevice()
         }
-    })
+    }, coexist)
 
     fun start() {
         session.start()

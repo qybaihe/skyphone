@@ -219,6 +219,14 @@ pub struct UpArgs {
     #[arg(long)]
     pub phone_audio: bool,
 
+    /// Ask scrcpy to signal user activity during this Android session
+    #[arg(long)]
+    pub keep_active: bool,
+
+    /// Skip the sleep key on exit if Skyphone woke the Android display
+    #[arg(long)]
+    pub leave_screen_on: bool,
+
     /// Model reasoning effort
     #[arg(long, value_enum, default_value_t = ReasoningEffort::Low)]
     pub reasoning: ReasoningEffort,
@@ -639,6 +647,14 @@ pub struct RunArgs {
     /// Capture device audio output (Android 11+ Opus) and mix into WebRTC uplink (mutually exclusive with --mic phone)
     #[arg(long)]
     pub phone_audio: bool,
+
+    /// Ask scrcpy to signal user activity during this Android session
+    #[arg(long)]
+    pub keep_active: bool,
+
+    /// Skip the sleep key on exit if Skyphone woke the Android display
+    #[arg(long)]
+    pub leave_screen_on: bool,
 }
 
 #[derive(Debug, clap::Args)]

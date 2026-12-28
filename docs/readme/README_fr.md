@@ -52,11 +52,15 @@ Sous Android 13 ou version ultérieure, l’APK signé fonctionne de façon auto
 
 Pendant la session, le son et l’écran sont transmis au cloud. Couper le micro laisse le partage d’écran actif. Terminez la session pour arrêter le partage. En cas de coupure réseau, l’application Android autonome maintient la capture d’écran active et retente automatiquement la connexion pendant trois minutes au maximum (six tentatives au plus). La nouvelle connexion peut perdre le contexte de la conversation précédente. Touchez Arrêter pour annuler la reconnexion.
 
+Dans l’application Android autonome, **Paramètres → Lecture simultanée** (媒体共存) permet de donner des commandes vocales pendant la lecture. Cette option est désactivée par défaut et prend effet à la prochaine session. Android choisit le périphérique audio. Si un appel est détecté, le partage s’arrête.
+
 ### Annotations à l’écran sur Android
 
 Utilisez la même version de l’application Android et de la CLI ou de l’application de bureau. Sur le téléphone, ouvrez **Paramètres → Annotations à l’écran** (设置 → 屏幕标注) et autorisez Skyphone à s’afficher par-dessus les autres applications. La commande vocale fonctionne aussi sans cette autorisation. Le même APK permet une utilisation autonome ou depuis un ordinateur via ADB.
 
 Dans le convertisseur de la calculatrice, essayez « Entoure l’icône de température et surligne la ligne des longueurs. Explique la différence à l’écran sans appuyer sur quoi que ce soit. » Le texte apparaît progressivement. Les annotations laissent passer les appuis et s’effacent automatiquement ou sur demande. Android peut les masquer sur l’écran de verrouillage et les écrans protégés.
+
+Dans **Paramètres → Lire les réponses à voix haute** (朗读回复), l’application peut lire les sous-titres définitifs avec une voix chinoise hors ligne déjà installée si elle ne détecte pas de voix du service distant. Cette option est désactivée par défaut. Activez d’abord les réponses textuelles. Sans voix adaptée, les sous-titres restent disponibles.
 
 Lors d’une session depuis l’ordinateur, celui-ci gère la connexion au compte, la capture d’écran et le microphone. Le téléphone reçoit les instructions de dessin via une connexion ADB temporaire. Les commandes habituelles restent disponibles avec un ancien APK ou sans APK.
 

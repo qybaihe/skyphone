@@ -51,6 +51,7 @@ sealed interface RtcEvent {
     data object FirstSample : RtcEvent
     data object AudioFailure : RtcEvent
     data class Speaking(val active: Boolean) : RtcEvent
+    data class RemoteSpeech(val atMs: Long) : RtcEvent
     data object ChannelOpen : RtcEvent
     data class SessionCreated(val raw: JSONObject, val atMs: Long) : RtcEvent
     data class InputAccepted(val raw: JSONObject) : RtcEvent
@@ -76,6 +77,7 @@ data class RemoteCommandUpdate(
 
 class SkydiveRtcClient(
     private val context: Context,
+    private val mediaCoexist: Boolean = false,
     private val onEvent: (RtcEvent) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -250,6 +252,13 @@ class SkydiveRtcClient(
         val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
         val decoderFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
         val adm = JavaAudioDeviceModule.builder(context.applicationContext)
+            .apply {
+                if (mediaCoexist) {
+                    setAudioAttributes(android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                }
+            }
             .setUseHardwareAcousticEchoCanceler(true)
             .setUseHardwareNoiseSuppressor(true)
             .setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION)
@@ -347,9 +356,15 @@ class SkydiveRtcClient(
                     track.setEnabled(true)
                     track.setVolume(1.0)
                     var firstDecoded = true
+                    var lastNotice = -1L
                     track.addSink { pcm, bits, _, _, _, _ ->
                         if (bits == 16 && TurnMeter.audible(pcm, 160)) {
                             val decoded = SystemClock.elapsedRealtime()
+                            // Report activity, not audio. emit() rejects events from replaced peers.
+                            if (lastNotice < 0 || decoded - lastNotice >= 200L) {
+                                lastNotice = decoded
+                                emit(RtcEvent.RemoteSpeech(decoded))
+                            }
                             if (firstDecoded) {
                                 firstDecoded = false
                                 scope.launch { OverlayLog.i("voice remoteDecodedMs=${decoded - connectStartMs}") }

@@ -1,5 +1,6 @@
 package com.skyphone.overlay.service
 
+import android.media.AudioManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -33,6 +34,57 @@ class VoiceAudioSessionTest {
         override fun unregisterDeviceCallback() = step("unregister")
         override fun route() = step("route")
         override fun clearCommunicationDevice() = step("clearDevice")
+    }
+
+    @Test fun mixedSessionChecksMicButNeverAcquiresOrRestoresAnExternalRoute() {
+        val ops = FakeOps().apply { focusGranted = false }
+        val session = VoiceAudioSession(ops, coexist = true)
+        repeat(2) {
+            session.start()
+            session.start()
+            assertTrue(session.active)
+            assertFalse(session.ownsFocus)
+            session.route()
+            session.close()
+            session.close()
+            session.route()
+            assertFalse(session.active)
+            assertFalse(session.ownsFocus)
+        }
+        assertEquals(listOf("isMuted", "isMuted"), ops.calls)
+    }
+
+    @Test fun mixedModeStillRejectsSystemMute() {
+        val ops = FakeOps().apply { muted = true }
+        val session = VoiceAudioSession(ops, coexist = true)
+        assertThrows(IllegalStateException::class.java) { session.start() }
+        assertFalse(session.active)
+        session.close()
+        assertEquals(listOf("isMuted"), ops.calls)
+    }
+
+    @Test fun onlyTheDefaultRouteCanDuckDuringLocalSpeech() {
+        for (mixed in listOf(false, true)) {
+            val session = VoiceAudioSession(FakeOps(), coexist = mixed)
+            assertFalse(session.shouldDuck(muted = false, speaking = true))
+            session.start()
+            assertEquals(!mixed, session.ownsFocus)
+            for (muted in listOf(false, true)) for (speaking in listOf(false, true)) {
+                assertEquals(!mixed && !muted && speaking, session.shouldDuck(muted, speaking))
+            }
+            session.close()
+            assertFalse(session.shouldDuck(muted = false, speaking = true))
+            assertFalse(session.ownsFocus)
+        }
+    }
+
+    @Test fun normalPlaybackIsNotACallButMixedModeMustYieldToCallRoutes() {
+        assertFalse(VoiceAudio.callInMixedMode(AudioManager.MODE_NORMAL))
+        for (mode in listOf(AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL,
+                AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_CALL_SCREENING,
+                AudioManager.MODE_CALL_REDIRECT, AudioManager.MODE_COMMUNICATION_REDIRECT)) {
+            assertTrue(VoiceAudio.callInMixedMode(mode))
+        }
     }
 
     @Test fun startAcquiresRouteAndCloseReleasesEverythingInOrder() {

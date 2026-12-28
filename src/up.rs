@@ -40,6 +40,7 @@ pub fn scrcpy_config_for_serial(
         video_codec,
         phone_audio,
         phone_mic: mic == MicSource::Phone,
+        keep_active: false,
     }
 }
 
@@ -180,6 +181,8 @@ pub fn up_to_run_args(args: &UpArgs, serial: &str) -> RunArgs {
         no_clipboard_restore: false,
         uiautomator: args.uiautomator,
         phone_audio: args.phone_audio,
+        keep_active: args.keep_active,
+        leave_screen_on: args.leave_screen_on,
     }
 }
 
@@ -267,7 +270,7 @@ pub async fn run_foreground_sessions(
     };
     if args.dry_run {
         let results = join_all(serials.iter().map(|serial| {
-            let cfg = scrcpy_config_for_serial(
+            let mut cfg = scrcpy_config_for_serial(
                 serial,
                 args.max_long_edge,
                 args.fps,
@@ -277,7 +280,8 @@ pub async fn run_foreground_sessions(
                 args.phone_audio,
                 args.mic,
             );
-            dry_run_device(&adb, serial, cfg, args.dry_run_secs)
+            cfg.keep_active = args.keep_active;
+            dry_run_device(&adb, serial, cfg, args.dry_run_secs, !args.leave_screen_on)
         }))
         .await;
         for res in results {
@@ -299,7 +303,7 @@ pub async fn run_foreground_sessions(
         ReconnectPolicy::Always
     });
     let tasks = serials.iter().enumerate().map(|(idx, serial)| {
-        let scrcpy = scrcpy_config_for_serial(
+        let mut scrcpy = scrcpy_config_for_serial(
             serial,
             args.max_long_edge,
             args.fps,
@@ -309,6 +313,7 @@ pub async fn run_foreground_sessions(
             args.phone_audio,
             args.mic,
         );
+        scrcpy.keep_active = args.keep_active;
         let text = if serials.len() > 1 {
             args.text.clone().map(|t| format!("[Device {serial}] {t}"))
         } else {
@@ -344,7 +349,7 @@ pub async fn run_foreground_sessions(
             voice_rx: None,
             shared_control: None,
             shared_geometry: None,
-            restore_display_sleep: true,
+            restore_display_sleep: !args.leave_screen_on,
             observer: None,
         })
     });
@@ -379,6 +384,8 @@ mod tests {
             no_codec_fallback: false,
             uiautomator: false,
             phone_audio: false,
+            keep_active: false,
+            leave_screen_on: false,
             mic: MicSource::Computer,
             reasoning: ReasoningEffort::Low,
             speed: crate::cli::SpeedTier::Default,
@@ -387,14 +394,20 @@ mod tests {
         let r = up_to_run_args(&base, "usb-device-1");
         assert!(r.voice);
         assert!(!r.once);
+        assert!(!r.keep_active);
+        assert!(!r.leave_screen_on);
 
         let mut text_task = base;
         text_task.text = Some("open settings".into());
         text_task.once = true;
+        text_task.keep_active = true;
+        text_task.leave_screen_on = true;
         text_task.max_duration = Some(60.0);
         let r = up_to_run_args(&text_task, "usb-device-1");
         assert!(!r.voice);
         assert!(r.once);
+        assert!(r.keep_active);
+        assert!(r.leave_screen_on);
         assert_eq!(r.max_duration, Some(60.0));
         assert_eq!(r.device, Some(vec!["usb-device-1".to_owned()]));
 
