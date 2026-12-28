@@ -489,6 +489,7 @@ impl AppController {
             bitrate: tier.bitrate,
             display_id: None,
             video_codec: VideoCodec::H264,
+            video_encoder: None,
             phone_audio: false,
             phone_mic: signed_in && mic == MicSource::Phone,
             keep_active: false,
