@@ -83,7 +83,7 @@ internal class ReconnectPolicy {
             negotiatedMarks: Boolean,
             windowAttached: Boolean,
             annotationsEnabled: Boolean,
-        ): Boolean = sessionReady && !handshakeInFlight && !negotiatedMarks && windowAttached && annotationsEnabled
+        ): Boolean = sessionReady && !handshakeInFlight && negotiatedMarks != (windowAttached && annotationsEnabled)
 
         fun transient(error: Throwable): Boolean {
             if (error is SkydiveHttpException) return error.status == 408 || error.status in 500..599

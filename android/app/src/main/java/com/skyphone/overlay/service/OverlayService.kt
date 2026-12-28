@@ -287,11 +287,12 @@ class OverlayService : Service() {
         val allowed = status.active && Settings.canDrawOverlays(this)
         val wasLocked = overlayLocked
         val prefs = getSharedPreferences("skyphone_prefs", MODE_PRIVATE)
-        val annotate = prefs.getBoolean("marks_text", true) || prefs.getBoolean("marks_shapes", true)
+        val annotate = annotationsPreferred()
         val controls = prefs.getBoolean(SessionOverlay.ENABLED, true)
         if (!allowed || (!annotate && !controls)) {
             dismissOverlay()
             if (wasLocked && status.active) setStatus(status)
+            renegotiateAnnotationsIfNeeded()
             return
         }
         if (marks?.attached != true || (overlay != null) != controls) {
@@ -328,17 +329,22 @@ class OverlayService : Service() {
         reader = null
     }
 
+    private fun annotationsPreferred() =
+        replyPrefs.getBoolean("marks_text", true) || replyPrefs.getBoolean("marks_shapes", true)
+
     private fun renegotiateAnnotationsIfNeeded() {
         val window = marks
         val ready = status == SessionStatus.CONNECTED || status == SessionStatus.EXECUTING
+        val attached = window?.attached == true
+        val enabled = attached && window?.annotationsEnabled == true
         if (!ReconnectPolicy.needsAnnotationRenegotiation(
                 sessionReady = ready,
                 handshakeInFlight = sessionJob?.isActive == true,
                 negotiatedMarks = negotiatedMarks,
-                windowAttached = window?.attached == true,
+                windowAttached = attached,
                 annotationsEnabled = window?.annotationsEnabled == true,
             )) return
-        OverlayLog.i("Annotations enabled mid-session; replacing peer to renegotiate drawing")
+        OverlayLog.i("Annotations ${if (enabled) "enabled" else "disabled"} mid-session; replacing peer to renegotiate drawing")
         val online = getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null
         if (recovery.reconnectNow(SystemClock.elapsedRealtime(), online) == ReconnectPolicy.Action.REPLACE) {
             detachPeer()
@@ -469,6 +475,7 @@ class OverlayService : Service() {
             canDispatchPhysical = { healthGuard.canDispatchPhysical && overlay?.editing != true },
             renderMark = { id, command -> marks?.ready(id, command) },
             frame = { cap.scrollFrame },
+            annotationsEnabled = ::annotationsPreferred,
         )
 
         fun connect() {

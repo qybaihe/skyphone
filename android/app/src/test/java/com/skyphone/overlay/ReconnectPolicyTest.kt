@@ -95,7 +95,7 @@ class ReconnectPolicyTest {
         assertEquals(WAIT, p.reconnectNow(4_000, online = true))
     }
 
-    @Test fun needsAnnotationRenegotiationOnlyWhenReadyAndCapabilityMissing() {
+    @Test fun needsAnnotationRenegotiationOnAnyReadyCapabilityChange() {
         assertTrue(ReconnectPolicy.needsAnnotationRenegotiation(
             sessionReady = true,
             handshakeInFlight = false,
@@ -103,11 +103,39 @@ class ReconnectPolicyTest {
             windowAttached = true,
             annotationsEnabled = true,
         ))
-        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(false, false, false, true, true))
-        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, true, false, true, true))
+        // Mid-session disable: all overlay options off (window dismissed), annotations off with the
+        // dock still attached, or overlay permission revoked while preferences stay on.
+        assertTrue(ReconnectPolicy.needsAnnotationRenegotiation(true, false, true, false, false))
+        assertTrue(ReconnectPolicy.needsAnnotationRenegotiation(true, false, true, true, false))
+        assertTrue(ReconnectPolicy.needsAnnotationRenegotiation(true, false, true, false, true))
+
         assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, false, true, true, true))
-        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, false, false, false, true))
+        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, false, false, false, false))
         assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, false, false, true, false))
+        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, false, false, false, true))
+        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(false, false, false, true, true))
+        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(false, false, true, false, false))
+        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, true, false, true, true))
+        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(true, true, true, false, false))
+    }
+
+    @Test fun disableThenReenableMidSessionReplacesPeerEachTimeWithoutBackoff() {
+        p.connecting(100)
+        assertEquals(1_000L, p.ready(1_000))
+
+        assertEquals(REPLACE, p.reconnectNow(5_000, online = true))
+        assertEquals(WAIT, p.reconnectNow(5_050, online = true))
+        assertEquals(CONNECT, p.tick(5_200, online = true))
+        assertEquals(1_000L, p.ready(6_000))
+
+        assertEquals(REPLACE, p.reconnectNow(9_000, online = true))
+        assertEquals(CONNECT, p.tick(9_200, online = true))
+        assertEquals(1_000L, p.ready(10_000))
+        assertEquals(1_000L, p.firstReadyAt)
+
+        assertEquals(REPLACE, p.failed(11_000))
+        assertEquals(WAIT, p.tick(11_999, online = true))
+        assertEquals(CONNECT, p.tick(12_000, online = true))
     }
 
     @Test fun noAuthQuotaOrCertificateRetries() {
