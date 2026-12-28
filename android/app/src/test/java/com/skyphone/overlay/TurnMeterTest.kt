@@ -38,15 +38,14 @@ class TurnMeterTest {
             "voice turn=2 warm=true actionMs=170", "voice turn=2 warm=true decodedMs=270"), events)
     }
 
-    @Test fun reapplyingAnOpenMicKeepsSpeakingDuckedAndFocusPauseWinsOverSilence() {
+    @Test fun reapplyingAnOpenMicKeepsTheSpeakingTurnUntilSilence() {
         val meter = TurnMeter {}
         meter.input(0, true)
         meter.input(30, true)
         meter.setMuted(false)
-        assertTrue(meter.shouldMuteSpeaker(playbackPaused = false))
+        assertTrue(meter.isSpeaking())
         meter.input(190, false)
-        assertTrue(meter.shouldMuteSpeaker(playbackPaused = true))
-        assertFalse(meter.shouldMuteSpeaker(playbackPaused = false))
+        assertFalse(meter.isSpeaking())
     }
 
     @Test fun muteWithoutMoreCallbacksDiscardsOldTurnAndRestartsDucking() {
@@ -55,8 +54,7 @@ class TurnMeterTest {
         meter.input(0, true)
         assertEquals(true, meter.input(30, true))
         meter.setMuted(true)
-        assertFalse(meter.shouldMuteSpeaker(playbackPaused = false))
-        assertTrue(meter.shouldMuteSpeaker(playbackPaused = true))
+        assertFalse(meter.isSpeaking())
         assertNull(meter.input(200, true))
         assertNull(meter.input(240, true))
         meter.setMuted(false)

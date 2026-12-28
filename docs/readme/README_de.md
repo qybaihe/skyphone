@@ -52,11 +52,17 @@ Ab Android 13 läuft die signierte APK eigenständig ohne Computer, USB oder ADB
 
 Während der Sitzung werden Ton und Bildschirm an die Cloud übertragen. Auch bei stummgeschaltetem Mikrofon bleibt der Bildschirm freigegeben. Beende die Sitzung, um die Freigabe zu stoppen. Bei einer Netzwerkunterbrechung hält die eigenständige Android-App die Bildschirmaufnahme aktiv und versucht bis zu drei Minuten lang automatisch eine Wiederverbindung (maximal sechs Versuche). Dabei kann der bisherige Gesprächskontext verloren gehen. Tippe auf „Stopp“, um die Wiederherstellung abzubrechen.
 
+In der eigenständigen Android-App können Sie unter **Einstellungen → Gleichzeitige Medienwiedergabe** (媒体共存) Sprachbefehle während der Wiedergabe zulassen. Die Option ist standardmäßig aus und gilt ab der nächsten Sitzung. Android wählt das Audiogerät. Bei einem erkannten Anruf endet die Freigabe.
+
 ### Bildschirmmarkierungen auf Android
 
-Verwenden Sie dieselbe Version der Android-App und der CLI oder Desktop-App. Erlauben Sie Skyphone auf dem Smartphone unter **Einstellungen → Bildschirmmarkierungen** (设置 → 屏幕标注), Inhalte über anderen Apps anzuzeigen. Die Sprachsteuerung funktioniert auch ohne diese Berechtigung. Dieselbe APK unterstützt Sitzungen auf dem Smartphone und über ADB.
+Verwenden Sie dieselbe Version der Android-App und der CLI oder Desktop-App. Erlauben Sie Skyphone auf dem Smartphone unter **Einstellungen → Schwebende Schaltfläche und Untertitel** (设置 → 悬浮钮与字幕), Inhalte über anderen Apps anzuzeigen. Die Sprachsteuerung funktioniert auch ohne diese Berechtigung. Dieselbe APK unterstützt Sitzungen auf dem Smartphone und über ADB.
+
+Tippen Sie bei einer Sitzung auf dem Smartphone auf die schwebende Schaltfläche, um Mikrofon und Assistententon getrennt zu steuern. Aktionen lassen sich umsortieren oder ausblenden. Untertitel lassen Berührungen durch, außer beim Verschieben. Sperren Sie die Schaltfläche, um auch dort Berührungen durchzulassen. Entsperren Sie sie auf der Startseite oder über die Benachrichtigung.
 
 Probieren Sie in der Einheitenumrechnung des Taschenrechners „Kreise das Temperatursymbol ein und hebe die Zeile für Länge hervor. Erkläre den Unterschied auf dem Bildschirm, ohne etwas anzutippen.“ Der Text erscheint nach und nach. Markierungen lassen Berührungen durch und verschwinden automatisch oder auf Zuruf. Android kann sie auf dem Sperrbildschirm und in geschützten Ansichten ausblenden.
+
+Unter **Einstellungen → Antworten vorlesen** (朗读回复) kann die Android-App fertige Untertitel mit einer installierten chinesischen Offline-Stimme vorlesen, wenn keine Sprachausgabe aus der Cloud erkannt wird. Die Option ist standardmäßig aus. Aktivieren Sie zuerst die Textantworten. Ohne geeignete Stimme bleiben die Untertitel verfügbar.
 
 Bei einer Sitzung vom Computer aus übernimmt dieser Anmeldung, Bildschirmaufnahme und Mikrofoneingabe. Die Zeichenbefehle gelangen über eine temporäre ADB-Verbindung zum Smartphone. Die normale Steuerung funktioniert auch mit einer älteren APK oder ohne installierte APK.
 

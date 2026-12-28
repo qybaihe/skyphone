@@ -21,6 +21,7 @@ final class Board extends View {
     private final MarkStore marks=new MarkStore();
     private final KeyguardManager guard;
     Consumer<String> captions;
+    Runnable onCleared;
     private final float dp;
     private final android.content.SharedPreferences prefs;
     private final Runnable refresh=this::refreshMarks;
@@ -38,6 +39,7 @@ final class Board extends View {
     }
     void clearMarks() {
         marks.clear();
+        if (onCleared != null) onCleared.run();
         removeCallbacks(refresh);
         contentChanged(false);
     }

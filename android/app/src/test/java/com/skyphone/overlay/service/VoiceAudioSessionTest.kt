@@ -38,6 +38,57 @@ class VoiceAudioSessionTest {
         override fun clearCommunicationDevice() = step("clearDevice")
     }
 
+    @Test fun mixedSessionChecksMicButNeverAcquiresOrRestoresAnExternalRoute() {
+        val ops = FakeOps().apply { focusGranted = false }
+        val session = VoiceAudioSession(ops, coexist = true)
+        repeat(2) {
+            session.start()
+            session.start()
+            assertTrue(session.active)
+            assertFalse(session.ownsFocus)
+            session.route()
+            session.close()
+            session.close()
+            session.route()
+            assertFalse(session.active)
+            assertFalse(session.ownsFocus)
+        }
+        assertEquals(listOf("isMuted", "isMuted"), ops.calls)
+    }
+
+    @Test fun mixedModeStillRejectsSystemMute() {
+        val ops = FakeOps().apply { muted = true }
+        val session = VoiceAudioSession(ops, coexist = true)
+        assertThrows(IllegalStateException::class.java) { session.start() }
+        assertFalse(session.active)
+        session.close()
+        assertEquals(listOf("isMuted"), ops.calls)
+    }
+
+    @Test fun onlyTheDefaultRouteCanDuckDuringLocalSpeech() {
+        for (mixed in listOf(false, true)) {
+            val session = VoiceAudioSession(FakeOps(), coexist = mixed)
+            assertFalse(session.shouldDuck(muted = false, speaking = true))
+            session.start()
+            assertEquals(!mixed, session.ownsFocus)
+            for (muted in listOf(false, true)) for (speaking in listOf(false, true)) {
+                assertEquals(!mixed && !muted && speaking, session.shouldDuck(muted, speaking))
+            }
+            session.close()
+            assertFalse(session.shouldDuck(muted = false, speaking = true))
+            assertFalse(session.ownsFocus)
+        }
+    }
+
+    @Test fun normalPlaybackIsNotACallButMixedModeMustYieldToCallRoutes() {
+        assertFalse(VoiceAudio.callInMixedMode(AudioManager.MODE_NORMAL))
+        for (mode in listOf(AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL,
+                AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_CALL_SCREENING,
+                AudioManager.MODE_CALL_REDIRECT, AudioManager.MODE_COMMUNICATION_REDIRECT)) {
+            assertTrue(VoiceAudio.callInMixedMode(mode))
+        }
+    }
+
     @Test fun startAcquiresRouteAndCloseReleasesEverythingInOrder() {
         val ops = FakeOps()
         val session = VoiceAudioSession(ops)
@@ -235,5 +286,47 @@ class VoiceAudioSessionTest {
         assertTrue(isCallMode(AudioManager.MODE_CALL_SCREENING))
         assertTrue(isCallMode(AudioManager.MODE_CALL_REDIRECT))
         assertTrue(isCallMode(AudioManager.MODE_COMMUNICATION_REDIRECT))
+    }
+
+    @Test fun mixedModeIgnoresFocusCallbacksAndNeverPausesOrResumes() {
+        val ops = FakeOps()
+        var changes = 0
+        val session = VoiceAudioSession(ops, coexist = true) { changes++ }
+        session.start()
+        for (change in listOf(AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, AudioManager.AUDIOFOCUS_GAIN)) {
+            session.onFocusChange(change)
+            assertFalse(session.paused)
+        }
+        assertFalse(session.resume())
+        assertTrue(session.active)
+        assertEquals(0, changes)
+        session.close()
+        assertEquals(listOf("isMuted"), ops.calls)
+    }
+
+    @Test fun closingAfterResumedPermanentLossStillReleasesEverythingInOrder() {
+        val ops = FakeOps()
+        val session = VoiceAudioSession(ops)
+        session.start()
+        session.onFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        assertTrue(session.resume())
+        assertTrue(session.ownsFocus)
+        ops.calls.clear()
+
+        session.close()
+        assertFalse(session.active)
+        assertEquals(listOf("unregister", "clearDevice", "modeNormal", "abandonFocus"), ops.calls)
+    }
+
+    @Test fun onlyMixedModeTreatsCommunicationModeAsAnExternalCall() {
+        val calls = listOf(AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL,
+            AudioManager.MODE_CALL_SCREENING, AudioManager.MODE_CALL_REDIRECT,
+            AudioManager.MODE_COMMUNICATION_REDIRECT)
+        for (coexist in listOf(false, true)) {
+            assertFalse(VoiceAudio.isExternalCall(coexist, AudioManager.MODE_NORMAL))
+            assertEquals(coexist, VoiceAudio.isExternalCall(coexist, AudioManager.MODE_IN_COMMUNICATION))
+            for (mode in calls) assertTrue(VoiceAudio.isExternalCall(coexist, mode))
+        }
     }
 }

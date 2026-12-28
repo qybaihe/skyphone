@@ -6,7 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import com.skyphone.overlay.OverlayLog
 
-// MODE_IN_COMMUNICATION is also our own WebRTC route, so it cannot identify a call.
+// In default mode MODE_IN_COMMUNICATION is our own WebRTC route, so it cannot identify a call.
 internal fun isCallMode(mode: Int) = when (mode) {
     AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_CALL_SCREENING,
     AudioManager.MODE_CALL_REDIRECT, AudioManager.MODE_COMMUNICATION_REDIRECT -> true
@@ -31,17 +31,33 @@ internal interface VoiceAudioOps {
  * Every exit path (normal close, partial start failure, repeated close) releases everything
  * that was acquired, and a failing teardown step never skips the remaining ones.
  */
-internal class VoiceAudioSession(private val ops: VoiceAudioOps, private val onPauseChanged: () -> Unit = {}) {
+internal class VoiceAudioSession(
+    private val ops: VoiceAudioOps,
+    private val coexist: Boolean = false,
+    private val onPauseChanged: () -> Unit = {},
+) {
     var active = false
         private set
     private var focusRequested = false
     private var focusLoss = AudioManager.AUDIOFOCUS_NONE
-    val paused get() = focusLoss != AudioManager.AUDIOFOCUS_NONE
     private var callbackRegistered = false
+    val ownsFocus get() = active && focusRequested
+
+    // Coexistence never asks for focus, so media playback cannot pause voice there.
+    val paused get() = !coexist && focusLoss != AudioManager.AUDIOFOCUS_NONE
+
+    // The mic may pick up existing media rather than a user interruption.
+    fun shouldDuck(muted: Boolean, speaking: Boolean) = ownsFocus && !muted && speaking
 
     fun start() {
         if (active) return
         check(!ops.isMicrophoneMuted()) { "microphone is muted by the system" }
+        // For optional mixed playback, leave media focus and device selection with Android.
+        // No call route is acquired, so teardown must not reset one owned by another app.
+        if (coexist) {
+            active = true
+            return
+        }
         focusRequested = ops.requestFocus()
         check(focusRequested) { "audio focus request was not granted" }
         active = true
@@ -57,12 +73,12 @@ internal class VoiceAudioSession(private val ops: VoiceAudioOps, private val onP
     }
 
     fun route() {
-        if (active) runCatching { ops.route() }
+        if (ownsFocus) runCatching { ops.route() }
     }
 
     fun onFocusChange(change: Int) {
         // Permanent loss removes us from Android's focus stack. Only a user action can resume.
-        if (!active || focusLoss == AudioManager.AUDIOFOCUS_LOSS) return
+        if (!active || coexist || focusLoss == AudioManager.AUDIOFOCUS_LOSS) return
         val wasPaused = paused
         focusLoss = when (change) {
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
@@ -74,7 +90,8 @@ internal class VoiceAudioSession(private val ops: VoiceAudioOps, private val onP
     }
 
     fun resume(): Boolean {
-        if (!active || !paused || ops.isMicrophoneMuted() || !ops.requestFocus()) return false
+        if (!active || coexist || !paused || ops.isMicrophoneMuted() || !ops.requestFocus()) return false
+        focusRequested = true
         focusLoss = AudioManager.AUDIOFOCUS_NONE
         onPauseChanged()
         return true
@@ -84,6 +101,7 @@ internal class VoiceAudioSession(private val ops: VoiceAudioOps, private val onP
         if (!active && !focusRequested && !callbackRegistered) return
         active = false
         focusLoss = AudioManager.AUDIOFOCUS_NONE
+        if (coexist) return
         if (callbackRegistered) {
             callbackRegistered = false
             runCatching { ops.unregisterDeviceCallback() }
@@ -97,9 +115,34 @@ internal class VoiceAudioSession(private val ops: VoiceAudioOps, private val onP
     }
 }
 
-/** Own the communication route only for the lifetime of this foreground session. */
-class VoiceAudio(context: Context, onPauseChanged: () -> Unit) : AudioDeviceCallback() {
+/** The audio policy is fixed for the projection, including peer replacements. */
+class VoiceAudio(
+    context: Context,
+    private val coexist: Boolean = false,
+    onPauseChanged: () -> Unit = {},
+) : AudioDeviceCallback() {
+    companion object {
+        const val MEDIA_COEXIST = "media_coexist"
+
+        // Only the default path sets MODE_IN_COMMUNICATION itself. In mixed mode,
+        // treat communication, telephony and call redirection as external, not media.
+        internal fun callInMixedMode(mode: Int) = when (mode) {
+            AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION,
+            AudioManager.MODE_CALL_SCREENING, AudioManager.MODE_CALL_REDIRECT,
+            AudioManager.MODE_COMMUNICATION_REDIRECT -> true
+            else -> false
+        }
+
+        /** External call detection for the fixed session policy. */
+        internal fun isExternalCall(coexist: Boolean, mode: Int) =
+            if (coexist) callInMixedMode(mode) else isCallMode(mode)
+    }
+
     private val manager = context.getSystemService(AudioManager::class.java)
+    val paused get() = session.paused
+    val externalCall get() = isExternalCall(coexist, manager.mode)
+    fun resume() = session.resume()
+    fun shouldDuck(muted: Boolean, speaking: Boolean) = session.shouldDuck(muted, speaking)
     private val handler = Handler(Looper.getMainLooper())
     private val focus: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(AudioAttributes.Builder()
@@ -136,11 +179,7 @@ class VoiceAudio(context: Context, onPauseChanged: () -> Unit) : AudioDeviceCall
         override fun clearCommunicationDevice() {
             manager.clearCommunicationDevice()
         }
-    }, onPauseChanged)
-
-    val paused get() = session.paused
-    val inCall get() = isCallMode(manager.mode)
-    fun resume() = session.resume()
+    }, coexist, onPauseChanged)
 
     fun start() {
         session.start()

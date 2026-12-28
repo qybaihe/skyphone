@@ -664,6 +664,7 @@ pub async fn dry_run_device(
     serial: &str,
     scrcpy_cfg: ScrcpyConfig,
     duration_secs: f64,
+    restore_display_sleep: bool,
 ) -> Result<DryRunReport> {
     let info = adb.device_info(serial, scrcpy_cfg.max_long_edge).await?;
     let (est_w, est_h) = info
@@ -687,6 +688,7 @@ pub async fn dry_run_device(
     }
     guard.power_snapshot = power_snap;
     let screen = preflight_wake_and_lock(adb, serial, &control, &mut guard).await;
+    guard.woke_display &= restore_display_sleep;
     let mut executor = ActionExecutor::new(control.clone(), Arc::clone(&geometry));
     let shared_video = SharedVideo::new();
     shared_video
@@ -876,6 +878,7 @@ pub async fn run_nav_action(
         video_codec: VideoCodec::H264,
         phone_audio: false,
         phone_mic: false,
+        keep_active: false,
     };
     let info = adb.device_info(serial, cfg.max_long_edge).await?;
     let (est_w, est_h) = info
