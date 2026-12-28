@@ -8,9 +8,9 @@
 
 **电脑端一句话即可自动配置 —— 用 ChatGPT Skydive 语音操控安卓手机**
 
-**[🤖 电脑端一句话配置](#one-sentence-setup)** · **[下载安卓版 (APK)](#android)** · v0.3.0
+**[🤖 电脑端一句话配置](#one-sentence-setup)** · **[下载安卓版 (APK)](#android)** · v0.3.2
 
-安卓 13 及以上可独立运行，无需电脑、USB 或 ADB。
+安卓 11 及以上可独立运行，无需电脑、USB 或 ADB。
 
 [🌐 官方网站](https://skyphone.dev) · [💬 社区讨论](https://github.com/qybaihe/skyphone/discussions) · [一句话配置](#one-sentence-setup) · [安卓应用](#android) · [桌面应用](#desktop-app) · [下载](#downloads) · [CLI · 快速上手](#quick-start) · [接入 AI Agent](#use-with-ai-agents) · [📖 命令参考](#command-reference) · [常见问题](#faq)
 
@@ -27,9 +27,11 @@
 ```
 
 > [!IMPORTANT]
-> **套餐要求：** 实时 Skydive 控制需**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax 均可使用）**，直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需 Skydive。
+> **接口与套餐要求：** 实时 Skydive 控制是**第三方客户端直接连接 ChatGPT 的 Skydive 产品接口**（并非 OpenAI 公开支持的 Realtime API），也不需要本机 Codex 代为转发。按项目实测需**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax）**，但并非官方资格保证，后端权限或协议变化可能导致连接失效。直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需登录 Skydive。
 >
-> **仅限授权使用：** 不设二次确认、应用白名单或频率限制，只要 ADB 能投屏，模型即可直接操作；请仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
+> **登录凭据：** 通过 `skyphone login --import-codex` 导入本机 Codex 登录会**另存一份凭据副本**；在缺少可用登录且检测到本机 Codex 凭据时，非交互启动也可能自动导入。凭据保存位置与退出清理范围请见 [SECURITY.md](../../SECURITY.md)。
+>
+> **画面、音频与授权使用：** 实时模式会向 ChatGPT 发送手机画面（启用相应选项时也会发送麦克风或手机音频）。项目不设二次确认、应用白名单或频率限制，只要 ADB 能投屏，模型即可直接操作；建议先在**模拟器或备用机**试用，仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
 
 更偏好图形界面或手动输入命令？查看[桌面应用与下载](#desktop-app)，或按[手动安装命令行](#quick-start)步骤操作。
 
@@ -37,9 +39,9 @@
 
 ## 只用手机
 
-**Android 13+** · [skyphone-v0.3.0-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-android.apk)
+**Android 11+** · [构建说明](../../android/README.md)
 
-在 Android 13 及以上版本中，已签名的 APK 可独立运行，无需电脑、USB 或 ADB。**v0.3.0 暂未开放安卓应用内 ChatGPT 新用户登录**（点击登录会提示尚未开放；本机已有有效应用内 `auth.json` 会话的设备可继续使用）。请开启无障碍服务、授权麦克风，并在每次会话时同意屏幕共享。默认使用语音，无需悬浮窗权限。
+Android 11 和 12 请使用当前源码构建。已发布的 [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) 需要 API 33 及以上。**v0.3.1 起支持直接调起手机浏览器登录 ChatGPT，无需电脑**；已有有效会话的设备可继续正常使用。请开启无障碍服务、授权麦克风，并在每次会话时同意屏幕共享。默认使用语音，无需悬浮窗权限。
 
 > 试着说「打开设置，看看还剩多少电」。
 
@@ -50,7 +52,25 @@
 <sub>首次使用引导 · 麦克风授权引导 (简体中文)<br />Android 16 模拟器 · 测试版，未开始会话</sub>
 </div>
 
-会话期间，语音和屏幕内容会发送至云端。麦克风静音后仍会共享屏幕，结束会话即可停止共享。
+会话期间，语音和屏幕内容会发送至云端。麦克风静音后仍会共享屏幕，结束会话即可停止共享。网络中断时，独立版安卓应用会保持屏幕采集并在最长 3 分钟内自动重试（最多 6 次）；重连后可能丢失此前的对话上下文，可随时点击停止取消恢复。
+
+安卓独立版可在「设置 → 媒体共存」开启边播放边听指令。默认关闭，下次会话生效。播放设备由系统选择，检测到通话时停止共享。
+
+### 安卓屏幕标注
+
+请使用同一版本的安卓 App 和电脑端。打开手机上的「设置 → 悬浮钮与字幕」，允许 Skyphone 显示悬浮窗。普通语音控制可以保持悬浮窗权限关闭。手机独立会话和电脑会话共用一个 APK。
+
+手机独立会话中，轻点悬浮钮可分别关麦或关闭助手声音。菜单项可隐藏和排序。字幕仅在移动时接收触摸；选择「穿透」后，悬浮钮也不挡点击。可从首页或通知解锁。
+
+在计算器的换算页试着说「圈出温度图标，高亮长度这一行，在屏幕上写一句说明，只标注，不要点击」。文字会逐步显示，标注下方的按钮仍可点按。说「清除标注」可提前清除。锁屏和部分系统保护页面会隐藏标注。
+
+手机独立版可在「设置 → 朗读回复」开启朗读，默认关闭。需要先开启文字回复。未检测到云端语音时，使用已安装的离线中文音色朗读最终字幕；没有合适音色时仍显示字幕。
+
+电脑模式下，账号登录、屏幕采集和麦克风输入由电脑端管理。手机通过临时 ADB 连接接收绘图指令。未安装新版 APK 时，电脑端沿用普通控制流程。
+
+### 安卓滚动
+
+普通滚动会在抬手前减速，手指在每个方向最多移动屏幕对应尺寸的 55%。想快速浏览时可以说「快速滑动」。手机独立模式会观察画面，收到新帧且内容持续不变时最多小幅重试一次。电脑端可用 `cargo build --features visual-scroll` 为 H.264 会话开启画面反馈。
 
 <a id="desktop-app"></a>
 
@@ -138,16 +158,16 @@
 
 <a id="downloads"></a>
 
-## 下载 · v0.3.0
+## 下载 · v0.3.2
 
-- **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
-- **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
-- **Windows · x64** [`skyphone_0.3.0_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64-setup.exe) · [`skyphone_0.3.0_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64_en-US.msi)
-- **CLI · Mac** [`skyphone-v0.3.0-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.0-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-apple-darwin.tar.gz)
-- **CLI · Windows** [`skyphone-v0.3.0-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-pc-windows-msvc.zip)
-- **CLI · Linux** [`skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz)
+- **Mac · Apple Silicon** [`skyphone_0.3.2_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.dmg) · [`skyphone_0.3.2_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.app.tar.gz)
+- **Mac · Intel** [`skyphone_0.3.2_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.dmg) · [`skyphone_0.3.2_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.app.tar.gz)
+- **Windows · x64** [`skyphone_0.3.2_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64-setup.exe) · [`skyphone_0.3.2_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64_en-US.msi)
+- **CLI · Mac** [`skyphone-v0.3.2-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.2-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-apple-darwin.tar.gz)
+- **CLI · Windows** [`skyphone-v0.3.2-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-pc-windows-msvc.zip)
+- **CLI · Linux** [`skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz)
 
-[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.0) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.2) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
 
 <details>
 <summary>🖥️ 桌面应用（macOS / Windows） · Node.js 22+</summary>
@@ -292,13 +312,16 @@ skyphone doctor --json
 
 ### 内置 MCP 工具（`skyphone mcp`，协议版本 `2024-11-05`）
 
+连续操作时可将 MCP 服务命令设为 `skyphone mcp --control-idle-secs 10`。独立调用 `tap`、`tap_text`、`swipe` 或 `nav` 成功后，最多保留一路**本地屏幕采集**和控制连接，空闲 10 秒后释放。默认 0（每次操作后关闭），最大 60。控制另一台设备、对当前设备调用 `stop_session` 或关闭标准输入也会释放连接。此选项不会启动 Skydive 会话。
+
 | 工具 | 功能说明 | 是否需要登录 Skydive？ |
 | :--- | :--- | :---: |
 | `list_devices` | 列出在线设备、机型、系统版本、分辨率与显示器信息 | 否 |
-| `screenshot` | 截取当前屏幕画面并返回 PNG 图片 | 否 |
+| `screenshot` | 截取当前屏幕画面并返回 PNG 图片；可选区域裁剪放大（`x`、`y`、`width`、`height` 或 `center_x`、`center_y`、`size` small/medium/large），返回裁剪原点与缩放倍率便于换算全屏坐标 | 否 |
 | `tap` / `swipe` | 通过 `GeometrySnapshot` 映射坐标，执行点按或定时滑动 | 否 |
 | `tap_text` | 按文本 / content-desc 查找 UIAutomator 控件并点击其中心 | 否 |
 | `launch_app` | 通过包名或别名启动应用（`微信`/`wechat`、`相机`/`camera`、`设置`/`settings` 等） | 否 |
+| `list_notifications` | 读取手机当前活动通知（支持 `include_ongoing` 与可选 `package` 过滤） | 否 |
 | `nav` | 系统导航操作（`back`、`home`、`recents`、`notifications`） | 否 |
 | `start_session` | 启动实时 Skydive 会话（支持 `serial`、`text`、`voice`、`uiautomator`、`phone_audio`、`max_duration`、`speed`、`model`） | 是 |
 | `send_instruction` | 向正在运行的会话追加文字指令 | 是 |
@@ -469,6 +492,7 @@ cargo build --release --features ios
 - **`skyphone connect <ip:port|preset>`** — 连接无线 ADB；内置预设：`mumu`、`ldplayer`、`nox`、`bluestacks`。
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — 列出安卓和/或 iOS 设备、DPI/逻辑点、推流分辨率与显示器（`--platform ios` 需开启 `--features ios`）。
 - **`skyphone open <app|package> [--device <serial|udid>]`** — 按包名或别名启动应用（`微信`/`wechat`、`支付宝`/`alipay`、`相机`/`camera` 自动探测品牌相机、`设置`/`settings`、`抖音`、`淘宝`、`高德地图`、`bilibili`、`小红书` 等 20+ 中英文别名）。
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — 读取手机当前活动通知（微信消息、验证码、外卖进度等），按时间从新到旧排序（基于 `dumpsys notification --noredact`，不支持时自动回退）。
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — 注入系统导航手势或按键事件。
 
 ### 实时会话与服务
@@ -479,7 +503,7 @@ cargo build --release --features ios
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - 启动基于 stdio 的 JSON-RPC 2.0 MCP 服务，供 Claude Code、Codex、Cursor 及其他 MCP 客户端调用。`start_session` 支持 `"mic": "computer|phone"` 参数（非法值会明确报错）。
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - 本地 HTTP API：`GET /healthz`、`GET /v1/sessions`、`POST /v1/tasks`（请求体 `{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` 或 `{}` 停止全部）。
+  - 本地 HTTP API：`GET /healthz`、`GET /v1/sessions`、`GET /v1/notifications`（`?serial=...&include_ongoing=true&package=...`）、`POST /v1/tasks`（请求体 `{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` 或 `{}` 停止全部）。
 
 ---
 
@@ -508,7 +532,7 @@ cargo build --release --features ios
 <details>
 <summary><strong>可以使用 ChatGPT Plus 或 OpenAI API 密钥吗？</strong></summary>
 
-可以 —— **ChatGPT Plus / Pro / ProMax** 均可使用，只需有效的 ChatGPT 付费订阅。实时控制使用你的 ChatGPT 登录态（浏览器 OAuth 或导入的 Codex CLI 凭据）调用 `/realtime/sd` 接口，而非开放平台 API 密钥；Free 免费账号需升级为付费订阅才能开启 Skydive 会话。直接操作设备的 MCP 工具（`screenshot`、`tap`、`swipe`、`tap_text`、`launch_app`、`nav`）不经过 Skydive，无需订阅即可使用。
+可以 —— **ChatGPT Plus / Pro / ProMax** 均可使用，只需有效的 ChatGPT 付费订阅。实时控制使用你的 ChatGPT 登录态（浏览器 OAuth 或导入的 Codex CLI 凭据）调用 `/realtime/sd` 接口，而非开放平台 API 密钥；Free 免费账号需升级为付费订阅才能开启 Skydive 会话。直接操作设备的 MCP 工具（`screenshot`、`tap`、`swipe`、`tap_text`、`launch_app`、`list_notifications`、`nav`）不经过 Skydive，无需订阅即可使用。
 
 </details>
 

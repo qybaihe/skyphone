@@ -13,6 +13,31 @@ use crate::geometry::{compute_stream_size, DEFAULT_MAX_LONG_EDGE};
 const MUMU_ADB_PATH: &str =
     "/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb";
 
+const EXEC_BUSY_MAX_RETRIES: u32 = 5;
+const EXEC_BUSY_BASE_DELAY: Duration = Duration::from_millis(10);
+
+fn is_retryable_exec_busy(err: &std::io::Error, attempt: u32) -> bool {
+    err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < EXEC_BUSY_MAX_RETRIES
+}
+
+// A concurrent fork in this process can briefly hold a writable fd to a freshly
+// written executable until that child execs, causing transient ETXTBSY on Unix.
+async fn retry_executable_busy<T, Fut>(mut op: impl FnMut() -> Fut) -> std::io::Result<T>
+where
+    Fut: std::future::Future<Output = std::io::Result<T>>,
+{
+    let mut attempt = 0;
+    loop {
+        match op().await {
+            Err(err) if is_retryable_exec_busy(&err, attempt) => {
+                attempt += 1;
+                tokio::time::sleep(EXEC_BUSY_BASE_DELAY * attempt).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct WindowSize {
     pub physical: Option<(u32, u32)>,
@@ -107,28 +132,28 @@ impl Adb {
         )
     }
 
-    pub async fn output(&self, args: &[&str]) -> Result<String> {
-        let out = tokio::time::timeout(Duration::from_secs(20), self.command().args(args).output())
-            .await
-            .with_context(|| format!("adb timed out: {args:?}"))?
-            .with_context(|| format!("failed to execute {} {args:?}", self.path.display()))?;
+    async fn run_output(&self, args: &[&str]) -> Result<std::process::Output> {
+        let out = tokio::time::timeout(
+            Duration::from_secs(20),
+            retry_executable_busy(|| self.command().args(args).output()),
+        )
+        .await
+        .with_context(|| format!("adb timed out: {args:?}"))?
+        .with_context(|| format!("failed to execute {} {args:?}", self.path.display()))?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             bail!("adb {args:?} failed ({}): {}", out.status, stderr.trim());
         }
+        Ok(out)
+    }
+
+    pub async fn output(&self, args: &[&str]) -> Result<String> {
+        let out = self.run_output(args).await?;
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     pub async fn output_bytes(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let out = tokio::time::timeout(Duration::from_secs(20), self.command().args(args).output())
-            .await
-            .with_context(|| format!("adb timed out: {args:?}"))?
-            .with_context(|| format!("failed to execute {} {args:?}", self.path.display()))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            bail!("adb {args:?} failed ({}): {}", out.status, stderr.trim());
-        }
-        Ok(out.stdout)
+        Ok(self.run_output(args).await?.stdout)
     }
 
     pub async fn screenshot_png(&self, serial: &str) -> Result<Vec<u8>> {
@@ -298,15 +323,24 @@ impl Adb {
         }
         // adb prompts on stdin when the code is omitted. Keep it out of argv
         // and the generic command error context, including on timeout.
-        let mut child = self
-            .command()
-            .args(["pair", endpoint])
-            .env_remove("SKYPHONE_PAIR_CODE")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("failed to start adb pair")?;
+        let mut attempt = 0;
+        let mut child = loop {
+            match self
+                .command()
+                .args(["pair", endpoint])
+                .env_remove("SKYPHONE_PAIR_CODE")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Err(err) if is_retryable_exec_busy(&err, attempt) => {
+                    attempt += 1;
+                    tokio::time::sleep(EXEC_BUSY_BASE_DELAY * attempt).await;
+                }
+                other => break other.context("failed to start adb pair")?,
+            }
+        };
         let out = tokio::time::timeout(Duration::from_secs(20), async move {
             let mut stdin = child.stdin.take().context("missing adb pair stdin")?;
             stdin.write_all(format!("{code}\n").as_bytes()).await?;
@@ -682,6 +716,48 @@ mod tests {
             parse_adb_devices(out),
             vec!["usb-device-1", "127.0.0.1:5555"]
         );
+    }
+
+    #[tokio::test]
+    async fn retries_transient_executable_file_busy_without_masking_other_errors() {
+        use std::cell::Cell;
+        use std::io;
+
+        let attempts = Cell::new(0u32);
+        let res = retry_executable_busy(|| {
+            let n = attempts.get() + 1;
+            attempts.set(n);
+            std::future::ready(if n < 3 {
+                Err(io::Error::from(io::ErrorKind::ExecutableFileBusy))
+            } else {
+                Ok("ok")
+            })
+        })
+        .await;
+        assert_eq!(res.unwrap(), "ok");
+        assert_eq!(attempts.get(), 3);
+
+        let attempts = Cell::new(0u32);
+        let err = retry_executable_busy(|| {
+            attempts.set(attempts.get() + 1);
+            std::future::ready(Err::<(), _>(io::Error::from(
+                io::ErrorKind::ExecutableFileBusy,
+            )))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::ExecutableFileBusy);
+        assert_eq!(attempts.get(), EXEC_BUSY_MAX_RETRIES + 1);
+
+        let attempts = Cell::new(0u32);
+        let err = retry_executable_busy(|| {
+            attempts.set(attempts.get() + 1);
+            std::future::ready(Err::<(), _>(io::Error::from(io::ErrorKind::NotFound)))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(attempts.get(), 1);
     }
 }
 

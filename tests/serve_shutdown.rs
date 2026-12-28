@@ -628,3 +628,153 @@ async fn serve_http_stop_and_ctrl_c_during_established_webrtc_session() {
     let events = std::fs::read_to_string(h.state_dir.join("events.log")).unwrap();
     assert!(!events.contains("emulator-busy remove"), "{events}");
 }
+
+async fn get_sessions(client: &reqwest::Client, base: &str) -> Vec<Value> {
+    client
+        .get(format!("{base}/v1/sessions"))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["sessions"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+async fn post_stop(client: &reqwest::Client, base: &str, body: Value) -> u64 {
+    client
+        .post(format!("{base}/stop"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["stopped"]
+        .as_u64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn serve_sessions_lists_only_running_tasks_and_stop_ignores_finished_ones() {
+    let Some(h) = ServeHarness::new() else { return };
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // 1. Live WebRTC task appears as running; after /stop it is evicted and never re-counted.
+    let (mut child, pid, base, log_path) = h.spawn_serve("/webrtc");
+    wait_healthz(&client, &base).await;
+    assert!(get_sessions(&client, &base).await.is_empty());
+    assert_eq!(post_stop(&client, &base, json!({})).await, 0);
+
+    let c1 = client.clone();
+    let b1 = base.clone();
+    let task = tokio::spawn(async move {
+        let resp = c1
+            .post(format!("{b1}/v1/tasks"))
+            .json(&json!({"text":"hold","wait_ms":30000}))
+            .send()
+            .await
+            .unwrap();
+        (resp.status(), resp.json::<Value>().await.unwrap())
+    });
+    wait_dc_opens(&h, 1).await;
+    let live = get_sessions(&client, &base).await;
+    assert_eq!(live.len(), 1, "{live:?}");
+    assert_eq!(live[0]["serial"], "emu-target");
+    assert_eq!(live[0]["running"], true);
+
+    assert_eq!(
+        post_stop(&client, &base, json!({"serial":"emu-target"})).await,
+        1
+    );
+    let (status, body) = tokio::time::timeout(Duration::from_secs(4), task)
+        .await
+        .expect("stopped task must finish promptly")
+        .unwrap();
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(body["summary"]["stop_reason"], "stopped", "{body}");
+    assert_eq!(body["timed_out"], false, "{body}");
+
+    assert!(
+        get_sessions(&client, &base).await.is_empty(),
+        "finished session must be evicted from /v1/sessions"
+    );
+    assert_eq!(
+        post_stop(&client, &base, json!({"serial":"emu-target"})).await,
+        0,
+        "finished session must not be counted as stopped"
+    );
+    assert_eq!(post_stop(&client, &base, json!({})).await, 0);
+    h.assert_only_busy_forward_remains();
+
+    send_signal(pid, libc::SIGTERM);
+    wait_exit_ok(&mut child, Duration::from_secs(3), &log_path).await;
+
+    // 2. Repeated failing tasks never accumulate registry entries and surface their error.
+    let (mut child, pid, base, log_path) = h.spawn_serve("/forbidden");
+    wait_healthz(&client, &base).await;
+    for _ in 0..3 {
+        let resp = client
+            .post(format!("{base}/v1/tasks"))
+            .json(&json!({"text":"ping","wait_ms":5000}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        assert!(body["summary"].is_null(), "{body}");
+        assert_eq!(body["timed_out"], false, "{body}");
+        assert!(body["error"].is_string(), "{body}");
+        assert!(get_sessions(&client, &base).await.is_empty());
+    }
+    assert_eq!(post_stop(&client, &base, json!({})).await, 0);
+    h.assert_only_busy_forward_remains();
+
+    send_signal(pid, libc::SIGTERM);
+    wait_exit_ok(&mut child, Duration::from_secs(3), &log_path).await;
+}
+
+#[tokio::test]
+async fn serve_wait_ms_timeout_returns_504_and_cleans_up_session() {
+    let Some(h) = ServeHarness::new() else { return };
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let (mut child, pid, base, log_path) = h.spawn_serve("/slow");
+    wait_healthz(&client, &base).await;
+
+    let started = Instant::now();
+    let resp = client
+        .post(format!("{base}/v1/tasks"))
+        .json(&json!({"text":"stall","wait_ms":1000}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        reqwest::StatusCode::GATEWAY_TIMEOUT,
+        "timeout must be distinguishable from success"
+    );
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["serial"], "emu-target", "{body}");
+    assert_eq!(body["timed_out"], true, "{body}");
+    assert!(body["error"].is_string(), "{body}");
+    if !body["summary"].is_null() {
+        assert_eq!(body["summary"]["stop_reason"], "timeout", "{body}");
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "timeout + teardown must be bounded, took {:?}",
+        started.elapsed()
+    );
+
+    assert!(
+        get_sessions(&client, &base).await.is_empty(),
+        "timed-out session must be evicted from /v1/sessions"
+    );
+    assert_eq!(post_stop(&client, &base, json!({})).await, 0);
+    h.assert_only_busy_forward_remains();
+
+    send_signal(pid, libc::SIGTERM);
+    wait_exit_ok(&mut child, Duration::from_secs(3), &log_path).await;
+}

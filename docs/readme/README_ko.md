@@ -8,9 +8,9 @@
 
 **컴퓨터에서는 한 문장으로 설정 — ChatGPT Skydive로 안드로이드 폰을 음성으로 제어하세요**
 
-**[🤖 컴퓨터용 한 문장 설정](#one-sentence-setup)** · **[Android 다운로드 (APK)](#android)** · v0.3.0
+**[🤖 컴퓨터용 한 문장 설정](#one-sentence-setup)** · **[Android 다운로드 (APK)](#android)** · v0.3.2
 
-Android 13 이상에서는 단독으로 실행되며 컴퓨터, USB, ADB가 필요 없습니다.
+Android 11 이상에서는 컴퓨터, USB, ADB 없이 앱을 단독으로 실행할 수 있습니다.
 
 [🌐 공식 웹사이트](https://skyphone.dev) · [💬 토론](https://github.com/qybaihe/skyphone/discussions) · [한 문장 설정](#one-sentence-setup) · [Android 앱](#android) · [데스크톱 앱](#desktop-app) · [다운로드](#downloads) · [CLI · 빠른 시작](#quick-start) · [AI 에이전트 연동](#use-with-ai-agents) · [📖 명령어 레퍼런스](#command-reference) · [FAQ](#faq)
 
@@ -27,9 +27,11 @@ https://github.com/qybaihe/skyphone 을 설치하고 시작해 줘(CLI와 Agent 
 ```
 
 > [!IMPORTANT]
-> **요금제 요구 사항:** 실시간 Skydive 제어에는 **유효한 ChatGPT 유료 구독(Plus / Pro / ProMax 모두 사용 가능)**이 필요하며, 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `launch_app`)는 Skydive 없이 작동합니다.
+> **엔드포인트 및 요금제 요구 사항:** 실시간 Skydive 제어는 **ChatGPT의 Skydive 제품 엔드포인트에 직접 연결하는 서드파티 클라이언트**이며(OpenAI의 공개 Realtime API가 아님), 로컬 Codex 프록시가 필요하지 않습니다. 프로젝트 테스트 기준으로 **유효한 ChatGPT 유료 구독(Plus / Pro / ProMax)**이 필요하지만 공식적인 보장은 아니며, 백엔드 권한이나 프로토콜 변경으로 접속이 중단될 수 있습니다. 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `launch_app`)는 Skydive 로그인 없이 작동합니다.
 >
-> **승인된 용도로만 사용하세요:** 확인 프롬프트, 앱 허용 목록, 요청 속도 제한 없이 ADB로 화면을 미러링할 수 있으면 모델이 바로 조작할 수 있으므로, 본인 소유 또는 권한을 받은 기기와 계정에서만 실행하고 `Ctrl+C` / `skyphone stop`으로 언제든 중단하세요.
+> **로그인 자격 증명:** 로컬 Codex 로그인을 가져오면(`skyphone login --import-codex`) 해당 자격 증명의 **별도 사본**이 저장되며, 사용 가능한 로그인이 없을 때 비대화형 시작 과정에서 감지된 로컬 Codex 자격 증명이 자동으로 가져와질 수도 있습니다. 자격 증명 저장 위치와 로그아웃 동작은 [SECURITY.md](../../SECURITY.md)를 참고하세요.
+>
+> **화면·오디오 전송 및 승인된 용도로만 사용하세요:** 실시간 모드는 휴폰 화면 프레임(및 활성화한 경우 마이크 또는 기기 오디오)을 ChatGPT로 전송합니다. 확인 프롬프트, 앱 허용 목록, 요청 속도 제한 없이 ADB로 화면을 미러링할 수 있으면 모델이 바로 조작할 수 있습니다. 먼저 **에뮬레이터나 여유 기기**에서 시험해 보고, 본인 소유 또는 권한을 받은 기기와 계정에서만 실행하고 `Ctrl+C` / `skyphone stop`으로 언제든 중단하세요.
 
 화면 기반 앱이나 수동 설치를 원하시나요? [데스크톱 앱 및 다운로드](#desktop-app)를 확인하거나 [수동 CLI 설정](#quick-start)을 따라 진행하세요.
 
@@ -37,9 +39,9 @@ https://github.com/qybaihe/skyphone 을 설치하고 시작해 줘(CLI와 Agent 
 
 ## 휴대폰만 사용하기
 
-**Android 13+** · [skyphone-v0.3.0-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-android.apk)
+**Android 11+** · [빌드 방법](../../android/README.md)
 
-Android 13 이상에서는 서명된 APK가 컴퓨터, USB 또는 ADB 없이 독립 실행됩니다. **v0.3.0에서는 Android 앱 내 ChatGPT 신규 로그인이 아직 열리지 않았습니다**(로그인 시도 시 아직 열리지 않았다는 안내가 표시되며, 유효한 앱 내 `auth.json` 세션이 이미 있는 기기에서는 계속 사용할 수 있습니다). 접근성 서비스와 마이크 권한을 허용하고 매 세션마다 화면 공유를 승인하세요. 기본 입력 방식은 음성이며 다른 앱 위에 표시 권한은 필요 없습니다.
+Android 11과 12에서는 현재 소스 코드로 앱을 빌드하세요. 배포된 [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) 파일은 API 수준 33 이상에서 설치할 수 있습니다. **v0.3.1부터 스마트폰 브라우저에서 바로 ChatGPT에 로그인할 수 있으며 컴퓨터가 필요 없습니다**. 유효한 세션이 이미 있는 기기에서는 계속 사용할 수 있습니다. 접근성 서비스와 마이크 권한을 허용하고 매 세션마다 화면 공유를 승인하세요. 기본 입력 방식은 음성이며 다른 앱 위에 표시 권한은 필요 없습니다.
 
 > “설정을 열고 배터리 잔량을 확인해 줘”라고 말해 보세요.
 
@@ -50,7 +52,25 @@ Android 13 이상에서는 서명된 APK가 컴퓨터, USB 또는 ADB 없이 독
 <sub>첫 실행 안내 · 마이크 권한 안내 (简体中文)<br />Android 16 에뮬레이터 · 테스트 버전, 대기 중</sub>
 </div>
 
-세션 중에는 음성과 화면이 클라우드로 전송됩니다. 마이크를 음소거해도 화면 공유는 계속됩니다. 공유를 중지하려면 세션을 종료하세요.
+세션 중에는 음성과 화면이 클라우드로 전송됩니다. 마이크를 음소거해도 화면 공유는 계속됩니다. 공유를 중지하려면 세션을 종료하세요. 네트워크가 끊겨도 Android 단독 앱은 화면 캡처를 유지한 채 최대 3분 동안(최대 6회) 자동으로 재연결을 시도합니다. 재연결 후에는 이전 대화 맥락이 사라질 수 있습니다. 복구를 취소하려면 중지를 탭하세요.
+
+Android 단독 앱의 **설정 → 미디어 동시 사용**(媒体共存)을 켜면 재생 중에도 음성 명령을 내릴 수 있습니다. 기본값은 꺼짐이며 다음 세션부터 적용됩니다. 오디오 기기는 Android가 선택하며 통화가 감지되면 공유가 중지됩니다.
+
+### Android 화면에 표시하기
+
+Android 앱과 CLI 또는 데스크톱 앱의 버전을 맞춰 주세요. 휴대폰의 **설정 → 플로팅 버튼 및 자막** (设置 → 悬浮钮与字幕)에서 Skyphone이 다른 앱 위에 표시되도록 허용하세요. 음성 제어는 이 권한 없이도 작동합니다. 휴대폰 단독 세션과 컴퓨터에서 ADB로 연결한 세션 모두 같은 APK를 사용합니다.
+
+휴대폰 단독 세션에서는 플로팅 버튼을 눌러 마이크와 어시스턴트 음성을 따로 켜고 끌 수 있습니다. 메뉴 항목을 숨기거나 순서를 바꿀 수 있습니다. 자막을 옮길 때가 아니면 터치가 아래 앱에 전달됩니다. 버튼도 터치를 통과시키려면 잠그세요. 앱 홈이나 알림에서 잠금을 해제할 수 있습니다.
+
+계산기 단위 변환 화면에서 “온도 아이콘에 동그라미를 치고 길이 행을 강조해 줘. 아무것도 누르지 말고 화면에 차이점을 설명해 줘”라고 말해 보세요. 답변이 작성되는 대로 화면에 나타납니다. 표시 아래의 버튼도 누를 수 있습니다. 표시는 자동으로 사라지며 음성으로도 지울 수 있습니다. Android가 잠금 화면과 보호된 화면에서 표시를 숨길 수 있습니다.
+
+**설정 → 답변 읽어 주기**(朗读回复)는 기본적으로 꺼져 있습니다. 먼저 텍스트 답변을 켜세요. 클라우드 음성이 감지되지 않으면 기기에 설치된 오프라인 중국어 음성으로 확정된 자막을 읽습니다. 적합한 음성이 없어도 자막은 표시됩니다.
+
+컴퓨터에서 세션을 시작하면 로그인, 화면 캡처, 마이크 입력을 컴퓨터가 담당합니다. 휴대폰은 임시 ADB 연결을 통해 그리기 명령을 받습니다. 이전 APK를 사용하거나 APK가 없어도 기본 제어 기능은 그대로 작동합니다.
+
+### Android에서 스크롤하기
+
+일반 스크롤은 손가락을 떼기 전에 감속하며 가로와 세로 각각 화면 크기의 55%까지만 이동합니다. 더 멀리 이동하려면 빠르게 스와이프해 달라고 요청하세요. Android 단독 앱은 새 프레임에서 움직임이 감지되지 않으면 더 짧게 한 번만 다시 시도합니다. 컴퓨터의 H.264 세션에서는 `cargo build --features visual-scroll`로 화면 피드백을 켤 수 있습니다.
 
 <a id="desktop-app"></a>
 
@@ -138,16 +158,16 @@ Android 13 이상에서는 서명된 APK가 컴퓨터, USB 또는 ADB 없이 독
 
 <a id="downloads"></a>
 
-## 다운로드 · v0.3.0
+## 다운로드 · v0.3.2
 
-- **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
-- **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
-- **Windows · x64** [`skyphone_0.3.0_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64-setup.exe) · [`skyphone_0.3.0_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64_en-US.msi)
-- **CLI · Mac** [`skyphone-v0.3.0-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.0-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-apple-darwin.tar.gz)
-- **CLI · Windows** [`skyphone-v0.3.0-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-pc-windows-msvc.zip)
-- **CLI · Linux** [`skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz)
+- **Mac · Apple Silicon** [`skyphone_0.3.2_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.dmg) · [`skyphone_0.3.2_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.app.tar.gz)
+- **Mac · Intel** [`skyphone_0.3.2_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.dmg) · [`skyphone_0.3.2_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.app.tar.gz)
+- **Windows · x64** [`skyphone_0.3.2_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64-setup.exe) · [`skyphone_0.3.2_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64_en-US.msi)
+- **CLI · Mac** [`skyphone-v0.3.2-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.2-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-apple-darwin.tar.gz)
+- **CLI · Windows** [`skyphone-v0.3.2-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-pc-windows-msvc.zip)
+- **CLI · Linux** [`skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz)
 
-[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.0) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.2) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
 
 <details>
 <summary>🖥️ 데스크톱 앱 (macOS / Windows) · Node.js 22+</summary>
@@ -292,13 +312,16 @@ skyphone doctor --json
 
 ### 내장 MCP 도구 (`skyphone mcp`, 프로토콜 `2024-11-05`)
 
+연속 작업에는 MCP 서버 명령으로 `skyphone mcp --control-idle-secs 10`을 사용할 수 있습니다. 단독 `tap`, `tap_text`, `swipe`, `nav`가 성공하면 **로컬 화면 캡처**와 제어 연결 한 쌍을 유지하고 10초간 입력이 없으면 종료합니다. 기본값은 0(매번 종료), 최댓값은 60초입니다. 다른 기기를 제어하거나 해당 기기에 `stop_session`을 호출하거나 표준 입력을 닫아도 종료됩니다. Skydive 세션은 시작하지 않습니다.
+
 | 도구 | 기능 | Skydive 로그인 필요? |
 | :--- | :--- | :---: |
 | `list_devices` | 온라인 기기, 모델명, OS 버전, 해상도, 디스플레이 목록 조회 | 아니요 |
-| `screenshot` | 현재 화면을 PNG 이미지로 캡처 | 아니요 |
+| `screenshot` | 현재 화면을 PNG 이미지로 캡처. 선택적 영역 자르기/확대(`x`, `y`, `width`, `height` 또는 `center_x`, `center_y`, `size` small/medium/large) 시 원점과 배율을 반환해 전체 화면 좌표로 환산 가능 | 아니요 |
 | `tap` / `swipe` | `GeometrySnapshot`으로 매핑된 좌표 탭 또는 시간 지정 스와이프 | 아니요 |
 | `tap_text` | 텍스트 / content-desc로 UIAutomator 요소를 찾아 중앙을 탭 | 아니요 |
 | `launch_app` | 패키지명 또는 별칭(`wechat`, `camera`, `settings` 등)으로 앱 실행 | 아니요 |
+| `list_notifications` | 기기의 현재 활성 알림 읽기(`include_ongoing` 및 선택적 `package` 필터 지원) | 아니요 |
 | `nav` | 시스템 탐색(`back`, `home`, `recents`, `notifications`) | 아니요 |
 | `start_session` | 실시간 Skydive 세션 시작(`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | 예 |
 | `send_instruction` | 실행 중인 세션에 후속 텍스트 지시 전송 | 예 |
@@ -469,6 +492,7 @@ cargo build --release --features ios
 - **`skyphone connect <ip:port|preset>`** — 무선 ADB 연결; 프리셋: `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — 안드로이드 및/또는 iOS 기기, DPI/포인트, 스트림 크기, 디스플레이 목록 조회(`--platform ios`는 `--features ios` 필요).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — 패키지명 또는 별칭(`wechat`, `alipay`, 제조사 탐색 `camera`, `settings` 및 20+ 중/영 앱 별칭)으로 실행.
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — 기기의 현재 활성 알림(메시지, 인증 코드, 배달 상태 등)을 최신순으로 읽기(`dumpsys notification --noredact` 사용, 미지원 시 자동 대체).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — 시스템 제스처 또는 키 이벤트 주입.
 
 ### 실시간 세션 및 서버
@@ -479,7 +503,7 @@ cargo build --release --features ios
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Claude Code, Codex, Cursor 등 MCP 클라이언트를 위한 stdio JSON-RPC 2.0 MCP 서버를 실행합니다.`start_session`은 `"mic": "computer|phone"`을 지원합니다(잘못된 값은 오류를 반환).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - 로컬 HTTP API: `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks`(`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop`(`{"serial": "..."}` 또는 전체 중지용 `{}`).
+  - 로컬 HTTP API: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications`(`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks`(`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop`(`{"serial": "..."}` 또는 전체 중지용 `{}`).
 
 ---
 
@@ -508,7 +532,7 @@ cargo build --release --features ios
 <details>
 <summary><strong>ChatGPT Plus나 API 키로 skyphone을 사용할 수 있나요?</strong></summary>
 
-네, **ChatGPT Plus / Pro / ProMax** 모두 유효한 유료 구독이 있으면 사용할 수 있습니다. 실시간 제어는 플랫폼 API 키가 아니라 ChatGPT 로그인 정보(브라우저 OAuth 또는 가져온 Codex CLI 자격 증명)를 사용해 `/realtime/sd` 엔드포인트를 호출합니다. Free 계정은 Skydive 세션을 위해 유료 구독이 필요합니다. 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`)는 Skydive를 사용하지 않으므로 구독 없이 작동합니다.
+네, **ChatGPT Plus / Pro / ProMax** 모두 유효한 유료 구독이 있으면 사용할 수 있습니다. 실시간 제어는 플랫폼 API 키가 아니라 ChatGPT 로그인 정보(브라우저 OAuth 또는 가져온 Codex CLI 자격 증명)를 사용해 `/realtime/sd` 엔드포인트를 호출합니다. Free 계정은 Skydive 세션을 위해 유료 구독이 필요합니다. 직접 MCP 기기 도구(`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`)는 Skydive를 사용하지 않으므로 구독 없이 작동합니다.
 
 </details>
 

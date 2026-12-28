@@ -16,7 +16,7 @@ use skyphone::cli::{
 };
 use skyphone::daemon::DaemonRegistry;
 use skyphone::doctor::{print_human_report, run_doctor, DoctorOptions};
-use skyphone::mcp::{serve_stdio, McpContext};
+use skyphone::mcp::{serve_stdio_with_idle_timeout, McpContext};
 use skyphone::mcp_install::{install_mcp, render_snippet, McpInstallOutcome};
 use skyphone::scrcpy::ScrcpyConfig;
 use skyphone::session::SessionRegistry;
@@ -194,7 +194,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 default_uiautomator: args.uiautomator,
                 default_mic: args.mic,
             };
-            serve_stdio(ctx).await?;
+            serve_stdio_with_idle_timeout(ctx, args.control_idle_secs).await?;
         }
         Command::Open(args) => {
             #[cfg(feature = "ios")]
@@ -217,6 +217,74 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             let serial = adb.select_serial(args.device.as_deref()).await?;
             let msg = skyphone::apps::launch_app(&adb, &serial, &args.app).await?;
             println!("{msg}");
+        }
+        Command::Notifications(args) => {
+            let adb = Adb::discover(cli.adb.as_deref())?;
+            let serial = adb.select_serial(args.device.as_deref()).await?;
+            let items = skyphone::notifications::read_notifications(
+                &adb,
+                &serial,
+                args.include_ongoing,
+                args.package.as_deref(),
+            )
+            .await?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&items)?);
+            } else if items.is_empty() {
+                println!("No active notifications on {serial}.");
+            } else {
+                let now_ms = skyphone::notifications::now_unix_ms();
+                for (idx, n) in items.iter().enumerate() {
+                    let app = n.app_name.as_deref().unwrap_or(&n.package);
+                    let when = skyphone::notifications::format_utc_timestamp(n.post_time_ms);
+                    let rel = skyphone::notifications::format_relative_time(n.post_time_ms, now_ms);
+                    let mut flags = Vec::new();
+                    if n.ongoing {
+                        flags.push("ongoing");
+                    }
+                    if !n.clearable {
+                        flags.push("no-clear");
+                    }
+                    let flag_suffix = if flags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [{}]", flags.join(","))
+                    };
+                    println!(
+                        "[{}] {} ({})  {} ({}){}",
+                        idx + 1,
+                        app,
+                        n.package,
+                        when,
+                        rel,
+                        flag_suffix
+                    );
+                    if !n.title.is_empty() {
+                        println!("  title: {}", n.title);
+                    }
+                    if !n.text.is_empty() {
+                        for (line_idx, line) in n.text.lines().enumerate() {
+                            if line_idx == 0 {
+                                println!("  text: {line}");
+                            } else {
+                                println!("        {line}");
+                            }
+                        }
+                    }
+                    if let Some(big) = n.big_text.as_deref() {
+                        for (line_idx, line) in big.lines().enumerate() {
+                            if line_idx == 0 {
+                                println!("  big_text: {line}");
+                            } else {
+                                println!("            {line}");
+                            }
+                        }
+                    }
+                    if let Some(sub) = n.sub_text.as_deref() {
+                        println!("  sub_text: {sub}");
+                    }
+                }
+            }
         }
         Command::Pair(args) => {
             let adb = Adb::discover(cli.adb.as_deref())?;

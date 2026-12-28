@@ -1,5 +1,6 @@
 package com.skyphone.overlay.net
 
+import com.skyphone.overlay.marks.MarkProtocol
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,7 +33,11 @@ object SkydiveApi {
             "(select_all, copy, paste, undo, redo) or type text directly with computer.text.\n" +
             "- After each action, wait for the screen to change before deciding the next step.\n" +
             "- Ignore the status bar, navigation bar, and any floating overlay bubble; never tap the bubble.\n" +
-            "- Use computer.hangup only when the user asks to end the session."
+            "- Use computer.hangup only when the user asks to end the session.\n" +
+            "- Scroll one step at a time with overlap. Browse up/down with negative/positive dy and left/right " +
+            "with negative/positive dx. Explicit finger swipes go the opposite way. Wait for new content. " +
+            "The device may retry once. If blocked, wait silently for input. Never increase the distance or " +
+            "chain drags to compensate. Use computer.fling only for explicitly requested fast swipes."
 
     fun resolveModel(speedTier: String?, modelOverride: String? = null): String {
         val overrideSlug = modelOverride?.trim().orEmpty()
@@ -79,6 +84,7 @@ object SkydiveApi {
         offerSdp: String,
         model: String = DEFAULT_MODEL,
         reasoningEffort: String = "low",
+        marks: Boolean = false,
     ): JSONObject {
         val computer = JSONObject()
             .put("platform", "macos")
@@ -104,6 +110,7 @@ object SkydiveApi {
             .put("model", model)
             .put("context", ANDROID_SESSION_CONTEXT)
             .put("computer", computer)
+        if (marks) MarkProtocol.enable(session)
         val transport = JSONObject()
             .put("type", "webrtc")
             .put("sdp", offerSdp)
@@ -118,8 +125,9 @@ object SkydiveApi {
         offerSdp: String,
         model: String = DEFAULT_MODEL,
         reasoningEffort: String = "low",
+        marks: Boolean = false,
     ): HandshakeResult {
-        val body = buildHandshakeBody(offerSdp, model, reasoningEffort).toString()
+        val body = buildHandshakeBody(offerSdp, model, reasoningEffort, marks).toString()
         val req = Request.Builder()
             .url(DEFAULT_SD_URL)
             .header("Authorization", "Bearer ${creds.accessToken}")

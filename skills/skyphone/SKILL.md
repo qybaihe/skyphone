@@ -1,6 +1,6 @@
 ---
 name: skyphone
-description: Control an Android phone or emulator in real time with voice, text, or MCP tools. Use when the user wants to connect to or operate an Android phone/emulator (e.g. "连上我的手机", "帮我打开设置", "open Settings/WeChat on my phone", "tap, swipe, or launch an app"), automate mobile UI testing or app QA, inspect device screens, or start a hands-free voice control session via skyphone.
+description: Control an Android phone or emulator in real time with voice, text, or MCP tools. Use when the user wants to connect to or operate an Android phone/emulator (e.g. "连上我的手机", "帮我打开设置", "open Settings/WeChat on my phone", "tap, swipe, or launch an app"), read active phone notifications (WeChat messages, SMS verification codes, delivery status), automate mobile UI testing or app QA, inspect device screens, or start a hands-free voice control session via skyphone.
 ---
 
 # skyphone
@@ -54,6 +54,8 @@ description: Control an Android phone or emulator in real time with voice, text,
 
 4. **Or use direct MCP tools (after `skyphone mcp install --agent codex|claude|cursor`):**
    - `list_devices` -> `screenshot` -> `tap_text` / `tap` / `swipe` / `launch_app` / `nav`
+   - `screenshot` optional crop/zoom for small icons, buttons, or fine text: pass `x`, `y`, `width`, `height` (screenshot pixels) or `center_x`, `center_y` with optional `size` (`small`=1/6, `medium`=1/3 [default], `large`=1/2 of the screen). Regions are clamped to the screen (minimum 16x16 px) and upscaled up to 3x; the text result reports `crop origin=(x0,y0)` and `scale`, so convert local points back with `original_x = x0 + local_x / scale`, `original_y = y0 + local_y / scale` (and scale to the stream size from `list_devices`) before calling `tap` — never pass local cropped coordinates directly to `tap`.
+   - `list_notifications` (`serial`, optional `include_ongoing` [default `true`], optional `package` alias/name) — read active phone notifications (messages, verification codes, delivery updates).
    - `start_session` -> `send_instruction` -> `stop_session` for model-driven control (`start_session` accepts `"voice": true` and `"mic": "computer" | "phone"`; invalid `mic` values are rejected).
 
 5. **Latency tuning (`--speed` / `--model`):**
@@ -69,6 +71,7 @@ description: Control an Android phone or emulator in real time with voice, text,
 6. **Quick deterministic helpers (no model session needed):**
    - `skyphone devices --displays --json` — list devices, resolutions, DPI, and foldable displays.
    - `skyphone open settings|camera|wechat|alipay --device <serial>` — launch apps by alias or package name.
+   - `skyphone notifications [--json] [--include-ongoing false] [--package wechat|com.tencent.mm] --device <serial>` — read active phone notifications (newest first).
    - `skyphone nav back|home|recents|notifications --device <serial>` — system navigation.
    - `skyphone connect mumu|ldplayer|nox|bluestacks` or `skyphone pair <ip:pair_port> --connect <ip:port>`.
    - `skyphone run --dry-run` — verify scrcpy video without signing in.

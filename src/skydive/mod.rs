@@ -1,5 +1,7 @@
 pub mod events;
 pub mod handshake;
+mod marks;
+mod motion;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -19,7 +21,7 @@ use crate::adb::{active_display_id, Adb};
 use crate::auth::{ensure_valid_credentials, DEFAULT_TOKEN_URL};
 use crate::cli::MicSource;
 use crate::geometry::{compute_stream_size, GeometrySnapshot, GeometryTracker};
-use crate::media::audio::{AudioUplinkMixer, MicrophoneCapture, OpusVoipEncoder};
+use crate::media::audio::{AudioUplinkMixer, MicSlot, MicrophoneCapture, OpusVoipEncoder};
 use crate::media::h264::{contains_idr, H264ConfigCache};
 use crate::media::hevc::{is_hevc_keyframe, HevcConfigCache};
 use crate::media::webrtc::{answer_supports_codec, create_peer_and_offer_with_codec, RtcpStats};
@@ -32,13 +34,15 @@ use crate::scrcpy::protocol::{read_video_packet, VideoPacket};
 use crate::scrcpy::{
     start_scrcpy, AudioSource, ScrcpyConfig, ScrcpyGuard, ScrcpySession, VideoCodec,
 };
+use crate::session::AbortOnDrop;
 
 use self::events::{
-    build_command_results, build_input_text_append, build_session_close, is_executable_op,
-    summarize_command, unix_millis_f64, CommandResult, ComputerCommand, ServerEvent,
+    build_command_results, build_input_text_append, build_session_close, frame_ntp_age_ms,
+    is_executable_op, summarize_command, unix_millis_f64, CommandResult, ComputerCommand,
+    ServerEvent,
 };
 use self::handshake::{
-    create_session_with_config, SessionConfig, TargetDevice, DEFAULT_MODEL, ULTRAFAST_MODEL,
+    create_session_for_screen, SessionConfig, TargetDevice, DEFAULT_MODEL, ULTRAFAST_MODEL,
 };
 
 const NO_FRAME_GRACE: Duration = Duration::from_secs(6);
@@ -100,6 +104,19 @@ impl CodecPolicy {
             NoFrameRecovery::RestartH264
         }
     }
+}
+
+/// Switch the active scrcpy codec during automatic fallback or recovery.
+/// An explicit `video_encoder` is codec-specific (e.g. `OMX.google.h264.encoder`),
+/// so switching away from the requested codec clears it to let scrcpy pick a
+/// matching encoder, and returning to the requested codec restores it.
+fn switch_session_codec(cfg: &mut ScrcpyConfig, codec: VideoCodec, requested: &ScrcpyConfig) {
+    cfg.video_codec = codec;
+    cfg.video_encoder = if codec == requested.video_codec {
+        requested.video_encoder.clone()
+    } else {
+        None
+    };
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -278,7 +295,7 @@ impl Clone for SessionOptions {
         Self {
             adb: self.adb.clone(),
             serial: self.serial.clone(),
-            scrcpy: self.scrcpy,
+            scrcpy: self.scrcpy.clone(),
             platform: self.platform.clone(),
             reasoning: self.reasoning.clone(),
             speed: self.speed,
@@ -391,6 +408,7 @@ impl VideoFeed {
 }
 
 pub struct SharedVideo {
+    motion: motion::Monitor,
     feed: Mutex<VideoFeed>,
     notify: Notify,
     eof: AtomicBool,
@@ -402,6 +420,7 @@ pub struct SharedVideo {
 impl SharedVideo {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
+            motion: motion::Monitor::default(),
             feed: Mutex::new(VideoFeed::new()),
             notify: Notify::new(),
             eof: AtomicBool::new(false),
@@ -454,6 +473,7 @@ impl SharedVideo {
             feed.reset_encoder();
         }
         let gen = self.reader_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.motion.reset();
         spawn_video_reader(
             video,
             Arc::clone(self),
@@ -479,6 +499,8 @@ fn spawn_video_reader<R>(
 ) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
+    #[cfg(feature = "visual-scroll")]
+    let mut decode = (cfg.video_codec == VideoCodec::H264).then(|| shared.motion.decoder(gen));
     let default_dur = Duration::from_secs_f64(1.0 / cfg.fps.max(1) as f64);
     tokio::spawn(async move {
         loop {
@@ -586,6 +608,10 @@ fn spawn_video_reader<R>(
                         feed.latest = Some((prepared.clone(), dur));
                         feed.seq += 1;
                         drop(feed);
+                        #[cfg(feature = "visual-scroll")]
+                        if let Some(decoder) = decode.as_mut() {
+                            decoder(prepared.clone(), is_key, geometry.load().rotation_epoch);
+                        }
                         if let Some(obs) = shared.observer() {
                             obs.on_encoded_frame(EncodedVideoFrame {
                                 codec: cfg.video_codec,
@@ -651,6 +677,7 @@ pub async fn dry_run_device(
     serial: &str,
     scrcpy_cfg: ScrcpyConfig,
     duration_secs: f64,
+    restore_display_sleep: bool,
 ) -> Result<DryRunReport> {
     let info = adb.device_info(serial, scrcpy_cfg.max_long_edge).await?;
     let (est_w, est_h) = info
@@ -660,7 +687,7 @@ pub async fn dry_run_device(
         .unwrap_or((480, 1056));
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(est_w, est_h));
     let power_snap = adb.power_settings_snapshot(serial).await.ok();
-    let session = start_scrcpy(adb, serial, scrcpy_cfg).await?;
+    let session = start_scrcpy(adb, serial, scrcpy_cfg.clone()).await?;
     let ScrcpySession {
         mut guard,
         handshake,
@@ -674,10 +701,17 @@ pub async fn dry_run_device(
     }
     guard.power_snapshot = power_snap;
     let screen = preflight_wake_and_lock(adb, serial, &control, &mut guard).await;
+    guard.woke_display &= restore_display_sleep;
     let mut executor = ActionExecutor::new(control.clone(), Arc::clone(&geometry));
     let shared_video = SharedVideo::new();
     shared_video
-        .attach(video, Arc::clone(&geometry), scrcpy_cfg, true, &control)
+        .attach(
+            video,
+            Arc::clone(&geometry),
+            scrcpy_cfg.clone(),
+            true,
+            &control,
+        )
         .await;
     let sigterm = crate::signal::sigterm_future()
         .await
@@ -861,8 +895,10 @@ pub async fn run_nav_action(
         bitrate: tier.bitrate,
         display_id,
         video_codec: VideoCodec::H264,
+        video_encoder: None,
         phone_audio: false,
         phone_mic: false,
+        keep_active: false,
     };
     let info = adb.device_info(serial, cfg.max_long_edge).await?;
     let (est_w, est_h) = info
@@ -872,7 +908,7 @@ pub async fn run_nav_action(
         .unwrap_or((480, 1056));
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(est_w, est_h));
     let power_snap = adb.power_settings_snapshot(serial).await.ok();
-    let session = start_scrcpy(adb, serial, cfg).await?;
+    let session = start_scrcpy(adb, serial, cfg.clone()).await?;
     let ScrcpySession {
         mut guard,
         handshake: _,
@@ -981,6 +1017,7 @@ enum LocalPreviewOutcome {
 /// Streams local scrcpy H.264 frames to the observer without credentials, WebRTC, or Skydive.
 /// Upgrades in place to `run_session_supervisor` only after the observer signals retry.
 pub async fn run_local_preview(mut opts: SessionOptions) -> Result<SessionSummary> {
+    let _shared_control = SharedControlGuard(opts.shared_control.clone());
     if let Some(obs) = &opts.observer {
         obs.on_phase(SessionPhase::Connecting);
     }
@@ -1015,7 +1052,7 @@ pub async fn run_local_preview(mut opts: SessionOptions) -> Result<SessionSummar
     let shared_video = SharedVideo::new();
     shared_video.set_observer(opts.observer.clone());
     let auto_display = opts.scrcpy.display_id.is_none();
-    let mut cfg = opts.scrcpy;
+    let mut cfg = opts.scrcpy.clone();
     cfg.phone_audio = false;
     cfg.phone_mic = false;
     let mut codec_policy = CodecPolicy::new(opts.scrcpy.video_codec, opts.codec_fallback);
@@ -1023,6 +1060,7 @@ pub async fn run_local_preview(mut opts: SessionOptions) -> Result<SessionSummar
         &opts.adb,
         &opts.serial,
         &mut cfg,
+        &opts.scrcpy,
         auto_display,
         &codec_policy,
         &geometry,
@@ -1216,7 +1254,21 @@ async fn wait_for_local_preview_until<F: std::future::Future<Output = ()>>(
     }
 }
 
+/// Clears the shared control watch slot when the session future ends for any reason
+/// (normal return, error, or cancellation) so registry readers never keep a dead
+/// `ControlHandle` alive or hand it out after the session is over.
+struct SharedControlGuard(Option<tokio::sync::watch::Sender<Option<ControlHandle>>>);
+
+impl Drop for SharedControlGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(None);
+        }
+    }
+}
+
 pub async fn run_session(opts: SessionOptions) -> Result<SessionSummary> {
+    let _shared_control = SharedControlGuard(opts.shared_control.clone());
     if let Some(obs) = &opts.observer {
         obs.on_phase(SessionPhase::Connecting);
     }
@@ -1252,12 +1304,13 @@ pub async fn run_session(opts: SessionOptions) -> Result<SessionSummary> {
     let shared_video = SharedVideo::new();
     shared_video.set_observer(opts.observer.clone());
     let auto_display = opts.scrcpy.display_id.is_none();
-    let mut cfg = opts.scrcpy;
+    let mut cfg = opts.scrcpy.clone();
     let mut codec_policy = CodecPolicy::new(opts.scrcpy.video_codec, opts.codec_fallback);
     let (mut stream, initial_screen) = open_stream_attached(
         &opts.adb,
         &opts.serial,
         &mut cfg,
+        &opts.scrcpy,
         auto_display,
         &codec_policy,
         &geometry,
@@ -1302,6 +1355,7 @@ async fn open_stream_attached(
     adb: &Adb,
     serial: &str,
     cfg: &mut ScrcpyConfig,
+    requested_scrcpy: &ScrcpyConfig,
     auto_display: bool,
     codec_policy: &CodecPolicy,
     geometry: &Arc<GeometryTracker>,
@@ -1318,13 +1372,13 @@ async fn open_stream_attached(
         }
     }
     let allow_h265 = codec_policy.allow_startup_h265_fallback();
-    let mut session = match start_scrcpy(adb, serial, *cfg).await {
+    let mut session = match start_scrcpy(adb, serial, cfg.clone()).await {
         Ok(s) => s,
         Err(e) if cfg.video_codec == VideoCodec::H264 && allow_h265 => {
             tracing::warn!("H.264 scrcpy startup failed ({e}); probing H.265 fallback");
             eprintln!("Warning: H.264 encoder failed ({e}); trying H.265 fallback...");
-            cfg.video_codec = VideoCodec::H265;
-            start_scrcpy(adb, serial, *cfg).await.map_err(|e2| {
+            switch_session_codec(cfg, VideoCodec::H265, requested_scrcpy);
+            start_scrcpy(adb, serial, cfg.clone()).await.map_err(|e2| {
                 anyhow::anyhow!("H.264 failed ({e}); H.265 fallback also failed: {e2}")
             })?
         }
@@ -1344,8 +1398,8 @@ async fn open_stream_attached(
         session.guard.cleanup().await;
         if cfg.video_codec == VideoCodec::H264 && allow_h265 {
             tracing::warn!("scrcpy did not negotiate H.264; probing H.265 fallback");
-            cfg.video_codec = VideoCodec::H265;
-            session = start_scrcpy(adb, serial, *cfg).await?;
+            switch_session_codec(cfg, VideoCodec::H265, requested_scrcpy);
+            session = start_scrcpy(adb, serial, cfg.clone()).await?;
         } else {
             anyhow::bail!(
                 "scrcpy negotiated unexpected codec {:?}",
@@ -1366,7 +1420,13 @@ async fn open_stream_attached(
     // Disarm both explicit cleanup and Drop before the next cancellation point.
     guard.woke_display &= restore_display_sleep;
     shared
-        .attach(video, Arc::clone(geometry), *cfg, secure_hint, &control)
+        .attach(
+            video,
+            Arc::clone(geometry),
+            cfg.clone(),
+            secure_hint,
+            &control,
+        )
         .await;
     Ok((
         DeviceStream {
@@ -1396,6 +1456,7 @@ async fn reopen_scrcpy_preserving_session(
         &opts.adb,
         &opts.serial,
         cfg,
+        &opts.scrcpy,
         auto_display,
         codec_policy,
         geometry,
@@ -1523,6 +1584,29 @@ fn spawn_phone_audio_task(
             }
         }
     })
+}
+
+async fn drain_pcm_queue(rx: &Mutex<mpsc::UnboundedReceiver<Vec<i16>>>) {
+    let mut drained = rx.lock().await;
+    while drained.try_recv().is_ok() {}
+}
+
+/// Opens or releases the computer microphone to match `want`, keeping `voice_active` in sync.
+/// Releasing always stops the cpal producer before draining queued frames so mute never keeps
+/// the OS input device open or leaves stale frames accumulating while no consumer is reading.
+async fn sync_computer_mic<T>(
+    mic: &mut MicSlot<T>,
+    want: bool,
+    open: impl FnOnce() -> Result<T>,
+    mic_pcm_rx: &Mutex<mpsc::UnboundedReceiver<Vec<i16>>>,
+    voice_active: &AtomicBool,
+) -> Result<bool> {
+    let opened = mic.sync(want, open)?;
+    voice_active.store(opened, Ordering::SeqCst);
+    if !opened {
+        drain_pcm_queue(mic_pcm_rx).await;
+    }
+    Ok(opened)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1699,9 +1783,34 @@ async fn run_session_supervisor(
         Arc::clone(geometry),
         opts.restore_clipboard,
     )));
+    executor
+        .lock()
+        .await
+        .attach_ime_probe(crate::ime::ImeProbe::new(
+            opts.adb.clone(),
+            opts.serial.clone(),
+            physical_size,
+        ));
     let mut input_watchdog = crate::adapt::InputWatchdog::default();
     let mut pending_paste: Option<(Instant, u64)> = None;
     let mut shutdown = ShutdownWatch::new(&mut stop_rx).await?;
+    let mut board = match shutdown
+        .run(marks::Board::start(&opts.adb, &opts.serial))
+        .await
+    {
+        Ok(board) => board?,
+        Err(signal) => {
+            let snap = geometry.load();
+            return Ok(SessionSummary {
+                session_id: None,
+                video_width: snap.video_w,
+                video_height: snap.video_h,
+                frames_received: shared_video.feed.lock().await.frame_count,
+                actions_executed: 0,
+                stop_reason: signal.stop_reason().to_owned(),
+            });
+        }
+    };
     let http_client = crate::http::build_http_client()?;
     let started_at = tokio::time::Instant::now();
     let actions_executed = AtomicU64::new(0);
@@ -1711,24 +1820,24 @@ async fn run_session_supervisor(
     let (mic_pcm_tx, mic_pcm_rx) = mpsc::unbounded_channel::<Vec<i16>>();
     let mic_pcm_rx = Arc::new(Mutex::new(mic_pcm_rx));
     let voice_active = Arc::new(AtomicBool::new(false));
-    let mut _mic = None;
+    let mut mic = MicSlot::new();
     let (phone_pcm_tx, phone_pcm_rx) = mpsc::unbounded_channel::<Vec<i16>>();
     let phone_pcm_rx = Arc::new(Mutex::new(phone_pcm_rx));
     let phone_audio_active = Arc::new(AtomicBool::new(false));
-    let mut phone_audio_task: Option<tokio::task::JoinHandle<()>> = None;
-    let reattach_phone_audio = |task: &mut Option<tokio::task::JoinHandle<()>>,
-                                active: &Arc<AtomicBool>,
-                                stream: &mut DeviceStream| {
-        if let Some(old) = task.take() {
-            old.abort();
-        }
-        if let Some(audio_stream) = stream.audio.take() {
-            active.store(true, Ordering::SeqCst);
-            *task = Some(spawn_phone_audio_task(audio_stream, phone_pcm_tx.clone()));
-        } else {
-            active.store(false, Ordering::SeqCst);
-        }
-    };
+    let mut phone_audio_task: Option<AbortOnDrop> = None;
+    let reattach_phone_audio =
+        |task: &mut Option<AbortOnDrop>, active: &Arc<AtomicBool>, stream: &mut DeviceStream| {
+            *task = None;
+            if let Some(audio_stream) = stream.audio.take() {
+                active.store(true, Ordering::SeqCst);
+                *task = Some(AbortOnDrop(spawn_phone_audio_task(
+                    audio_stream,
+                    phone_pcm_tx.clone(),
+                )));
+            } else {
+                active.store(false, Ordering::SeqCst);
+            }
+        };
     reattach_phone_audio(&mut phone_audio_task, &phone_audio_active, stream);
     let mut current_phase = SessionPhase::Connecting;
     let mut last_telemetry_at = Instant::now();
@@ -1769,7 +1878,7 @@ async fn run_session_supervisor(
             tracing::warn!(
                 "remote SDP answer did not negotiate H.265; forcing H.264 for Skydive session rebuild"
             );
-            cfg.video_codec = offer_codec;
+            switch_session_codec(cfg, offer_codec, &opts.scrcpy);
             if let Ok(sc) = reopen_scrcpy_preserving_session(
                 opts,
                 stream,
@@ -1791,7 +1900,7 @@ async fn run_session_supervisor(
         let stop_notify = Arc::new(Notify::new());
         let peer_dropped = Arc::new(AtomicBool::new(false));
         let ice_failed = Arc::new(AtomicBool::new(false));
-        let (dc_msg_tx, mut dc_msg_rx) = mpsc::unbounded_channel::<String>();
+        let (dc_msg_tx, dc_msg_rx) = mpsc::unbounded_channel::<String>();
 
         peer.data_channel.on_open(Box::new(move || {
             Box::pin(async move {
@@ -1860,7 +1969,7 @@ async fn run_session_supervisor(
             None
         };
         let hs = match shutdown
-            .run(create_session_with_config(
+            .run(create_session_for_screen(
                 session_client.as_ref().unwrap_or(&http_client),
                 &opts.sd_url,
                 creds,
@@ -1871,6 +1980,7 @@ async fn run_session_supervisor(
                     model: Some(session_model.clone()),
                     target: TargetDevice::Android,
                 },
+                board.is_some(),
             ))
             .await
         {
@@ -1955,7 +2065,7 @@ async fn run_session_supervisor(
                 eprintln!(
                     "Warning: remote endpoint did not negotiate H.265; retrying session with H.264..."
                 );
-                cfg.video_codec = VideoCodec::H264;
+                switch_session_codec(cfg, VideoCodec::H264, &opts.scrcpy);
                 match reopen_scrcpy_preserving_session(
                     opts,
                     stream,
@@ -2010,7 +2120,7 @@ async fn run_session_supervisor(
         let video_track = Arc::clone(&peer.video_track);
         let pc_for_video = Arc::clone(&peer.pc);
         let sv = Arc::clone(shared_video);
-        let video_task = tokio::spawn(async move {
+        let video_task = AbortOnDrop(tokio::spawn(async move {
             let mut last_sent_seq = 0u64;
             let mut last_force = 0u64;
             loop {
@@ -2052,38 +2162,42 @@ async fn run_session_supervisor(
                 }
                 let _ = tokio::time::timeout(Duration::from_millis(200), notified).await;
             }
-        });
+        }));
 
         let want_voice = opts.voice || voice_rx.as_ref().is_some_and(|rx| *rx.borrow());
         match opts.mic {
             MicSource::Computer => {
-                if want_voice && _mic.is_none() {
-                    match MicrophoneCapture::start_pcm(mic_pcm_tx.clone()) {
-                        Ok(mic) => {
-                            println!(
-                                "Voice input active (mic=computer). Speak to control your phone (Ctrl+C to stop)."
-                            );
-                            voice_active.store(true, Ordering::SeqCst);
-                            _mic = Some(mic);
-                        }
-                        Err(e) => {
-                            tracing::warn!("{e}");
-                            eprintln!("Warning: {e}");
-                            if opts.voice
-                                && opts.text.is_none()
-                                && !opts.interactive_stdin
-                                && !opts.phone_audio
-                                && instruction_rx.is_none()
-                                && voice_rx.is_none()
-                            {
-                                close_peer_bounded(&peer.pc).await;
-                                video_task.abort();
-                                return Err(e);
-                            }
+                let was_open = mic.is_open();
+                match sync_computer_mic(
+                    &mut mic,
+                    want_voice,
+                    || MicrophoneCapture::start_pcm(mic_pcm_tx.clone()),
+                    &mic_pcm_rx,
+                    &voice_active,
+                )
+                .await
+                {
+                    Ok(true) if !was_open => {
+                        println!(
+                            "Voice input active (mic=computer). Speak to control your phone (Ctrl+C to stop)."
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!("{e}");
+                        eprintln!("Warning: {e}");
+                        if opts.voice
+                            && opts.text.is_none()
+                            && !opts.interactive_stdin
+                            && !opts.phone_audio
+                            && instruction_rx.is_none()
+                            && voice_rx.is_none()
+                        {
+                            close_peer_bounded(&peer.pc).await;
+                            video_task.abort();
+                            return Err(e);
                         }
                     }
-                } else if !want_voice {
-                    voice_active.store(false, Ordering::SeqCst);
                 }
                 if opts.phone_audio && phone_audio_active.load(Ordering::SeqCst) {
                     println!("Phone audio capture active (48kHz Opus -> WebRTC uplink).");
@@ -2124,7 +2238,7 @@ async fn run_session_supervisor(
         let phone_audio_for_task = Arc::clone(&phone_audio_active);
         let mic_source = opts.mic;
         let voice_mutable = voice_rx.is_some();
-        let audio_task = tokio::spawn(async move {
+        let audio_task = AbortOnDrop(tokio::spawn(async move {
             let mut encoder = match OpusVoipEncoder::new() {
                 Ok(e) => Some(e),
                 Err(e) => {
@@ -2197,7 +2311,7 @@ async fn run_session_supervisor(
                     AudioInput::Tick => {}
                 }
             }
-        });
+        }));
 
         let stdin_task = if opts.interactive_stdin && !opts.once && std::io::stdin().is_terminal() {
             println!("Type instructions and press Enter (Ctrl+C to stop).");
@@ -2241,9 +2355,13 @@ async fn run_session_supervisor(
         let mut send_session_close = false;
         let mut reconnect_session = false;
         let mut codec_rebuild = false;
+        let mut bridge_error: Option<anyhow::Error> = None;
+        let mut inbox = motion::Inbox::new(dc_msg_rx, shared_video.motion.subscribe());
         let mut session_established = false;
         let mut initial_ice_failure = false;
 
+        // Bridge errors break out to the shared teardown below (instead of returning early
+        // with `?`) so tasks, the microphone, and the peer are always released.
         'bridge: loop {
             tokio::select! {
                 signal = shutdown.wait() => {
@@ -2273,28 +2391,29 @@ async fn run_session_supervisor(
                     let want = voice_rx.as_mut().is_some_and(|rx| *rx.borrow_and_update());
                     match opts.mic {
                         MicSource::Computer => {
-                            if want && _mic.is_none() {
-                                match MicrophoneCapture::start_pcm(mic_pcm_tx.clone()) {
-                                    Ok(mic) => {
-                                        voice_active.store(true, Ordering::SeqCst);
-                                        _mic = Some(mic);
-                                        tracing::info!("voice input enabled (mic=computer)");
-                                    }
-                                    Err(e) => tracing::warn!("failed to enable voice input: {e}"),
+                            let was_open = mic.is_open();
+                            match sync_computer_mic(
+                                &mut mic,
+                                want,
+                                || MicrophoneCapture::start_pcm(mic_pcm_tx.clone()),
+                                &mic_pcm_rx,
+                                &voice_active,
+                            )
+                            .await
+                            {
+                                Ok(true) if !was_open => {
+                                    tracing::info!("voice input enabled (mic=computer)");
                                 }
-                            } else if !want && _mic.is_some() {
-                                _mic = None;
-                                voice_active.store(false, Ordering::SeqCst);
-                                let mut drained = mic_pcm_rx.lock().await;
-                                while drained.try_recv().is_ok() {}
-                                tracing::info!("voice input muted (mic=computer)");
+                                Ok(false) if was_open => {
+                                    tracing::info!("voice input muted (mic=computer)");
+                                }
+                                Ok(_) => {}
+                                Err(e) => tracing::warn!("failed to enable voice input: {e}"),
                             }
                         }
                         MicSource::Phone => {
                             if want && phone_audio_active.load(Ordering::SeqCst) {
-                                let mut drained = phone_pcm_rx.lock().await;
-                                while drained.try_recv().is_ok() {}
-                                drop(drained);
+                                drain_pcm_queue(&phone_pcm_rx).await;
                                 voice_active.store(true, Ordering::SeqCst);
                                 tracing::info!(
                                     "voice input enabled (mic=phone, audio_source={})",
@@ -2307,8 +2426,7 @@ async fn run_session_supervisor(
                                     );
                                 }
                                 voice_active.store(false, Ordering::SeqCst);
-                                let mut drained = phone_pcm_rx.lock().await;
-                                while drained.try_recv().is_ok() {}
+                                drain_pcm_queue(&phone_pcm_rx).await;
                                 tracing::info!("voice input muted (mic=phone)");
                             }
                         }
@@ -2324,7 +2442,10 @@ async fn run_session_supervisor(
                         Some(text) => {
                             let enriched = enrich_instruction(opts, geometry, physical_size, &text).await;
                             let payload = build_input_text_append(&enriched).to_string();
-                            peer.data_channel.send_text(payload).await?;
+                            if let Err(e) = peer.data_channel.send_text(payload).await {
+                                bridge_error = Some(e.into());
+                                break 'bridge;
+                            }
                             set_phase(SessionPhase::Controlling, &mut current_phase);
                             println!("Sent instruction: {text}");
                         }
@@ -2353,12 +2474,21 @@ async fn run_session_supervisor(
                     reconnect_session = true;
                     break 'bridge;
                 }
-                maybe_msg = dc_msg_rx.recv() => {
-                    let Some(raw) = maybe_msg else {
+                incoming = inbox.next() => {
+                    let incoming = match incoming {
+                        Ok(v) => v,
+                        Err(e) => {
+                            bridge_error = Some(e.into());
+                            break 'bridge;
+                        }
+                    };
+                    let Some((event, mut resume)) = incoming else {
                         reconnect_session = true;
                         break 'bridge;
                     };
-                    let event = ServerEvent::parse(&raw)?;
+                    if let (Some(board), Some(wire)) = (&mut board, &resume.preview) {
+                        board.preview(wire, geometry.load()).await;
+                    }
                     match event {
                         ServerEvent::SessionCreated(v) => {
                             session_established = true;
@@ -2372,7 +2502,10 @@ async fn run_session_supervisor(
                                 if let Some(prompt) = &opts.text {
                                     let enriched = enrich_instruction(opts, geometry, physical_size, prompt).await;
                                     let payload = build_input_text_append(&enriched).to_string();
-                                    peer.data_channel.send_text(payload).await?;
+                                    if let Err(e) = peer.data_channel.send_text(payload).await {
+                                        bridge_error = Some(e.into());
+                                        break 'bridge;
+                                    }
                                     initial_prompt_sent = true;
                                     set_phase(SessionPhase::Controlling, &mut current_phase);
                                     println!("Sent instruction: {prompt}");
@@ -2391,10 +2524,12 @@ async fn run_session_supervisor(
                             if screen.locked {
                                 tracing::info!("executing commands on lock screen");
                             }
-                            let mut results = Vec::with_capacity(updates.len());
+                            let terminal = motion::terminal(&updates);
+                            let mut results = resume.results;
                             let mut stop_after_batch = false;
                             let mut hangup_after_batch = false;
-                            for u in updates {
+                            let mut updates = updates.into_iter();
+                            while let Some(u) = updates.next() {
                                 if !is_executable_op(&u.op) {
                                     tracing::debug!(
                                         "skipping non-ready computer.commands update op={} command_id={}",
@@ -2405,7 +2540,11 @@ async fn run_session_supervisor(
                                 }
                                 let cmd_type = command_type_name(&u.command);
                                 let cmd_summary = summarize_command(&u.command);
-                                let action_start = Instant::now();
+                                if !terminal && matches!(u.command, ComputerCommand::Scroll { .. }) && resume.completed.is_none() {
+                                    inbox.start_scroll(executor.clone(), batch_seq, u, updates, results);
+                                    continue 'bridge;
+                                }
+                                let action_start = resume.completed.as_ref().map_or_else(Instant::now, |(started, _)| *started);
                                 let ts = unix_millis_f64();
                                 let mut extra_timing = String::new();
                                 if hangup_after_batch {
@@ -2421,7 +2560,17 @@ async fn run_session_supervisor(
                                     continue;
                                 }
                                 let outcome = match &u.command {
+                                    ComputerCommand::Drawing { payload } => {
+                                        match &mut board {
+                                            Some(board) => board.draw(payload, &u.command_id, geometry.load()).await,
+                                            None => Err("unsupported_drawing".to_string()),
+                                        }
+                                    }
+                                    ComputerCommand::Scroll { .. } if !terminal => {
+                                        resume.completed.take().expect("scroll resumed").1
+                                    }
                                     ComputerCommand::LaunchApp { app } => {
+                                        executor.lock().await.invalidate_ime();
                                         crate::apps::launch_app(&opts.adb, &opts.serial, app)
                                             .await
                                             .map(|msg| tracing::info!("[action] computer.launch_app app={app} -> {msg}"))
@@ -2442,7 +2591,11 @@ async fn run_session_supervisor(
                                             let (wx, wy) = el.center_wire(physical_size.0, physical_size.1, &snap);
                                             let (vx, vy) = snap.map_point(wx as f64, wy as f64);
                                             extra_timing = format!("video_xy=({vx},{vy})");
-                                            let ctrl = executor.lock().await.control_handle();
+                                            let ctrl = {
+                                                let mut ex = executor.lock().await;
+                                                ex.invalidate_ime();
+                                                ex.control_handle()
+                                            };
                                             ctrl.tap_pixel(vx, vy, snap.video_w, snap.video_h).await
                                         }
                                         .await;
@@ -2479,9 +2632,17 @@ async fn run_session_supervisor(
                                             let (vx, vy) = ex.cursor_video_pos();
                                             extra_timing = format!("video_xy=({vx},{vy})");
                                         }
-                                        ex.execute(&u.command)
+                                        ex.execute_command(&u.command).await
                                     }
                                 };
+                                if let Some(age) =
+                                    frame_ntp_age_ms(u.input_video_capture_ntp_ms, ts as u64)
+                                {
+                                    if !extra_timing.is_empty() {
+                                        extra_timing.push(' ');
+                                    }
+                                    extra_timing.push_str(&format!("frame_ntp_age={age}ms"));
+                                }
                                 let elapsed_ms = action_start.elapsed().as_secs_f64() * 1000.0;
                                 let entry = match outcome {
                                     Ok(()) => {
@@ -2544,7 +2705,10 @@ async fn run_session_supervisor(
                             if !results.is_empty() {
                                 let held_modifiers = executor.lock().await.held_modifiers();
                                 let ack = build_command_results(results, &held_modifiers).to_string();
-                                peer.data_channel.send_text(ack).await?;
+                                if let Err(e) = peer.data_channel.send_text(ack).await {
+                                    bridge_error = Some(e.into());
+                                    break 'bridge;
+                                }
                             }
                             shared_video.force_seq.fetch_add(1, Ordering::SeqCst);
                             shared_video.notify.notify_waiters();
@@ -2595,6 +2759,11 @@ async fn run_session_supervisor(
                 }
                 _ = watchdog_tick.tick() => {
                     tick_count += 1;
+                    if tick_count % 6 == 0 {
+                        if let Some(board) = &mut board {
+                            board.ping().await;
+                        }
+                    }
                     let now = Instant::now();
                     let (seq, no_frames_expired, total_frames) = {
                         let f = shared_video.feed.lock().await;
@@ -2649,7 +2818,7 @@ async fn run_session_supervisor(
                                     NO_FRAME_GRACE.as_secs()
                                 );
                                 eprintln!("Warning: H.264 produced no frames; switching to H.265 fallback...");
-                                cfg.video_codec = VideoCodec::H265;
+                                switch_session_codec(cfg, VideoCodec::H265, &opts.scrcpy);
                                 match reopen_scrcpy_preserving_session(opts, stream, cfg, auto_display, &executor, geometry, shared_video, codec_policy).await {
                                     Ok(sc) => {
                                         screen = sc;
@@ -2658,7 +2827,7 @@ async fn run_session_supervisor(
                                     }
                                     Err(e) => {
                                         tracing::warn!("H.265 scrcpy restart failed ({e}); reverting to H.264");
-                                        cfg.video_codec = VideoCodec::H264;
+                                        switch_session_codec(cfg, VideoCodec::H264, &opts.scrcpy);
                                         if let Ok(sc) = reopen_scrcpy_preserving_session(opts, stream, cfg, auto_display, &executor, geometry, shared_video, codec_policy).await {
                                             screen = sc;
                                             reattach_phone_audio(&mut phone_audio_task, &phone_audio_active, stream);
@@ -2802,12 +2971,20 @@ async fn run_session_supervisor(
         if let Some(t) = stdin_task {
             t.abort();
         }
+        // Release the OS microphone before any bounded close/reconnect/preview-retry wait so
+        // the input device is never held while no bridge loop is consuming frames.
+        voice_active.store(false, Ordering::SeqCst);
+        mic.release();
+        drain_pcm_queue(&mic_pcm_rx).await;
         executor.lock().await.release_all_modifiers();
         if exit_all {
             flush_data_channel_on_exit(&peer.data_channel, send_session_close).await;
         }
         close_peer_bounded(&peer.pc).await;
 
+        if let Some(err) = bridge_error {
+            return Err(err);
+        }
         if exit_all {
             break 'session;
         }
@@ -2847,9 +3024,7 @@ async fn run_session_supervisor(
         }
     }
 
-    if let Some(t) = phone_audio_task {
-        t.abort();
-    }
+    drop(phone_audio_task);
     let final_frames = shared_video.feed.lock().await.frame_count;
     let snap = geometry.load();
     Ok(SessionSummary {
@@ -2953,6 +3128,7 @@ fn command_type_name(cmd: &ComputerCommand) -> &str {
         ComputerCommand::LaunchApp { .. } => "computer.launch_app",
         ComputerCommand::TapText { .. } => "computer.tap_text",
         ComputerCommand::Invalid { command_type, .. } => command_type.as_str(),
+        ComputerCommand::Drawing { .. } => "computer.drawing",
         ComputerCommand::Unknown => "computer.other",
     }
 }
@@ -2962,6 +3138,21 @@ mod tests {
     use super::*;
     use crate::cli::SpeedTier;
     use crate::scrcpy::protocol::{FLAG_CODEC_CONFIG, FLAG_KEYFRAME, FLAG_STREAM_META};
+
+    #[tokio::test]
+    async fn shared_control_guard_clears_handle_on_drop() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (_server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let ctrl = ControlHandle::new(rd, wr, true);
+
+        let (tx, rx) = tokio::sync::watch::channel(Some(ctrl));
+        assert!(rx.borrow().is_some());
+        drop(SharedControlGuard(Some(tx)));
+        assert!(rx.borrow().is_none());
+    }
 
     #[tokio::test]
     async fn audio_tick_releases_idle_receivers_for_mute_and_reenable() {
@@ -3011,6 +3202,105 @@ mod tests {
             next_audio_input(&rx, &rx, false, &mut tick).await,
             AudioInput::Tick
         ));
+    }
+
+    #[tokio::test]
+    async fn computer_mic_releases_on_mute_reconnect_and_teardown_without_leaking() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct FakeMic(Arc<AtomicUsize>);
+        impl Drop for FakeMic {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let drops = Arc::new(AtomicUsize::new(0));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = mpsc::unbounded_channel::<Vec<i16>>();
+        let rx = Arc::new(Mutex::new(rx));
+        let (_phone_tx, phone_rx) = mpsc::unbounded_channel::<Vec<i16>>();
+        let phone_rx = Arc::new(Mutex::new(phone_rx));
+        let voice_active = Arc::new(AtomicBool::new(false));
+        let mut mic = MicSlot::new();
+
+        let open = || {
+            let drops = Arc::clone(&drops);
+            let opens = Arc::clone(&opens);
+            move || {
+                opens.fetch_add(1, Ordering::SeqCst);
+                Ok(FakeMic(drops))
+            }
+        };
+
+        assert!(
+            sync_computer_mic(&mut mic, true, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert!(voice_active.load(Ordering::SeqCst));
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+
+        assert!(
+            sync_computer_mic(&mut mic, true, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+
+        // Mirror the real audio uplink task while muting: it parks on `next_audio_input`
+        // holding the receiver lock until the next tick observes `voice_active == false`.
+        let consumer = tokio::spawn({
+            let rx = Arc::clone(&rx);
+            let phone_rx = Arc::clone(&phone_rx);
+            let voice_active = Arc::clone(&voice_active);
+            async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(5));
+                loop {
+                    let enabled = voice_active.load(Ordering::SeqCst);
+                    let _ = next_audio_input(&rx, &phone_rx, enabled, &mut tick).await;
+                }
+            }
+        });
+        tx.send(vec![1]).unwrap();
+        tx.send(vec![2]).unwrap();
+        tokio::task::yield_now().await;
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            sync_computer_mic(&mut mic, false, open(), &rx, &voice_active),
+        )
+        .await
+        .expect("mute must not deadlock on the receiver lock")
+        .unwrap();
+        consumer.abort();
+
+        assert!(!mic.is_open());
+        assert!(!voice_active.load(Ordering::SeqCst));
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert!(rx.lock().await.try_recv().is_err());
+
+        assert!(
+            !sync_computer_mic(&mut mic, false, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert!(
+            sync_computer_mic(&mut mic, true, open(), &rx, &voice_active)
+                .await
+                .unwrap()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        tx.send(vec![3]).unwrap();
+
+        // Bridge teardown (stop, reconnect, preview-only fallback) releases before any wait.
+        voice_active.store(false, Ordering::SeqCst);
+        assert!(mic.release());
+        assert!(!mic.release());
+        drain_pcm_queue(&rx).await;
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert!(rx.lock().await.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -3538,6 +3828,44 @@ mod tests {
         );
         assert!(!policy.allow_startup_h265_fallback());
         assert!(!policy.should_retry_as_h264(VideoCodec::H265, h265_answer));
+    }
+
+    #[test]
+    fn codec_switch_clears_explicit_video_encoder_on_fallback_and_restores_on_revert() {
+        let requested = ScrcpyConfig {
+            video_codec: VideoCodec::H264,
+            video_encoder: Some("OMX.google.h264.encoder".to_owned()),
+            ..Default::default()
+        };
+        let mut cfg = requested.clone();
+        assert!(crate::scrcpy::build_server_command(1, &cfg)
+            .contains("video_encoder=OMX.google.h264.encoder"));
+
+        // H.264 -> H.265 fallback must drop the H.264 encoder so scrcpy auto-selects one.
+        switch_session_codec(&mut cfg, VideoCodec::H265, &requested);
+        assert_eq!(cfg.video_codec, VideoCodec::H265);
+        assert_eq!(cfg.video_encoder, None);
+        assert!(!crate::scrcpy::build_server_command(1, &cfg).contains("video_encoder="));
+
+        // Reverting H.265 -> H.264 restores the user's requested H.264 encoder.
+        switch_session_codec(&mut cfg, VideoCodec::H264, &requested);
+        assert_eq!(cfg.video_codec, VideoCodec::H264);
+        assert_eq!(
+            cfg.video_encoder.as_deref(),
+            Some("OMX.google.h264.encoder")
+        );
+
+        // Explicit H.265 request forced back to H.264 by SDP also drops the H.265 encoder.
+        let requested_h265 = ScrcpyConfig {
+            video_codec: VideoCodec::H265,
+            video_encoder: Some("c2.android.hevc.encoder".to_owned()),
+            ..Default::default()
+        };
+        let mut cfg_h265 = requested_h265.clone();
+        switch_session_codec(&mut cfg_h265, VideoCodec::H264, &requested_h265);
+        assert_eq!(cfg_h265.video_codec, VideoCodec::H264);
+        assert_eq!(cfg_h265.video_encoder, None);
+        assert!(!crate::scrcpy::build_server_command(1, &cfg_h265).contains("video_encoder="));
     }
 
     #[tokio::test]

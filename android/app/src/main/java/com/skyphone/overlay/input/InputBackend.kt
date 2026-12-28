@@ -28,6 +28,10 @@ object InputStatus {
     const val NODE_EMPTY = "node_empty"
     const val IME_CONTEXT_MENU = "ime_context_menu"
     const val NODE_CONTEXT_MENU = "node_context_menu"
+    const val NODE_ACTION_CLICK = "node_action_click"
+    const val NODE_BOUNDS_TAP = "node_bounds_tap"
+    const val ELEMENT_NOT_FOUND = "element_not_found"
+    const val IGNORED_OVERLAY = "ignored_overlay"
     const val NO_INPUT_TARGET = "no_input_target"
     const val UNHANDLED = "unhandled"
     const val EMPTY = "empty"
@@ -35,17 +39,21 @@ object InputStatus {
 
 interface InputBackend {
     suspend fun tap(x: Float, y: Float, durationMs: Long = 60L): Boolean
+    suspend fun tapText(query: String, avoid: ScreenBounds? = null): String = InputStatus.UNHANDLED
+    fun keyboardTop(): Float? = null
     suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long): Boolean
+    suspend fun scroll(points: List<Pair<Float, Float>>, durationMs: Long): Boolean =
+        swipe(points, durationMs)
     suspend fun pinch(cx: Float, cy: Float, startHalfSpan: Float, endHalfSpan: Float, durationMs: Long = 260L): Boolean
-    fun globalBack(): Boolean
-    fun globalHome(): Boolean
-    fun globalRecents(): Boolean
-    fun globalNotifications(): Boolean
-    fun typeText(text: String): String
-    fun pressEnter(): String
-    fun backspace(): String
-    fun pressKeyCode(keyCode: Int): Boolean
-    fun performHotkey(chord: String): String = InputStatus.UNHANDLED
+    suspend fun globalBack(): Boolean
+    suspend fun globalHome(): Boolean
+    suspend fun globalRecents(): Boolean
+    suspend fun globalNotifications(): Boolean
+    suspend fun typeText(text: String): String
+    suspend fun pressEnter(): String
+    suspend fun backspace(): String
+    suspend fun pressKeyCode(keyCode: Int): Boolean
+    suspend fun performHotkey(chord: String): String = InputStatus.UNHANDLED
 }
 
 internal class NodeEnterTarget(

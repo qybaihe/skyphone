@@ -15,16 +15,23 @@ import android.provider.Settings
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.widget.*
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import com.skyphone.overlay.input.ROOT_MODE
+import com.skyphone.overlay.input.RootInputConnection
+import com.skyphone.overlay.input.RootInputException
 import com.skyphone.overlay.input.SkyAccessibilityService
+import com.skyphone.overlay.lsposed.LsposedIntegration
 import com.skyphone.overlay.net.AuthManager
 import com.skyphone.overlay.net.FastestAccess
+import com.skyphone.overlay.net.RefreshOutcome
 import com.skyphone.overlay.net.SignIn
 import com.skyphone.overlay.service.OverlayService
 import com.skyphone.overlay.ui.*
 import com.skyphone.overlay.webrtc.SkydiveRtcClient
 import kotlinx.coroutines.*
 
-enum class Page { HOME, GUIDE, SETTINGS, ACCOUNT, NETWORK, TOOLS, LOG }
+enum class Page { HOME, GUIDE, SETTINGS, ACCOUNT, NETWORK, TOOLS, LOG, MARKS }
 
 class MainActivity : Activity() {
     companion object {
@@ -39,6 +46,7 @@ class MainActivity : Activity() {
     private var receipt: String? = null
     private lateinit var frame: FrameLayout
     private var page = Page.HOME
+    internal var dockDialog: android.app.Dialog? = null
     private var replay = false
     private var accountFromHome = false
     val signIn by lazy { SignIn.get(this) }
@@ -55,11 +63,26 @@ class MainActivity : Activity() {
     private var grant: Intent? = null
     private var resumingVoice = false
     private var rendered: Step? = null
+    private fun dockState() = OverlayService.instance?.let { Triple(it.overlayVisible, it.overlayLocked, it.speakerSilent) }
+    private var renderedDock: Triple<Boolean, Boolean, Boolean>? = null
     private var resumed = false
+    private val dockPrefs = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        // The floating controls can change these while Settings is still open.
+        if (resumed && (key == DockStyle.SILENT && page == Page.SETTINGS ||
+                key == SessionOverlay.CAPTION_MODE && page == Page.MARKS)) {
+            val current = page
+            frame.post { if (resumed && page == current && dockDialog == null) show(current) }
+        }
+    }
     private val status get() = OverlayService.status
+    val rootMode get() = prefs.getBoolean(ROOT_MODE, false)
+    var checkingRoot = false
+        private set
+    private val inputReady get() = rootMode || SkyAccessibilityService.instance != null
     fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    private fun step() = nextStep(status, account, hasMic(),
-        SkyAccessibilityService.instance != null, OverlayService.instance?.muted == true, cancelled)
+    private fun step() = OverlayService.changes.value.let {
+        nextStep(it.status, account, hasMic(), inputReady, it.muted, cancelled, it.voicePaused)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,14 +106,22 @@ class MainActivity : Activity() {
             replay = it.getBoolean("replay")
             accountFromHome = it.getBoolean("accountFromHome")
         }
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        }
         refreshAccount()
         show(page)
         if (savedInstanceState == null) handle(intent)
-        // Render readiness immediately. Polling still covers external permission and mute changes.
-        scope.launch {
+        // Let a local mute tap update its labels in place before checking for a redraw.
+        scope.launch(Dispatchers.Main) {
             OverlayService.changes.collect {
                 if (resumed && page == Page.HOME && rendered != step()) show(Page.HOME)
+                if (resumed && page == Page.SETTINGS && !it.status.active) show(Page.SETTINGS)
+            }
+        }
+        scope.launch {
+            LsposedIntegration.service.collect {
+                if (resumed && rootMode && page == Page.SETTINGS) show(Page.SETTINGS)
             }
         }
     }
@@ -112,16 +143,15 @@ class MainActivity : Activity() {
 
     private fun handle(intent: Intent) {
         launchPending = false
-        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
-            val raw = intent.dataString.orEmpty()
+        if (SignIn.isAuthReturn(intent)) {
             intent.data = null
             resumingVoice = false
             waiting = null
             capturing = false
             grant = null
-            signIn.receive(raw)
+            signIn.expirePending()
             refreshAccount()
-            show(Page.ACCOUNT)
+            show(if (!signIn.waiting && !signIn.exchanging && account == Account.READY) Page.HOME else Page.ACCOUNT)
             return
         }
         if (status.active || intent.action == Intent.ACTION_VIEW) {
@@ -140,12 +170,19 @@ class MainActivity : Activity() {
     }
 
     fun refreshAccount() {
-        val creds = AuthManager.load(this)
-        account = when {
-            creds != null && !creds.isExpired() && !OverlayService.accountRejected -> Account.READY
-            signIn.signedIn -> Account.IDENTITY
-            creds == null && !signIn.expired -> Account.MISSING
-            else -> Account.EXPIRED
+        account = resolveAccount(AuthManager.load(this), OverlayService.accountRejected)
+    }
+
+    private fun maybeRefreshAccount() {
+        val creds = AuthManager.load(this) ?: return
+        if (account != Account.READY || !creds.isExpired() || creds.refreshToken.isNullOrBlank() || signIn.refreshing) return
+        signIn.ensureFreshSession { outcome ->
+            if (outcome is RefreshOutcome.ReauthRequired) {
+                OverlayService.markAccountRejected()
+                signIn.cancel(outcome.message)
+            }
+            refreshAccount()
+            if (resumed && page in setOf(Page.HOME, Page.ACCOUNT, Page.SETTINGS)) show(page)
         }
     }
 
@@ -155,14 +192,14 @@ class MainActivity : Activity() {
             if (page == Page.HOME) {
                 if (accessDeadline > 0) {
                     if (SystemClock.elapsedRealtime() >= accessDeadline) accessDeadline = 0
-                    else if (SkyAccessibilityService.instance != null) {
+                    else if (inputReady) {
                         accessDeadline = 0
                         proceed(step())
                         return
                     }
                 }
                 val current = step()
-                if (current != rendered) show(Page.HOME)
+                if (current != rendered || renderedDock != dockState()) show(Page.HOME)
             }
             frame.removeCallbacks(this)
             if (page == Page.HOME) frame.postDelayed(this, 500)
@@ -172,19 +209,32 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        prefs.registerOnSharedPreferenceChangeListener(dockPrefs)
+        if (status.active) OverlayService.instance?.refreshOverlay()
         signIn.onResult = { success ->
-            OverlayService.accountReplaced()
-            refreshAccount()
             if (success) {
+                if (status.active) OverlayService.instance?.stopSession("account_login")
+                OverlayService.accountReplaced()
+                refreshAccount()
                 toast("已登录 ChatGPT")
                 show(Page.HOME)
-            } else show(Page.ACCOUNT)
+            } else {
+                refreshAccount()
+                show(Page.ACCOUNT)
+            }
+        }
+        signIn.onStateChanged = {
+            if (resumed) {
+                refreshAccount()
+                if (page == Page.ACCOUNT || (page == Page.HOME && !signIn.refreshing)) show(page)
+            }
         }
         signIn.expirePending()
         refreshAccount()
-        if (page == Page.HOME && signIn.waiting) show(Page.ACCOUNT)
-        else if (page == Page.SETTINGS || page == Page.ACCOUNT ||
+        if (page == Page.HOME && (signIn.waiting || signIn.exchanging)) show(Page.ACCOUNT)
+        else if (page == Page.SETTINGS || page == Page.MARKS || page == Page.ACCOUNT ||
             (page == Page.HOME && status.active)) show(page)
+        maybeRefreshAccount()
         frame.removeCallbacks(refresh)
         refresh.run()
     }
@@ -197,8 +247,13 @@ class MainActivity : Activity() {
             grant = null
             return
         }
+        // Some overlay settings screens return without delivering an activity result.
+        if (waiting == Step.READY && resumingVoice) {
+            endPrompt()
+            if (!Settings.canDrawOverlays(this)) toast("悬浮窗未开启，可稍后在设置中开启")
+        }
         if (waiting == Step.ACCESS || waiting == Step.MIC) {
-            resumingVoice = if (waiting == Step.MIC) hasMic() else SkyAccessibilityService.instance != null
+            resumingVoice = if (waiting == Step.MIC) hasMic() else inputReady
             if (waiting == Step.ACCESS && !resumingVoice) accessDeadline = SystemClock.elapsedRealtime() + 2000
             endPrompt()
         }
@@ -206,7 +261,7 @@ class MainActivity : Activity() {
             grant = null
             val handoffReceipt = receipt
             receipt = null
-            if (!hasMic() || SkyAccessibilityService.instance == null) return
+            if (!hasMic() || !inputReady) return
             runCatching {
                 startForegroundService(Intent(this, OverlayService::class.java).apply {
                     action = OverlayService.ACTION_START_SESSION
@@ -228,7 +283,10 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        prefs.unregisterOnSharedPreferenceChangeListener(dockPrefs)
+        dockDialog?.dismiss()
         signIn.onResult = null
+        signIn.onStateChanged = null
         if (fastest.checking) {
             fastest.cancel()
             if (page == Page.HOME) show(Page.HOME)
@@ -244,6 +302,9 @@ class MainActivity : Activity() {
         scope.cancel()
         super.onDestroy()
     }
+
+    @Deprecated("Used by Android 11 and 12")
+    override fun onBackPressed() = back()
 
     fun back() {
         when (page) {
@@ -274,6 +335,9 @@ class MainActivity : Activity() {
     }
 
     fun show(target: Page) {
+        val keepY = if (target == page && target in setOf(Page.MARKS, Page.SETTINGS, Page.TOOLS)) {
+            (frame.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        } else 0
         if (target != Page.HOME) fastest.cancel()
         if (target == Page.ACCOUNT) accountFromHome = page == Page.HOME || page == Page.ACCOUNT && accountFromHome
         if (target != page) window.insetsController?.hide(WindowInsets.Type.ime())
@@ -304,8 +368,11 @@ class MainActivity : Activity() {
             val limit = if (wide && page == Page.HOME) 780 else 520
             if (resources.configuration.screenWidthDp > limit) width = dp(limit)
         })
-        scroller.alpha = .55f
-        scroller.animate().alpha(1f).setDuration(160).start()
+        if (keepY > 0) scroller.post { scroller.scrollTo(0, keepY) }
+        else {
+            scroller.alpha = .55f
+            scroller.animate().alpha(1f).setDuration(160).start()
+        }
     }
 
     private val wide get() = resources.configuration.screenWidthDp >= 560 &&
@@ -314,6 +381,7 @@ class MainActivity : Activity() {
     private fun home() = stack().apply {
         val current = step()
         rendered = current
+        renderedDock = dockState()
         val fast = fastest.selected
         put(stack(false).apply {
             put(label("Skyphone", 22, bold = true).apply { gravity = Gravity.START }, w = 0, weight = 1f)
@@ -330,6 +398,8 @@ class MainActivity : Activity() {
             put(heading, if (wide) 14 else 28)
             val detail = when {
                 current == Step.CONNECTING -> "连接完成后再说话"
+                status.active && OverlayService.instance?.overlayLocked == true -> "正在共享 · 悬浮钮与字幕均可穿透"
+                status.active && OverlayService.instance?.overlayVisible == true -> "正在共享 · 轻点浮钮展开控制"
                 status.active && !OverlayService.notificationsVisible(context) -> "通知已关闭，请回到这里停止共享"
                 status.active -> "正在共享屏幕 · 可从通知停止"
                 current == Step.MIC -> "仅在会话期间使用，可随时静音"
@@ -359,24 +429,46 @@ class MainActivity : Activity() {
             val hint = listOfNotNull(if (fast) FastestAccess.NOTICE else null,
                 if (status.active) "切换速度下次会话生效" else null).joinToString(" · ")
             put(label(hint, 15, muted).apply { minimumHeight = dp(28) }, 6)
+            if (sessionControls && OverlayService.instance?.overlayLocked == true) {
+                put(button("解锁悬浮钮") { OverlayService.instance?.setOverlayLocked(false) }, 8)
+            }
             if (sessionControls && current != Step.CONNECTING) {
                 // Keep Stop attached so a tap immediately after Mute cannot be lost during layout.
-                fun muteLabel(step: Step) = if (step == Step.MUTED) "恢复麦克风" else "静音"
+                fun muteLabel(step: Step) = when (step) {
+                    Step.VOICE_PAUSED -> "恢复语音"
+                    Step.MUTED -> "恢复麦克风"
+                    else -> "麦克风静音"
+                }
                 lateinit var muteButton: TextView
                 muteButton = button(muteLabel(current)) {
                     if (status.active) {
-                        OverlayService.instance?.toggleMute()
+                        if (rendered == Step.VOICE_PAUSED) OverlayService.instance?.resumeVoice()
+                        else OverlayService.instance?.setMicrophoneMuted(rendered != Step.MUTED)
                         val next = step()
                         heading.text = next.title
                         muteButton.text = muteLabel(next)
                         rendered = next
                     }
                 }
-                put(muteButton, 8)
+                val silent = OverlayService.instance?.speakerSilent == true
+                val soundButton = button(if (silent) "开启助手声音" else "关闭助手声音") {
+                    OverlayService.instance?.setSpeakerSilent(!silent)
+                }
+                if (vertical) {
+                    put(muteButton, 8)
+                    put(soundButton, 8)
+                } else put(stack(false).apply {
+                    put(muteButton, w = 0, weight = 1f)
+                    put(View(context), w = dp(8), h = 1)
+                    put(soundButton, w = 0, weight = 1f)
+                }, 8)
             }
             val checking = fastest.checking && !status.active
+            val refreshing = signIn.refreshing && !status.active
             val action = when {
+                checkingRoot -> "正在验证 Root…"
                 checking -> "正在检查 Fastest 资格…"
+                refreshing -> "正在刷新登录状态…"
                 capturing -> "等待授权…"
                 else -> current.action
             }
@@ -384,7 +476,7 @@ class MainActivity : Activity() {
                 if (sessionControls) {
                     if (status.active) OverlayService.instance?.stopSession("user_stop")
                 } else if (current == step() && !capturing) beginVoice()
-            }.apply { isEnabled = !capturing && !checking }, 16)
+            }.apply { isEnabled = !capturing && !checking && !refreshing && !checkingRoot }, 16)
         }
         if (wide) {
             put(stack(false).apply {
@@ -400,10 +492,80 @@ class MainActivity : Activity() {
         }
     }
 
+    fun toggleRootMode() {
+        if (status.active || capturing) return toast("请先停止会话再切换操作方式")
+        if (checkingRoot) return
+        if (rootMode) {
+            prefs.edit().putBoolean(ROOT_MODE, false).apply()
+            show(page)
+            return
+        }
+        val fromHome = page == Page.HOME
+        AlertDialog.Builder(this)
+            .setTitle("开启 Root 模式？")
+            .setMessage("授权后，Skyphone 会通过 Root 执行触控和按键，无需开启无障碍服务。中文等无法直接键入的文字会替换剪贴板内容并粘贴。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("验证并开启") { _, _ ->
+                checkingRoot = true
+                show(page)
+                scope.launch {
+                    try {
+                        RootInputConnection.open(packageCodePath).close()
+                        prefs.edit().putBoolean(ROOT_MODE, true).apply()
+                        toast("已开启 Root 模式")
+                    } catch (e: RootInputException) {
+                        toast(e.message.orEmpty())
+                    } finally {
+                        checkingRoot = false
+                        if (isActive && page in setOf(Page.HOME, Page.SETTINGS)) show(page)
+                    }
+                    if (rootMode && fromHome && resumed && page == Page.HOME && !status.active) beginVoice()
+                }
+            }.show()
+    }
+
+    private var inputTest: Job? = null
+
+    fun testInput(input: EditText, gestures: Boolean = false) {
+        if (inputTest?.isActive == true) return
+        inputTest = scope.launch { checkInput(input, gestures) }
+    }
+
     fun beginVoice() {
+        if (checkingRoot) return
         accessDeadline = 0
         opened = SystemClock.elapsedRealtime()
         permissionTime = 0
+        val creds = AuthManager.load(this)
+        if (account == Account.READY && creds != null && creds.isExpired()) {
+            if (creds.refreshToken.isNullOrBlank()) {
+                OverlayService.markAccountRejected()
+                refreshAccount()
+            } else if (!signIn.refreshing) {
+                show(Page.HOME)
+                signIn.ensureFreshSession { outcome ->
+                    when (outcome) {
+                        is RefreshOutcome.Fresh, is RefreshOutcome.Refreshed -> {
+                            refreshAccount()
+                            if (resumed && page == Page.HOME) proceed(step())
+                        }
+                        is RefreshOutcome.ReauthRequired -> {
+                            OverlayService.markAccountRejected()
+                            signIn.cancel(outcome.message)
+                            refreshAccount()
+                            if (resumed) show(Page.ACCOUNT)
+                        }
+                        is RefreshOutcome.TransientFailure -> {
+                            if (resumed) {
+                                show(Page.HOME)
+                                toast(outcome.message)
+                            }
+                        }
+                    }
+                }
+                return
+            } else return
+        }
         proceed(step())
     }
 
@@ -423,7 +585,6 @@ class MainActivity : Activity() {
                 if (!signIn.waiting && !signIn.exchanging) signIn.start(this)
                 show(Page.ACCOUNT)
             }
-            Step.IDENTITY -> show(Page.ACCOUNT)
             Step.MIC -> {
                 if (prefs.getBoolean("mic_asked", false) &&
                     !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
@@ -438,18 +599,22 @@ class MainActivity : Activity() {
             }
             Step.ACCESS -> AlertDialog.Builder(this)
                 .setTitle(current.title)
-                .setMessage("在已安装的服务中开启 Skyphone，允许它按你的指令点按、滑动和输入文字。")
-                .setPositiveButton("前往设置") { _, _ ->
+                .setMessage("在无障碍设置中开启 Skyphone，允许它按指令点按、滑动和输入文字。已 Root 的手机也可以使用 Root 模式。")
+                .setNeutralButton("使用 Root") { _, _ -> toggleRootMode() }
+                .setPositiveButton("无障碍设置") { _, _ ->
                     prompt(current)
                     open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }.setNegativeButton("稍后", null).show()
-            Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED -> OverlayService.instance?.stopSession("user_stop")
+            Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED, Step.VOICE_PAUSED ->
+                OverlayService.instance?.stopSession("user_stop")
             Step.READY, Step.CANCELLED, Step.RETRY -> {
-                if (!prefs.getBoolean("asked_notify", false) &&
+                if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked_notify", false) &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     prefs.edit().putBoolean("asked_notify", true).apply()
                     prompt(Step.READY)
                     requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY)
+                } else if (!prefs.getBoolean("asked_overlay", false) && !Settings.canDrawOverlays(this)) {
+                    askOverlayPermission()
                 } else capture()
             }
         }
@@ -468,6 +633,32 @@ class MainActivity : Activity() {
     }
 
     fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun askOverlayPermission() {
+        prompt(Step.READY)
+        AlertDialog.Builder(this)
+            .setTitle("允许显示在其他应用上层？")
+            .setMessage("切换应用后也能看到文字回复、屏幕标注和会话时长，并随时停止。共享整个屏幕时，这些内容也会出现在共享画面里。\n\n请在系统设置中选择 Skyphone，允许显示在其他应用上层。")
+            .setPositiveButton("去设置") { _, _ ->
+                prefs.edit { putBoolean("asked_overlay", true) }
+                if (openOverlaySettings()) resumingVoice = true
+                else {
+                    endPrompt()
+                    capture()
+                }
+            }
+            .setNegativeButton("暂不开启") { _, _ ->
+                prefs.edit { putBoolean("asked_overlay", true) }
+                endPrompt()
+                capture()
+            }
+            .setOnCancelListener { endPrompt() }
+            .show()
+    }
+
+    fun openOverlaySettings(): Boolean = runCatching {
+        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
+    }.onFailure { toast("请在系统设置中开启 Skyphone 悬浮窗权限") }.isSuccess
 
     private fun capture() {
         if (capturing || status.active) return

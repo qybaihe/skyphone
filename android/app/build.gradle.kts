@@ -1,19 +1,7 @@
-import java.net.URI
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
-
-// Supply both public registration values together. There is no mobile client secret.
-val signInClient = providers.gradleProperty("skyphoneChatGptClientId").orNull.orEmpty()
-val signInRedirect = providers.gradleProperty("skyphoneChatGptRedirect").orNull.orEmpty()
-val callback = URI(signInRedirect)
-require(signInClient.isEmpty() && signInRedirect.isEmpty() ||
-    signInClient.matches(Regex("[A-Za-z0-9._-]+")) &&
-    callback.scheme == "https" && callback.host != null && callback.host == callback.host.lowercase() &&
-    callback.rawPath == "/oauth/android/callback" &&
-    signInRedirect == "https://${callback.host}${callback.rawPath}")
 
 val licenseAssets = tasks.register<Sync>("licenseAssets") {
     from(rootProject.file("..")) {
@@ -24,18 +12,12 @@ val licenseAssets = tasks.register<Sync>("licenseAssets") {
 
 android {
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/licenseAssets"))
-    buildFeatures { buildConfig = true }
     namespace = "com.skyphone.overlay"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "com.skyphone.overlay"
-        buildConfigField("String", "CHATGPT_CLIENT_ID", "\"$signInClient\"")
-        buildConfigField("String", "CHATGPT_REDIRECT", "\"$signInRedirect\"")
-        manifestPlaceholders["loginEnabled"] = signInClient.isNotEmpty()
-        manifestPlaceholders["loginHost"] = callback.host ?: "unconfigured.invalid"
-        manifestPlaceholders["loginPath"] = callback.path.ifEmpty { "/disabled" }
-        minSdk = 33
+        minSdk = 30
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
@@ -65,6 +47,9 @@ android {
     }
 
     packaging {
+        resources {
+            merges += "META-INF/xposed/*"
+        }
         jniLibs {
             useLegacyPackaging = true
         }
@@ -72,14 +57,19 @@ android {
 }
 
 dependencies {
+    compileOnly("io.github.libxposed:api:101.0.1")
+    implementation("io.github.libxposed:service:101.0.0") {
+        // The 101 service and its Binder interface contain only Java bytecode.
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+    }
     implementation("androidx.browser:browser:1.8.0")
-    implementation("com.nimbusds:nimbus-jose-jwt:10.11.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 
 tasks.named("preBuild") { dependsOn(licenseAssets) }

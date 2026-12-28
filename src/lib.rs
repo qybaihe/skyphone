@@ -10,13 +10,16 @@ pub mod geometry;
 pub mod gestures;
 pub mod http;
 pub mod i18n;
+pub mod ime;
 #[cfg(feature = "ios")]
 pub mod ios;
 pub mod mcp;
 pub mod mcp_install;
 pub mod media;
+pub mod notifications;
 pub mod reconnect;
 pub mod scrcpy;
+pub mod screenshot;
 pub mod serve;
 pub mod session;
 mod signal;

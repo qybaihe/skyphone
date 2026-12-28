@@ -52,13 +52,16 @@ internal object PlanLookup {
         return classify(account.opt("plan_type"))
     }
 
-    suspend fun refresh(creds: Credentials, proxy: String?): Eligibility = withContext(Dispatchers.IO) {
+    data class Result(val eligibility: Eligibility, val unauthorized: Boolean)
+
+    suspend fun refresh(creds: Credentials, proxy: String?): Result = withContext(Dispatchers.IO) {
         val client = runCatching {
             SkydiveApi.buildClient(proxy).newBuilder()
                 .followRedirects(false).followSslRedirects(false)
                 .callTimeout(5, TimeUnit.SECONDS).build()
-        }.getOrNull() ?: return@withContext Eligibility.UNKNOWN
-        resolve(creds.accountId) { path ->
+        }.getOrNull() ?: return@withContext Result(Eligibility.UNKNOWN, unauthorized = false)
+        var unauthorized = false
+        val eligibility = resolve(creds.accountId) { path ->
             runCatching {
                 val request = Request.Builder()
                     .url("https://chatgpt.com/backend-api/wham/$path")
@@ -68,10 +71,12 @@ internal object PlanLookup {
                     .header("User-Agent", SkydiveApi.USER_AGENT)
                     .build()
                 client.newCall(request).execute().use { response ->
+                    if (response.code == 401) unauthorized = true
                     if (response.code == 200) response.body?.string()?.let(::JSONObject) else null
                 }
             }.getOrNull()
         }
+        Result(eligibility, unauthorized)
     }
 }
 

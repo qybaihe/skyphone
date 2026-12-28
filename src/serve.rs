@@ -1,21 +1,22 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 use crate::adb::Adb;
 use crate::cli::{parse_model_slug, validate_audio_sources, MicSource, ServeArgs, SpeedTier};
 use crate::reconnect::{ConnectionKind, ReconnectPolicy, StreamTier};
 use crate::scrcpy::ScrcpyConfig;
-use crate::session::SessionRegistry;
+use crate::session::{ActiveSession, SessionLease, SessionRegistry};
 use crate::skydive::{run_session, ActionLogEntry, SessionOptions, SessionSummary};
 
 #[derive(Clone)]
@@ -59,8 +60,22 @@ struct StopRequest {
     serial: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct NotificationsQuery {
+    #[serde(default)]
+    serial: Option<String>,
+    #[serde(default = "default_include_ongoing")]
+    include_ongoing: bool,
+    #[serde(default)]
+    package: Option<String>,
+}
+
 fn default_wait_ms() -> u64 {
     30_000
+}
+
+fn default_include_ongoing() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +83,56 @@ struct TaskResponse {
     serial: String,
     summary: Option<SessionSummary>,
     actions: Vec<ActionLogEntry>,
+    /// `true` when the outer `wait_ms` deadline elapsed (HTTP 504). A session that hits
+    /// its own in-session budget completes with HTTP 200 and `stop_reason="max_duration"`.
+    timed_out: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+const TIMEOUT_TEARDOWN_GRACE: Duration = Duration::from_secs(3);
+
+#[derive(Debug)]
+enum TaskEnd {
+    Completed(SessionSummary),
+    Failed(anyhow::Error),
+    TimedOut(Option<SessionSummary>),
+}
+
+/// Bounds `session` by `wait`. If the deadline elapses, signals `stop_tx` so scrcpy and
+/// the peer unwind cleanly, and waits at most `grace` for the final summary before
+/// dropping the session future.
+async fn run_bounded_session<F>(
+    session: F,
+    wait: Duration,
+    grace: Duration,
+    stop_tx: &watch::Sender<bool>,
+) -> TaskEnd
+where
+    F: Future<Output = Result<SessionSummary>>,
+{
+    tokio::pin!(session);
+    match tokio::time::timeout(wait, &mut session).await {
+        Ok(Ok(sum)) => TaskEnd::Completed(sum),
+        Ok(Err(err)) => TaskEnd::Failed(err),
+        Err(_) => {
+            stop_tx.send_replace(true);
+            match tokio::time::timeout(grace, &mut session).await {
+                Ok(Ok(mut sum)) => {
+                    sum.stop_reason = "timeout".to_owned();
+                    TaskEnd::TimedOut(Some(sum))
+                }
+                Ok(Err(_)) | Err(_) => TaskEnd::TimedOut(None),
+            }
+        }
+    }
+}
+
+fn terminal_summary(stop_reason: &str) -> SessionSummary {
+    SessionSummary {
+        stop_reason: stop_reason.to_owned(),
+        ..Default::default()
+    }
 }
 
 pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String) -> Result<()> {
@@ -87,8 +152,10 @@ pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String
             bitrate: args.bitrate.unwrap_or(tier.bitrate),
             display_id: args.display,
             video_codec: args.video_codec,
+            video_encoder: args.video_encoder,
             phone_audio: args.phone_audio,
             phone_mic: args.mic == MicSource::Phone,
+            keep_active: false,
         },
         reasoning: args.reasoning.as_str().to_owned(),
         speed: args.speed,
@@ -110,6 +177,7 @@ pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String
             get(|| async { Json(serde_json::json!({"ok": true})) }),
         )
         .route("/v1/sessions", get(list_sessions))
+        .route("/v1/notifications", get(handle_notifications))
         .route("/v1/tasks", post(handle_task))
         .route("/stop", post(handle_stop))
         .with_state(state.clone());
@@ -134,6 +202,29 @@ async fn list_sessions(State(state): State<AppState>) -> Json<serde_json::Value>
     Json(serde_json::json!({"sessions": state.registry.list().await}))
 }
 
+async fn handle_notifications(
+    State(state): State<AppState>,
+    Query(query): Query<NotificationsQuery>,
+) -> std::result::Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let serial = state
+        .adb
+        .select_serial(query.serial.as_deref().or(state.default_serial.as_deref()))
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let notifications = crate::notifications::read_notifications(
+        &state.adb,
+        &serial,
+        query.include_ongoing,
+        query.package.as_deref(),
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "serial": serial,
+        "notifications": notifications,
+    })))
+}
+
 async fn handle_stop(
     State(state): State<AppState>,
     body: Option<Json<StopRequest>>,
@@ -146,7 +237,7 @@ async fn handle_stop(
 async fn handle_task(
     State(state): State<AppState>,
     Json(req): Json<TaskRequest>,
-) -> std::result::Result<Json<TaskResponse>, (StatusCode, String)> {
+) -> std::result::Result<(StatusCode, Json<TaskResponse>), (StatusCode, String)> {
     if req.text.trim().is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -214,22 +305,18 @@ async fn handle_task(
     if *state.shutdown_rx.borrow() {
         stx.send_replace(true);
     }
-    state
-        .registry
-        .insert(
-            &serial,
-            Arc::new(crate::session::ActiveSession {
-                serial: serial.clone(),
-                instruction_tx: itx,
-                control_rx: crx,
-                geometry: crate::geometry::GeometryTracker::new(
-                    crate::geometry::GeometrySnapshot::passthrough(480, 1056),
-                ),
-                stop_tx: stx,
-                summary: Arc::clone(&summary_slot),
-            }),
-        )
-        .await;
+    let active = Arc::new(ActiveSession::new(
+        serial.clone(),
+        itx,
+        crx,
+        crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(
+            480, 1056,
+        )),
+        stx.clone(),
+        summary_slot,
+    ));
+    state.registry.insert(&serial, Arc::clone(&active)).await;
+    let lease = SessionLease::new(state.registry.clone(), active);
 
     let opts = SessionOptions {
         adb: state.adb.clone(),
@@ -265,16 +352,39 @@ async fn handle_task(
         observer: None,
     };
     let wait = Duration::from_millis(req.wait_ms.clamp(1_000, 300_000));
-    let summary = tokio::time::timeout(wait, run_session(opts))
-        .await
-        .ok()
-        .and_then(|r| r.ok());
+    let end = run_bounded_session(run_session(opts), wait, TIMEOUT_TEARDOWN_GRACE, &stx).await;
+    let (status, summary, timed_out, error, recorded) = match end {
+        TaskEnd::Completed(sum) => (StatusCode::OK, Some(sum.clone()), false, None, sum),
+        TaskEnd::Failed(err) => (
+            StatusCode::OK,
+            None,
+            false,
+            Some(format!("{err:#}")),
+            terminal_summary("error"),
+        ),
+        TaskEnd::TimedOut(sum) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            sum.clone(),
+            true,
+            Some(format!(
+                "task did not finish within wait_ms={}",
+                req.wait_ms
+            )),
+            sum.unwrap_or_else(|| terminal_summary("timeout")),
+        ),
+    };
+    lease.finish(recorded).await;
     let actions = log.lock().await.clone();
-    Ok(Json(TaskResponse {
-        serial,
-        summary,
-        actions,
-    }))
+    Ok((
+        status,
+        Json(TaskResponse {
+            serial,
+            summary,
+            actions,
+            timed_out,
+            error,
+        }),
+    ))
 }
 
 pub fn resolve_task_mic(
@@ -318,5 +428,175 @@ mod tests {
             serde_json::from_str(r#"{"text":"open settings","mic":"phone","wait_ms":1000}"#)
                 .unwrap();
         assert_eq!(req.mic.as_deref(), Some("phone"));
+    }
+
+    #[tokio::test]
+    async fn bounded_session_distinguishes_completion_failure_and_timeout() {
+        let (stx, _srx) = watch::channel(false);
+
+        let ok_sum = SessionSummary {
+            stop_reason: "computer_stop".to_owned(),
+            actions_executed: 2,
+            ..Default::default()
+        };
+        let expected = ok_sum.clone();
+        let end = run_bounded_session(
+            async move { Ok(ok_sum) },
+            Duration::from_secs(1),
+            Duration::from_millis(50),
+            &stx,
+        )
+        .await;
+        match end {
+            TaskEnd::Completed(sum) => assert_eq!(sum.stop_reason, expected.stop_reason),
+            other => panic!("expected Completed, got {other:?}"),
+        }
+        assert!(!*stx.borrow());
+
+        let end = run_bounded_session(
+            async { Err(anyhow::anyhow!("handshake forbidden")) },
+            Duration::from_secs(1),
+            Duration::from_millis(50),
+            &stx,
+        )
+        .await;
+        match end {
+            TaskEnd::Failed(err) => assert!(err.to_string().contains("handshake forbidden")),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert!(!*stx.borrow());
+    }
+
+    #[tokio::test]
+    async fn bounded_session_timeout_signals_stop_and_keeps_unwound_stats() {
+        let (stx, mut srx) = watch::channel(false);
+        let end = run_bounded_session(
+            async move {
+                srx.wait_for(|stop| *stop).await.unwrap();
+                Ok(SessionSummary {
+                    frames_received: 42,
+                    actions_executed: 5,
+                    stop_reason: "stopped".to_owned(),
+                    ..Default::default()
+                })
+            },
+            Duration::from_millis(30),
+            Duration::from_secs(1),
+            &stx,
+        )
+        .await;
+        assert!(*stx.borrow());
+        match end {
+            TaskEnd::TimedOut(Some(sum)) => {
+                assert_eq!(sum.stop_reason, "timeout");
+                assert_eq!(sum.frames_received, 42);
+                assert_eq!(sum.actions_executed, 5);
+            }
+            other => panic!("expected TimedOut(Some), got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn bounded_session_timeout_gives_up_after_grace_when_session_hangs() {
+        let (stx, _srx) = watch::channel(false);
+        let started = std::time::Instant::now();
+        let end = run_bounded_session(
+            std::future::pending::<Result<SessionSummary>>(),
+            Duration::from_millis(20),
+            Duration::from_millis(40),
+            &stx,
+        )
+        .await;
+        assert!(*stx.borrow());
+        assert!(matches!(end, TaskEnd::TimedOut(None)), "got {end:?}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn notifications_query_defaults_to_include_ongoing() {
+        let empty: NotificationsQuery = serde_json::from_str("{}").unwrap();
+        assert!(empty.include_ongoing);
+        assert_eq!(empty.serial, None);
+        assert_eq!(empty.package, None);
+
+        let custom: NotificationsQuery = serde_json::from_str(
+            r#"{"serial":"<device-serial>","include_ongoing":false,"package":"wechat"}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.serial.as_deref(), Some("<device-serial>"));
+        assert!(!custom.include_ongoing);
+        assert_eq!(custom.package.as_deref(), Some("wechat"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn handle_notifications_returns_parsed_active_items() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            r#"#!/bin/sh
+if [ "$1" = "devices" ]; then
+  printf 'List of devices attached\n<device-serial> device\n'
+  exit 0
+fi
+if [ "$4" = "dumpsys notification --noredact" ]; then
+  cat <<'EOF'
+Current Notification Manager state:
+  Notification List:
+    NotificationRecord(0x01: pkg=com.sankuai.meituan user=UserHandle{0} id=7 tag=null key=0|com.sankuai.meituan|7|null|10007: Notification(channel=delivery flags=0x10))
+      when=1735000300000
+      extras={
+        android.title=String (外卖已送达)
+        android.text=String (请凭取餐码 42 取餐)
+      }
+EOF
+  exit 0
+fi
+exit 1
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let state = AppState {
+            adb: Adb::new(fake_adb),
+            default_serial: Some("<device-serial>".to_owned()),
+            scrcpy: ScrcpyConfig::default(),
+            reasoning: "low".to_owned(),
+            speed: SpeedTier::Default,
+            model: None,
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            auth_file: tmp.path().join("auth.json"),
+            secure_hint: true,
+            restore_clipboard: true,
+            uiautomator: false,
+            phone_audio: false,
+            mic: MicSource::Computer,
+            registry: SessionRegistry::new(),
+            device_locks: Arc::new(Mutex::new(HashMap::new())),
+            shutdown_rx,
+        };
+
+        let Json(body) = handle_notifications(
+            State(state),
+            Query(NotificationsQuery {
+                serial: None,
+                include_ongoing: true,
+                package: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(body["serial"], "<device-serial>");
+        let arr = body["notifications"].as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["package"], "com.sankuai.meituan");
+        assert_eq!(arr[0]["app_name"], "美团 (Meituan)");
+        assert_eq!(arr[0]["title"], "外卖已送达");
+        assert_eq!(arr[0]["text"], "请凭取餐码 42 取餐");
     }
 }

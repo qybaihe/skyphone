@@ -49,6 +49,8 @@ pub enum Command {
     Nav(NavArgs),
     /// Launch an app by package name or common alias (e.g. 微信, camera, settings)
     Open(OpenArgs),
+    /// Read active phone notifications (messages, verification codes, delivery status, ...)
+    Notifications(NotificationsArgs),
     /// Run a stdio Model Context Protocol (MCP) server exposing phone tools to AI agents
     #[command(subcommand_negates_reqs = true)]
     Mcp(McpArgs),
@@ -79,9 +81,32 @@ pub struct OpenArgs {
 }
 
 #[derive(Debug, clap::Args)]
+pub struct NotificationsArgs {
+    /// Device serial (auto-selected when exactly one device is online)
+    #[arg(long, short = 'd', visible_short_alias = 's')]
+    pub device: Option<String>,
+
+    /// Include ongoing/persistent notifications (pass `--include-ongoing false` to hide them)
+    #[arg(long, num_args = 0..=1, default_value_t = true, default_missing_value = "true")]
+    pub include_ongoing: bool,
+
+    /// Filter by package name or common app alias (e.g. wechat, 微信, com.tencent.mm)
+    #[arg(long)]
+    pub package: Option<String>,
+
+    /// Output notifications as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, clap::Args)]
 pub struct McpArgs {
     #[command(subcommand)]
     pub command: Option<McpCommand>,
+
+    /// Keep a standalone scrcpy stream (including screen capture) idle for 0-60 seconds
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=60))]
+    pub control_idle_secs: u64,
 
     /// Enable UIAutomator clickable-element context in start_session by default
     #[arg(long)]
@@ -193,6 +218,14 @@ pub struct UpArgs {
     /// Capture device audio output (Android 11+ Opus) and mix into WebRTC uplink (mutually exclusive with --mic phone)
     #[arg(long)]
     pub phone_audio: bool,
+
+    /// Ask scrcpy to signal user activity during this Android session
+    #[arg(long)]
+    pub keep_active: bool,
+
+    /// Skip the sleep key on exit if Skyphone woke the Android display
+    #[arg(long)]
+    pub leave_screen_on: bool,
 
     /// Model reasoning effort
     #[arg(long, value_enum, default_value_t = ReasoningEffort::Low)]
@@ -478,6 +511,16 @@ pub fn parse_model_slug(raw: &str) -> Result<String, String> {
     }
 }
 
+pub fn parse_video_encoder(raw: &str) -> Result<String, String> {
+    if crate::scrcpy::is_valid_video_encoder(raw) {
+        Ok(raw.to_owned())
+    } else {
+        Err(format!(
+            "invalid video encoder {raw:?}: must match ^[A-Za-z0-9][A-Za-z0-9._-]{{0,127}}$"
+        ))
+    }
+}
+
 pub fn resolve_model(speed: SpeedTier, model_override: Option<&str>) -> String {
     model_override
         .map(str::trim)
@@ -552,6 +595,10 @@ pub struct RunArgs {
     #[arg(long, value_enum, default_value_t = crate::scrcpy::VideoCodec::H264)]
     pub video_codec: crate::scrcpy::VideoCodec,
 
+    /// Explicit Android MediaCodec video encoder name (e.g. OMX.google.h264.encoder for older devices whose hardware encoder crashes)
+    #[arg(long, env = "SCRCPY_VIDEO_ENCODER", value_parser = parse_video_encoder)]
+    pub video_encoder: Option<String>,
+
     /// Disable automatic H.265 fallback when H.264 stalls (auto-fallback only switches if the remote SDP answer negotiated H.265; otherwise H.264 capture is restarted)
     #[arg(long)]
     pub no_codec_fallback: bool,
@@ -615,6 +662,14 @@ pub struct RunArgs {
     /// Capture device audio output (Android 11+ Opus) and mix into WebRTC uplink (mutually exclusive with --mic phone)
     #[arg(long)]
     pub phone_audio: bool,
+
+    /// Ask scrcpy to signal user activity during this Android session
+    #[arg(long)]
+    pub keep_active: bool,
+
+    /// Skip the sleep key on exit if Skyphone woke the Android display
+    #[arg(long)]
+    pub leave_screen_on: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -646,6 +701,10 @@ pub struct ServeArgs {
     /// Video codec (Skydive currently negotiates H.264 only; h265 requires an endpoint that negotiates H.265 in its SDP answer)
     #[arg(long, value_enum, default_value_t = crate::scrcpy::VideoCodec::H264)]
     pub video_codec: crate::scrcpy::VideoCodec,
+
+    /// Explicit Android MediaCodec video encoder name (e.g. OMX.google.h264.encoder for older devices whose hardware encoder crashes)
+    #[arg(long, env = "SCRCPY_VIDEO_ENCODER", value_parser = parse_video_encoder)]
+    pub video_encoder: Option<String>,
 
     /// Model reasoning effort
     #[arg(long, value_enum, default_value_t = ReasoningEffort::Low)]
@@ -1021,8 +1080,18 @@ mod phase2_tests {
                 phone_audio: true,
                 mic: MicSource::Computer,
                 command: None,
+                control_idle_secs: 0,
             })
         ));
+        let cli = Cli::try_parse_from(["skyphone", "mcp", "--control-idle-secs", "10"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Mcp(McpArgs {
+                control_idle_secs: 10,
+                ..
+            })
+        ));
+        assert!(Cli::try_parse_from(["skyphone", "mcp", "--control-idle-secs", "61"]).is_err());
 
         let cli =
             Cli::try_parse_from(["skyphone", "open", "微信", "--device", "usb-device-1"]).unwrap();
@@ -1268,7 +1337,7 @@ mod device_alias_tests {
         };
         assert_eq!(r.device, Some(vec!["A".to_owned(), "B".to_owned()]));
 
-        for sub in ["doctor", "up", "serve", "status", "stop"] {
+        for sub in ["doctor", "up", "serve", "status", "stop", "notifications"] {
             let cli = Cli::try_parse_from(["skyphone", sub, "-s", "usb-device-1"]).unwrap();
             let got = match cli.command {
                 Command::Doctor(a) => a.device,
@@ -1276,6 +1345,7 @@ mod device_alias_tests {
                 Command::Serve(a) => a.device,
                 Command::Status(a) => a.device,
                 Command::Stop(a) => a.device,
+                Command::Notifications(a) => a.device,
                 _ => panic!("unexpected subcommand {sub}"),
             };
             assert_eq!(got.as_deref(), Some("usb-device-1"), "subcommand {sub}");
@@ -1293,5 +1363,41 @@ mod device_alias_tests {
             panic!("expected nav");
         };
         assert_eq!(a.device.as_deref(), Some("usb-device-1"));
+    }
+
+    #[test]
+    fn parses_notifications_flags_and_defaults() {
+        let cli = Cli::try_parse_from(["skyphone", "notifications"]).unwrap();
+        match cli.command {
+            Command::Notifications(a) => {
+                assert!(a.include_ongoing);
+                assert_eq!(a.package, None);
+                assert!(!a.json);
+                assert_eq!(a.device, None);
+            }
+            _ => panic!("expected notifications"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "skyphone",
+            "notifications",
+            "--device",
+            "<device-serial>",
+            "--include-ongoing",
+            "false",
+            "--package",
+            "wechat",
+            "--json",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Notifications(a) => {
+                assert_eq!(a.device.as_deref(), Some("<device-serial>"));
+                assert!(!a.include_ongoing);
+                assert_eq!(a.package.as_deref(), Some("wechat"));
+                assert!(a.json);
+            }
+            _ => panic!("expected notifications"),
+        }
     }
 }

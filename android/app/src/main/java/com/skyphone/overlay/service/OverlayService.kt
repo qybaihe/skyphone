@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.hardware.display.DisplayManager
@@ -19,17 +20,32 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.Display
+import android.widget.Toast
+import androidx.core.content.edit
+import com.skyphone.overlay.marks.MarkWindow
 import com.skyphone.overlay.MainActivity
 import com.skyphone.overlay.OverlayLog
 import com.skyphone.overlay.capture.Geometry
 import com.skyphone.overlay.capture.ProjectionCapturer
 import com.skyphone.overlay.input.CommandExecutor
+import com.skyphone.overlay.input.ROOT_MODE
+import com.skyphone.overlay.input.RootInputBackend
+import com.skyphone.overlay.input.RootInputConnection
+import com.skyphone.overlay.input.RootInputException
 import com.skyphone.overlay.input.SkyAccessibilityService
 import com.skyphone.overlay.net.AuthManager
+import com.skyphone.overlay.net.Credentials
 import com.skyphone.overlay.net.FastestAccess
+import com.skyphone.overlay.net.RefreshOutcome
+import com.skyphone.overlay.net.SignIn
 import com.skyphone.overlay.net.SkydiveApi
 import com.skyphone.overlay.net.SkydiveHttpException
+import com.skyphone.overlay.ui.DockCommands
+import com.skyphone.overlay.ui.DockMic
+import com.skyphone.overlay.ui.DockStyle
+import com.skyphone.overlay.ui.SessionOverlay
 import com.skyphone.overlay.ui.SessionStatus
 import com.skyphone.overlay.ui.active
 import com.skyphone.overlay.R
@@ -48,12 +64,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
+internal data class SessionState(
+    val status: SessionStatus,
+    val muted: Boolean = false,
+    val voicePaused: Boolean = false,
+)
+
 class OverlayService : Service() {
 
     companion object {
         const val ACTION_START_SESSION = "com.skyphone.overlay.START_SESSION"
         private const val STOP = "voice.stop"
         private const val MUTE = "voice.mute"
+        private const val RESUME_VOICE = "voice.resume"
+        private const val UNMUTE = "voice.unmute"
+        private const val UNLOCK = "controls.unlock"
+        private const val SILENCE = "assistant.silent"
+        private const val SOUND = "assistant.sound"
 
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
@@ -77,14 +104,16 @@ class OverlayService : Service() {
         var instance: OverlayService? = null
             private set
 
-        private val session = MutableStateFlow(SessionStatus.DISCONNECTED)
-        val changes = session.asStateFlow()
-        var status: SessionStatus
-            get() = session.value
-            private set(value) { session.value = value }
+        private val session = MutableStateFlow(SessionState(SessionStatus.DISCONNECTED))
+        internal val changes = session.asStateFlow()
+        val status get() = session.value.status
 
         fun accountReplaced() {
             accountRejected = false
+        }
+
+        fun markAccountRejected() {
+            accountRejected = true
         }
 
         var accountRejected = false
@@ -94,42 +123,73 @@ class OverlayService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
     private var audio: VoiceAudio? = null
+    private var reader: ReplyReader? = null
+    private val replyPrefs by lazy { getSharedPreferences("skyphone_prefs", MODE_PRIVATE) }
+    private val readoutChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == ReplyReader.ENABLED || key == ReplyReader.OUTPUT_SILENT || key == "marks_text") {
+            refreshReadout()
+        }
+    }
     private var sampled = false
     private var created = false
     private var opened = 0L
-    private var permissions = 0L
-    private var watchdog: Job? = null
-    var muted = false
+    private val overlay get() = marks?.controls
+    val overlayVisible get() = overlay?.isAttachedToWindow == true
+    val overlayLocked get() = overlay?.locked == true
+    var speakerSilent = false
         private set
+    private var permissions = 0L
+    private var recovery = ReconnectPolicy()
+    private var watchdog: Job? = null
+    private var muted = false
+    private val voicePaused get() = audio?.paused == true
     private var mediaProjection: MediaProjection? = null
     private var capturer: ProjectionCapturer? = null
     private var rtcClient: SkydiveRtcClient? = null
+    private var marks: MarkWindow? = null
+    private var negotiatedMarks = false
     private var executor: CommandExecutor? = null
+    private var rootInput: RootInputConnection? = null
+    private var startupJob: Job? = null
     private var sessionJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private var currentRotation: Int = -1
 
     private sealed interface CommandWork {
-        data class Execute(val updates: List<RemoteCommandUpdate>, val receivedAtMs: Long) : CommandWork
+        data class Execute(
+            val updates: List<RemoteCommandUpdate>,
+            val receivedAtMs: Long,
+            val generation: Long,
+        ) : CommandWork
         data class Reject(val updates: List<RemoteCommandUpdate>, val code: String) : CommandWork
     }
 
     private val healthGuard = SessionHealthGuard()
     private var commandJob: Job? = null
+    private var scrollGeneration = 0L
     private val commandChannel = Channel<CommandWork>(Channel.UNLIMITED)
     private var resetStatus: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
         AuthManager.migrateNetwork(this)
+        speakerSilent = getSharedPreferences("skyphone_prefs", MODE_PRIVATE).getBoolean(DockStyle.SILENT, false)
         instance = this
         createNotificationChannel()
+        replyPrefs.registerOnSharedPreferenceChangeListener(readoutChanges)
         scope.launch {
             for (work in commandChannel) {
                 val job = launch {
                     when (work) {
-                        is CommandWork.Execute -> processBatch(work.updates, work.receivedAtMs)
+                        is CommandWork.Execute -> {
+                            if (work.generation != scrollGeneration &&
+                                work.updates.any { it.command.optString("type") == "computer.scroll" }) {
+                                rejectBatch(work.updates, "execution_failed")
+                            } else {
+                                processBatch(work.updates, work.receivedAtMs)
+                            }
+                        }
                         is CommandWork.Reject -> rejectBatch(work.updates, work.code)
                     }
                 }
@@ -144,21 +204,34 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             STOP -> stopSession("user_stop")
-            MUTE -> if (status.active) toggleMute() else stopSelf()
+            MUTE, UNMUTE -> if (status.active) setMicrophoneMuted(intent.action == MUTE) else stopSelf()
+            RESUME_VOICE -> if (status.active) resumeVoice() else stopSelf()
+            UNLOCK -> if (status.active) setOverlayLocked(false) else stopSelf()
+            SILENCE, SOUND -> if (status.active) setSpeakerSilent(intent.action == SILENCE) else stopSelf()
             ACTION_START_SESSION -> if (!status.active) {
                 opened = intent.getLongExtra("opened", SystemClock.elapsedRealtime())
                 permissions = intent.getLongExtra("permissions", 0)
-                runCatching {
-                    val data = requireNotNull(intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java))
-                    val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
-                    require(code == Activity.RESULT_OK)
-                    startForeground(NOTIF_ID, buildNotification("连接中"),
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-                    startSession(code, data, intent.getStringExtra(FastestAccess.RECEIPT))
-                }.onFailure {
-                    OverlayLog.e("Voice start failed", it)
-                    fail("请检查麦克风、音频占用和共享权限")
+                startupJob = scope.launch {
+                    try {
+                        val data = requireNotNull(
+                            androidx.core.content.IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java)
+                        )
+                        val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                        require(code == Activity.RESULT_OK)
+                        startForeground(NOTIF_ID, buildNotification("连接中"),
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                        muted = false
+                        setStatus(SessionStatus.CONNECTING)
+                        startSession(code, data, intent.getStringExtra(FastestAccess.RECEIPT))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: RootInputException) {
+                        fail(e.message.orEmpty(), "root_unavailable")
+                    } catch (e: Exception) {
+                        OverlayLog.e("Voice start failed", e)
+                        fail("请检查麦克风、音频占用和共享权限")
+                    }
                 }
             }
             else -> stopSelf()
@@ -166,36 +239,150 @@ class OverlayService : Service() {
         return START_NOT_STICKY
     }
 
-    fun toggleMute() {
-        if (!status.active || status == SessionStatus.CONNECTING) return
-        muted = !muted
+    private fun micState() = DockMic(muted, status == SessionStatus.CONNECTING, voicePaused)
+
+    fun setMicrophoneMuted(value: Boolean) {
+        if (!status.active || rtcClient == null || micState().request != value) return
+        if (!value && getSystemService(android.media.AudioManager::class.java).isMicrophoneMute) return
+        muted = value
         rtcClient?.setMuted(muted)
-        if (muted) rtcClient?.duck(false)
         setStatus(status)
+    }
+
+    fun resumeVoice() {
+        if (!voicePaused || stopForCall()) return
+        if (audio?.resume() != true) {
+            Toast.makeText(this, "音频仍被占用，请稍后再试", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopForCall(): Boolean {
+        if (audio?.externalCall != true) return false
+        fail("检测到来电或通话，已停止共享", "phone_call")
+        return true
+    }
+
+    private fun applyVoiceState() {
+        if (stopForCall()) return
+        rtcClient?.setMuted(muted || voicePaused, pausePlayback = voicePaused)
+        setStatus(status)
+    }
+
+    fun setSpeakerSilent(value: Boolean) {
+        if (!status.active) return
+        speakerSilent = value
+        getSharedPreferences("skyphone_prefs", MODE_PRIVATE).edit { putBoolean(DockStyle.SILENT, value) }
+        rtcClient?.setSpeakerSilent(value)
+        overlay?.setSpeakerSilent(value)
+        setStatus(status)
+    }
+
+    fun setOverlayLocked(value: Boolean) {
+        if (!status.active) return
+        overlay?.setLocked(value)
+        setStatus(status)
+    }
+
+    fun refreshOverlay() {
+        val allowed = status.active && Settings.canDrawOverlays(this)
+        val wasLocked = overlayLocked
+        val prefs = getSharedPreferences("skyphone_prefs", MODE_PRIVATE)
+        val annotate = prefs.getBoolean("marks_text", true) || prefs.getBoolean("marks_shapes", true)
+        val controls = prefs.getBoolean(SessionOverlay.ENABLED, true)
+        if (!allowed || (!annotate && !controls)) {
+            dismissOverlay()
+            if (wasLocked && status.active) setStatus(status)
+            return
+        }
+        if (marks?.attached != true || (overlay != null) != controls) {
+            dismissOverlay()
+            marks = MarkWindow.open(this, if (!controls) null else DockCommands(
+                stop = { stopSession("user_stop") }, microphone = ::setMicrophoneMuted,
+                speaker = ::setSpeakerSilent, lock = { setOverlayLocked(true) },
+                resumeVoice = ::resumeVoice,
+            ))
+            overlay?.setMic(micState())
+            overlay?.setSpeakerSilent(speakerSilent)
+            recovery.firstReadyAt?.let { overlay?.startTimer(it) }
+            if (wasLocked) setStatus(status)
+        }
+        renegotiateAnnotationsIfNeeded()
+        refreshReadout()
+    }
+
+    private fun refreshReadout() {
+        val window = marks
+        if (!created || !sampled || window?.attached != true ||
+            !replyPrefs.getBoolean(ReplyReader.ENABLED, false) ||
+            !replyPrefs.getBoolean("marks_text", true) || replyPrefs.getBoolean(ReplyReader.OUTPUT_SILENT, false)) {
+            closeReadout()
+        } else if (reader == null) {
+            reader = ReplyReader(this)
+            window.observer = reader
+        }
+    }
+
+    private fun closeReadout() {
+        marks?.observer = null
+        reader?.close()
+        reader = null
+    }
+
+    private fun renegotiateAnnotationsIfNeeded() {
+        val window = marks
+        val ready = status == SessionStatus.CONNECTED || status == SessionStatus.EXECUTING
+        if (!ReconnectPolicy.needsAnnotationRenegotiation(
+                sessionReady = ready,
+                handshakeInFlight = sessionJob?.isActive == true,
+                negotiatedMarks = negotiatedMarks,
+                windowAttached = window?.attached == true,
+                annotationsEnabled = window?.annotationsEnabled == true,
+            )) return
+        OverlayLog.i("Annotations enabled mid-session; replacing peer to renegotiate drawing")
+        val online = getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null
+        if (recovery.reconnectNow(SystemClock.elapsedRealtime(), online) == ReconnectPolicy.Action.REPLACE) {
+            detachPeer()
+        }
+    }
+
+    private fun dismissOverlay() {
+        closeReadout()
+        marks?.close()
+        marks = null
     }
 
     private fun fail(message: String, reason: String = "interrupted") {
         failure = message
         stopSession(reason)
-        status = SessionStatus.ERROR
+        session.value = SessionState(SessionStatus.ERROR)
     }
 
     private fun setStatus(next: SessionStatus) {
-        status = next
+        session.value = SessionState(next, muted, voicePaused)
+        overlay?.setMic(micState())
         val nm = getSystemService(NotificationManager::class.java)
-        runCatching { nm.notify(NOTIF_ID, buildNotification(if (muted) "已静音" else next.label)) }
+        val label = when {
+            voicePaused -> "音频被占用，语音已暂停"
+            muted -> "麦克风已静音"
+            else -> next.label
+        }
+        runCatching { nm.notify(NOTIF_ID, buildNotification(label)) }
     }
 
-    private fun startSession(resultCode: Int, data: Intent, receipt: String?) {
+    private suspend fun startSession(resultCode: Int, data: Intent, receipt: String?) {
+        recovery = ReconnectPolicy()
         accountRejected = false
         failure = ""
         lastStopReason = ""
-        muted = false
         created = false
+        negotiatedMarks = false
         sampled = false
-        val creds = AuthManager.load(this)
-        if (creds == null || creds.isExpired()) return fail("请重新连接账号")
-        if (SkyAccessibilityService.instance == null) return fail("请开启无障碍服务")
+        if (MarkWindow.current != null) return fail("请先结束电脑标注会话")
+        val loaded = AuthManager.load(this)
+        if (loaded == null || (loaded.isExpired() && loaded.refreshToken.isNullOrBlank())) {
+            return fail("请重新连接账号")
+        }
+        var creds: Credentials = loaded
         val prefs = getSharedPreferences("skyphone_prefs", Context.MODE_PRIVATE)
         val model = SkydiveApi.resolveModel(prefs.getString("speed_tier", "default"))
         if (model == SkydiveApi.ULTRAFAST_MODEL) {
@@ -203,12 +390,21 @@ class OverlayService : Service() {
                 return fail("Fastest 资格已失效，请重新检查或切回 Default")
             }
         } else if (receipt != null) return fail("档位已变更，请重新开始")
-        audio = VoiceAudio(this) { fail("音频被占用，请结束通话后重试") }
+        val root = if (prefs.getBoolean(ROOT_MODE, false)) {
+            val connection = RootInputConnection.open(packageCodePath)
+            rootInput = connection
+            RootInputBackend(this, connection)
+        } else {
+            if (SkyAccessibilityService.instance == null) return fail("请开启无障碍服务")
+            null
+        }
+        val coexist = prefs.getBoolean(VoiceAudio.MEDIA_COEXIST, false)
+        audio = VoiceAudio(this, coexist, ::applyVoiceState)
+        if (audio?.externalCall == true) return fail("正在通话，请结束通话后重试", "phone_call")
         audio?.start()
         val proxyUrl = prefs.getString("http_proxy", "").orEmpty()
 
-        setStatus(SessionStatus.CONNECTING)
-        OverlayLog.i("Starting session model=$model")
+        OverlayLog.i("Starting session model=$model input=${if (root != null) "root" else "accessibility"}")
 
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = runCatching { mpm.getMediaProjection(resultCode, data) }
@@ -233,13 +429,17 @@ class OverlayService : Service() {
         }
 
         lateinit var rtc: SkydiveRtcClient
-        rtc = SkydiveRtcClient(this) { event ->
-            handler.post { if (rtcClient === rtc) onRtcEvent(event) }
+        rtc = SkydiveRtcClient(this, mediaCoexist = coexist,
+            duckOnSpeech = { audio?.shouldDuck(muted, it) == true }) { event ->
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (rtcClient === rtc) onRtcEvent(event)
+            } else handler.post { if (rtcClient === rtc) onRtcEvent(event) }
         }
         rtcClient = rtc
+        rtc.setSpeakerSilent(speakerSilent)
         val (helper, observer) = rtc.createCapturerObserver()
         val densityDpi = resources.displayMetrics.densityDpi
-        val cap = ProjectionCapturer(projection, densityDpi)
+        val cap = ProjectionCapturer(projection, densityDpi, rootMode = root != null)
         cap.initialize(helper, applicationContext, observer)
         capturer = cap
 
@@ -250,12 +450,13 @@ class OverlayService : Service() {
         registerRotationMonitor()
 
         healthGuard.reset()
-        SkyAccessibilityService.onConnectionChanged = {
+        if (root == null) SkyAccessibilityService.onConnectionChanged = {
             handler.post { if (rtcClient === rtc) checkAccessibilityHealth(SystemClock.elapsedRealtime()) }
         }
         executor = CommandExecutor(
             context = this,
-            overlayBoundsProvider = { null },
+            overlayBoundsProvider = { overlay?.bounds() },
+            backendProvider = { root ?: SkyAccessibilityService.instance },
             onAfterAction = { cap.nudgeFrame() },
             onStopCommand = {
                 OverlayLog.i("Received computer.stop from model")
@@ -263,41 +464,119 @@ class OverlayService : Service() {
                 resetStatus = null
                 if (rtcClient === rtc && created && sampled) setStatus(SessionStatus.CONNECTED)
             },
-            canDispatchPhysical = { healthGuard.canDispatchPhysical },
+            canDispatchPhysical = { healthGuard.canDispatchPhysical && overlay?.editing != true },
+            renderMark = { id, command -> marks?.ready(id, command) },
+            frame = { cap.scrollFrame },
         )
 
+        fun connect() {
+            refreshOverlay()
+            sessionJob = scope.launch {
+                try {
+                    if (creds.isExpired()) {
+                        if (creds.refreshToken.isNullOrBlank()) {
+                            accountRejected = true
+                            return@launch fail("登录已失效，请重新登录")
+                        }
+                        val outcome = SignIn.get(this@OverlayService).awaitFreshSession()
+                        if (rtcClient !== rtc) return@launch
+                        when (outcome) {
+                            is RefreshOutcome.Fresh -> creds = outcome.creds
+                            is RefreshOutcome.Refreshed -> creds = outcome.creds
+                            is RefreshOutcome.ReauthRequired -> {
+                                accountRejected = true
+                                return@launch fail("登录已失效，请重新登录")
+                            }
+                            is RefreshOutcome.TransientFailure -> {
+                                OverlayLog.w("刷新登录凭据遇到网络问题，进入重连策略")
+                                return@launch retry()
+                            }
+                        }
+                    }
+                    if (creds.isExpired()) {
+                        accountRejected = true
+                        return@launch fail("登录已失效，请重新登录")
+                    }
+                    val wantMarks = marks?.annotationsEnabled == true
+                    negotiatedMarks = wantMarks
+                    rtc.connect(creds, proxyUrl, model, marks = wantMarks)
+                } catch (e: Exception) {
+                    if (rtcClient !== rtc || e is kotlinx.coroutines.CancellationException) return@launch
+                    OverlayLog.e("Skydive 建联失败", e)
+                    val code = (e as? SkydiveHttpException)?.status
+                    accountRejected = code == 401
+                    when {
+                        ReconnectPolicy.transient(e) -> retry()
+                        accountRejected -> fail("登录已失效，请重新登录")
+                        code == 429 -> fail("额度或请求频率受限，请稍后重试")
+                        else -> fail("连接失败，请检查网络和账号")
+                    }
+                }
+            }
+        }
+        recovery.connecting(SystemClock.elapsedRealtime())
+        val network = getSystemService(android.net.ConnectivityManager::class.java)
         watchdog = scope.launch {
-            val deadline = SystemClock.elapsedRealtime() + 30000
             while (rtcClient === rtc) {
                 delay(200)
                 if (rtcClient !== rtc) return@launch
+                if (stopForCall()) return@launch
                 if (getSystemService(android.media.AudioManager::class.java).isMicrophoneMute) {
                     return@launch fail("麦克风已被系统关闭，请开启后重试", "mic_muted")
                 }
-                checkAccessibilityHealth(SystemClock.elapsedRealtime())
+                if (root == null) {
+                    checkAccessibilityHealth(SystemClock.elapsedRealtime())
+                } else if (rootInput?.connected != true) {
+                    return@launch fail("Root 输入已断开，请检查授权后重试", "root_disconnected")
+                }
                 if (rtcClient !== rtc) return@launch
-                if (status == SessionStatus.CONNECTING && SystemClock.elapsedRealtime() > deadline) {
-                    return@launch fail("连接超时，请检查网络和麦克风", "connect_timeout")
+                when (recovery.tick(SystemClock.elapsedRealtime(), network.activeNetwork != null)) {
+                    ReconnectPolicy.Action.CONNECT -> connect()
+                    ReconnectPolicy.Action.REPLACE -> detachPeer()
+                    ReconnectPolicy.Action.GIVE_UP -> return@launch fail("重连超时，请检查网络后重新共享")
+                    ReconnectPolicy.Action.WAIT -> Unit
                 }
             }
         }
-        sessionJob = scope.launch {
-            runCatching {
-                rtc.connect(creds, proxyUrl, model)
-            }.onFailure { e ->
-                if (rtcClient !== rtc || e is kotlinx.coroutines.CancellationException) return@onFailure
-                OverlayLog.e("Skydive 建联失败", e)
-                accountRejected = (e as? SkydiveHttpException)?.status == 401
-                fail(if (accountRejected) "登录已失效" else "连接中断，请重试")
-            }
+        connect()
+    }
+
+    private fun retry() {
+        when (recovery.failed(SystemClock.elapsedRealtime())) {
+            ReconnectPolicy.Action.REPLACE -> detachPeer()
+            ReconnectPolicy.Action.GIVE_UP -> fail("多次重连失败，请稍后重试")
+            else -> Unit
         }
+    }
+
+    private fun detachPeer() {
+        OverlayLog.i("Network interrupted; retaining projection for reconnect")
+        created = false
+        negotiatedMarks = false
+        sessionJob?.cancel()
+        sessionJob = null
+        commandJob?.cancel()
+        while (commandChannel.tryReceive().isSuccess) { /* Never replay old gestures. */ }
+        resetStatus?.let { handler.removeCallbacks(it) }
+        resetStatus = null
+        closeReadout()
+        marks?.clear()
+        rtcClient?.disconnectPeerOnly()
+        setStatus(SessionStatus.CONNECTING)
+        val label = if (muted || voicePaused) "正在重连 · 已静音" else "正在重连"
+        runCatching { getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(label)) }
     }
 
     private fun ready() {
         if (!created || !sampled || status != SessionStatus.CONNECTING) return
-        val elapsed = SystemClock.elapsedRealtime() - opened
+        val now = SystemClock.elapsedRealtime()
+        val firstReadyAt = recovery.ready(now)
+        overlay?.startTimer(firstReadyAt)
+        val elapsed = now - opened
         OverlayLog.i("voice readyMs=$elapsed permissionsMs=$permissions netStartMs=${elapsed - permissions}")
         setStatus(SessionStatus.CONNECTED)
+        renegotiateAnnotationsIfNeeded()
+        refreshReadout()
     }
 
     private fun checkAccessibilityHealth(nowMs: Long) {
@@ -354,8 +633,8 @@ class OverlayService : Service() {
     private fun onRtcEvent(event: RtcEvent) {
         when (event) {
             RtcEvent.ChannelOpen -> Unit
+            is RtcEvent.RemoteSpeech -> reader?.remoteSpeech(event.atMs)
             RtcEvent.AudioFailure -> fail("音频不可用，请检查麦克风和耳机")
-            is RtcEvent.Speaking -> rtcClient?.duck(!muted && event.active)
             RtcEvent.FirstSample -> {
                 sampled = true
                 ready()
@@ -365,25 +644,40 @@ class OverlayService : Service() {
                 ready()
                 capturer?.nudgeFrame()
             }
+            is RtcEvent.MarkPreview -> marks?.preview(event.update)
             is RtcEvent.CommandBatch -> {
                 val hasSessionTerminal = event.updates.any {
                     val type = it.command.optString("type")
                     type == "computer.hangup" || type == "computer.stop"
                 }
+                if (hasSessionTerminal) interruptScroll()
                 val work = if (healthGuard.canDispatchPhysical || hasSessionTerminal) {
-                    CommandWork.Execute(event.updates, event.receivedAtMs)
+                    CommandWork.Execute(event.updates, event.receivedAtMs, scrollGeneration)
                 } else {
                     CommandWork.Reject(event.updates, SessionHealthGuard.ACCESSIBILITY_NOT_CONNECTED)
                 }
                 commandChannel.trySend(work)
             }
-            is RtcEvent.StateChanged -> if (event.state.endsWith(": FAILED") ||
-                event.state.endsWith(": DISCONNECTED")) fail("网络已断开")
-            is RtcEvent.InputAccepted, is RtcEvent.Info -> Unit
+            is RtcEvent.StateChanged -> when (event.state.substringAfter(": ")) {
+                "FAILED" -> retry()
+                "DISCONNECTED" -> recovery.network(false, SystemClock.elapsedRealtime())
+                "CONNECTED", "COMPLETED" -> recovery.network(true, SystemClock.elapsedRealtime())
+            }
+            RtcEvent.ChannelLost -> retry()
+            is RtcEvent.InputAccepted -> {
+                reader?.newTurn()
+                interruptScroll()
+            }
+            is RtcEvent.Info -> Unit
             is RtcEvent.ServerError -> fail(if (event.code == "rate_limit_exceeded")
                 "额度不足，请稍后重试" else "服务异常，请重试")
             RtcEvent.ServerClosed -> fail("会话已结束")
         }
+    }
+
+    private fun interruptScroll() {
+        scrollGeneration++
+        executor?.interruptScroll()
     }
 
     private suspend fun processBatch(updates: List<RemoteCommandUpdate>, receivedAtMs: Long) {
@@ -398,6 +692,9 @@ class OverlayService : Service() {
             ex.executeBatch(updates, receivedAtMs)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: RootInputException) {
+            if (rtcClient === rtc) fail(e.message.orEmpty(), "root_disconnected")
+            return
         } catch (e: Exception) {
             if (rtcClient === rtc) fail("操作中断，请重试")
             return
@@ -452,6 +749,7 @@ class OverlayService : Service() {
                 if (displayId != Display.DEFAULT_DISPLAY) return
                 val geo = Geometry.current(this@OverlayService)
                 if (geo.rotation != currentRotation) {
+                    marks?.clear()
                     currentRotation = geo.rotation
                     OverlayLog.i(
                         "Display rotation changed -> ${geo.rotation}; " +
@@ -479,13 +777,21 @@ class OverlayService : Service() {
 
     fun stopSession(reason: String) {
         OverlayLog.i("Stopping session reason=$reason")
+        dismissOverlay()
+        negotiatedMarks = false
+        recovery.stop()
         lastStopReason = reason
+        startupJob?.cancel()
+        startupJob = null
         healthGuard.stop()
         if (SkyAccessibilityService.onConnectionChanged != null) {
             SkyAccessibilityService.onConnectionChanged = null
         }
-        commandJob?.cancel()
+        val command = commandJob
         commandJob = null
+        command?.cancel()
+        rootInput?.closeAfter(command)
+        rootInput = null
         while (commandChannel.tryReceive().isSuccess) { /* Drop commands for the stopped session. */ }
         sessionJob?.cancel()
         sessionJob = null
@@ -505,13 +811,14 @@ class OverlayService : Service() {
         executor = null
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         wakeLock = null
-        status = SessionStatus.DISCONNECTED
+        session.value = SessionState(SessionStatus.DISCONNECTED)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        if (status.active) stopSession("service_destroyed")
+        replyPrefs.unregisterOnSharedPreferenceChangeListener(readoutChanges)
+        if (status.active) stopSession("service_destroyed") else dismissOverlay()
         scope.cancel()
         if (instance === this) {
             instance = null
@@ -533,22 +840,37 @@ class OverlayService : Service() {
             Intent(this, OverlayService::class.java).setAction(action), flags)
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Skyphone · $text")
-            .setContentText("正在共享屏幕")
+            .setContentText("正在共享屏幕" + (if (speakerSilent) " · 助手无声" else "") +
+                (if (overlayLocked) " · 悬浮钮穿透中" else ""))
             .setSmallIcon(R.drawable.mark)
             .setOngoing(true)
             .setColor(Color.BLACK)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                }
                 if (Build.VERSION.SDK_INT >= 36 &&
                     getSystemService(NotificationManager::class.java).canPostPromotedNotifications()) {
                     setShortCriticalText(text)
                     // NotificationCompat.EXTRA_REQUEST_PROMOTED_ONGOING (platform constant hidden in SDK 36).
                     extras.putBoolean("android.requestPromotedOngoing", true)
                 }
-                if (text != "连接中") addAction(Notification.Action.Builder(null,
-                    if (muted) "恢复麦克风" else "静音", control(MUTE)).build())
+                if (status != SessionStatus.CONNECTING && text != "连接中") {
+                    val action = when {
+                        voicePaused -> "恢复语音" to RESUME_VOICE
+                        muted -> "恢复麦克风" to UNMUTE
+                        else -> "麦克风静音" to MUTE
+                    }
+                    addAction(Notification.Action.Builder(null, action.first, control(action.second)).build())
+                }
+                val extra = when {
+                    overlayLocked -> "解锁悬浮钮" to UNLOCK
+                    speakerSilent -> "助手出声" to SOUND
+                    else -> "助手静音" to SILENCE
+                }
+                addAction(Notification.Action.Builder(null, extra.first, control(extra.second)).build())
                 addAction(Notification.Action.Builder(null, "停止", control(STOP)).build())
             }
             .build()

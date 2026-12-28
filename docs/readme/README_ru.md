@@ -8,9 +8,9 @@
 
 **Настройка на компьютере одной фразой — управляйте телефоном Android голосом с ChatGPT Skydive**
 
-**[🤖 Настройка на компьютере одной фразой](#one-sentence-setup)** · **[Скачать для Android (APK)](#android)** · v0.3.0
+**[🤖 Настройка на компьютере одной фразой](#one-sentence-setup)** · **[Скачать для Android (APK)](#android)** · v0.3.2
 
-На Android 13 и новее приложение работает автономно — компьютер, USB и ADB не нужны.
+На Android 11 и новее приложение работает автономно без компьютера, USB и ADB.
 
 [🌐 Официальный сайт](https://skyphone.dev) · [💬 Обсуждения](https://github.com/qybaihe/skyphone/discussions) · [Настройка одной фразой](#one-sentence-setup) · [Приложение Android](#android) · [Приложение для ПК](#desktop-app) · [Загрузки](#downloads) · [CLI · Быстрый старт](#quick-start) · [AI-агенты](#use-with-ai-agents) · [📖 Справочник команд](#command-reference) · [FAQ](#faq)
 
@@ -27,9 +27,11 @@
 ```
 
 > [!IMPORTANT]
-> **Требование к подписке:** Для управления Skydive в реальном времени нужна **активная платная подписка ChatGPT (Plus, Pro или ProMax)**, а прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `launch_app`) работают без Skydive.
+> **Требования к эндпоинту и подписке:** Управление Skydive в реальном времени — это **сторонний клиент, напрямую подключающийся к продуктовому эндпоинту Skydive в ChatGPT** (а не к публичному Realtime API OpenAI), и ему не нужен локальный прокси Codex. По результатам тестирования проекта требуется **активная платная подписка ChatGPT (Plus, Pro или ProMax)**, однако это не официальная гарантия, и изменения прав доступа или протокола на стороне сервера могут нарушить работу. Прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `launch_app`) работают без входа в Skydive.
 >
-> **Только для авторизованного использования:** Нет диалогов подтверждения, белых списков приложений и ограничений частоты — если ADB может транслировать экран, модель может им управлять, поэтому запускайте только на своих или авторизованных устройствах и аккаунтах и останавливайте в любой момент через `Ctrl+C` / `skyphone stop`.
+> **Учётные данные:** Импорт локального входа Codex (`skyphone login --import-codex`) сохраняет **отдельную копию** этих учётных данных; если вход не найден, неинтерактивный запуск также может автоматически импортировать обнаруженные локальные учётные данные Codex. Подробности о хранении учётных данных и выходе из аккаунта см. в [SECURITY.md](../../SECURITY.md).
+>
+> **Экран, аудио и только для авторизованного использования:** В режиме реального времени кадры экрана телефона (а при включении — звук с микрофона или устройства) отправляются в ChatGPT. Нет диалогов подтверждения, белых списков приложений и ограничений частоты — если ADB может транслировать экран, модель может им управлять. Сначала попробуйте на **эмуляторе или запасном устройстве**, запускайте только на своих или авторизованных устройствах и аккаунтах и останавливайте в любой момент через `Ctrl+C` / `skyphone stop`.
 
 Предпочитаете приложение с окном или ручной ввод команд? Перейдите к [приложению для ПК и загрузкам](#desktop-app) или следуйте [ручной настройке CLI](#quick-start).
 
@@ -37,9 +39,9 @@
 
 ## Только на телефоне
 
-**Android 13+** · [skyphone-v0.3.0-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-android.apk)
+**Android 11+** · [Инструкция по сборке](../../android/README.md)
 
-На Android 13 и новее подписанный APK работает автономно — без компьютера, USB или ADB. **Вход в ChatGPT внутри Android-приложения в v0.3.0 ещё не открыт** (при попытке входа отображается уведомление; устройства с уже сохранённой действительной локальной сессией `auth.json` могут продолжать работу). Включите службу специальных возможностей, разрешите микрофон и подтверждайте демонстрацию экрана для каждого сеанса. По умолчанию используется голос, разрешение на показ поверх других приложений не требуется.
+Для Android 11 и 12 соберите приложение из текущего исходного кода. Для установки [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) требуется API уровня 33 или выше. **Начиная с v0.3.1 входить в ChatGPT можно прямо в браузере телефона, без компьютера**; устройства с уже действующей сессией могут продолжать её использовать. Включите службу специальных возможностей, разрешите микрофон и подтверждайте демонстрацию экрана для каждого сеанса. По умолчанию используется голос, разрешение на показ поверх других приложений не требуется.
 
 > Скажите «Открой настройки и проверь заряд батареи».
 
@@ -50,7 +52,25 @@
 <sub>Первый запуск · Запрос доступа к микрофону (简体中文)<br />Эмулятор Android 16 · тестовая сборка без активного сеанса</sub>
 </div>
 
-Во время сеанса звук и изображение с экрана передаются в облако. Отключение микрофона не останавливает показ экрана. Чтобы прекратить показ, завершите сеанс.
+Во время сеанса звук и изображение с экрана передаются в облако. Отключение микрофона не останавливает показ экрана. Чтобы прекратить показ, завершите сеанс. При обрыве сети автономное Android-приложение сохраняет захват экрана и автоматически повторяет подключение до трёх минут (максимум шесть попыток). После переподключения прежний контекст разговора может быть утерян. Нажмите «Стоп», чтобы отменить восстановление.
+
+В автономном приложении Android включите **Настройки → Совместное воспроизведение** (媒体共存), чтобы подавать голосовые команды во время воспроизведения. По умолчанию функция выключена. Изменение действует со следующего сеанса. Android выбирает аудиоустройство. При обнаружении звонка трансляция прекращается.
+
+### Пометки на экране Android
+
+Используйте одну версию приложения для Android и CLI или настольного приложения. На телефоне откройте **Настройки → Плавающая кнопка и субтитры** (设置 → 悬浮钮与字幕) и разрешите Skyphone показывать содержимое поверх других приложений. Голосовое управление работает и без этого разрешения. Один и тот же APK подходит для работы на телефоне и с компьютера через ADB.
+
+При работе без компьютера нажмите плавающую кнопку, чтобы отдельно управлять микрофоном и голосом ассистента. Пункты меню можно скрывать и менять местами. Субтитры пропускают касания, кроме режима перемещения. Заблокируйте кнопку, чтобы она тоже пропускала касания. Снять блокировку можно на главной странице приложения или в уведомлении.
+
+В конвертере единиц калькулятора скажите «Обведи значок температуры и выдели строку длины. Объясни разницу на экране, ничего не нажимая». Текст появляется по мере генерации. Пометки пропускают касания и исчезают автоматически или по вашей просьбе. Android может скрывать их на экране блокировки и на защищённых экранах.
+
+В разделе **Настройки → Озвучивать ответы** (朗读回复) можно включить чтение готовых субтитров установленным офлайн-голосом на китайском языке, если речь из облака не обнаружена. По умолчанию озвучивание выключено. Сначала включите текстовые ответы. Без подходящего голоса субтитры по-прежнему отображаются.
+
+При управлении с компьютера он отвечает за вход в аккаунт, захват экрана и звук с микрофона. Телефон получает команды рисования по временному соединению ADB. Обычное управление доступно и со старым APK, и без него.
+
+### Прокрутка на Android
+
+При обычной прокрутке палец проходит до 55 % размера экрана по каждой оси и замедляется перед отрывом. Для больших расстояний попросите сделать быстрый свайп. Если на новых кадрах нет движения, автономное приложение Android может один раз повторить жест с меньшей амплитудой. На компьютере для сеансов H.264 включите анализ кадров командой `cargo build --features visual-scroll`.
 
 <a id="desktop-app"></a>
 
@@ -138,16 +158,16 @@
 
 <a id="downloads"></a>
 
-## Загрузки · v0.3.0
+## Загрузки · v0.3.2
 
-- **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
-- **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
-- **Windows · x64** [`skyphone_0.3.0_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64-setup.exe) · [`skyphone_0.3.0_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64_en-US.msi)
-- **CLI · Mac** [`skyphone-v0.3.0-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.0-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-apple-darwin.tar.gz)
-- **CLI · Windows** [`skyphone-v0.3.0-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-pc-windows-msvc.zip)
-- **CLI · Linux** [`skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz)
+- **Mac · Apple Silicon** [`skyphone_0.3.2_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.dmg) · [`skyphone_0.3.2_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.app.tar.gz)
+- **Mac · Intel** [`skyphone_0.3.2_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.dmg) · [`skyphone_0.3.2_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.app.tar.gz)
+- **Windows · x64** [`skyphone_0.3.2_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64-setup.exe) · [`skyphone_0.3.2_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64_en-US.msi)
+- **CLI · Mac** [`skyphone-v0.3.2-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.2-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-apple-darwin.tar.gz)
+- **CLI · Windows** [`skyphone-v0.3.2-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-pc-windows-msvc.zip)
+- **CLI · Linux** [`skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz)
 
-[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.0) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.2) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
 
 <details>
 <summary>🖥️ Приложение для macOS и Windows · Node.js 22+</summary>
@@ -292,13 +312,16 @@ skyphone doctor --json
 
 ### Встроенные MCP-инструменты (`skyphone mcp`, протокол `2024-11-05`)
 
+Для серии действий запустите сервер командой `skyphone mcp --control-idle-secs 10`. После успешного автономного вызова `tap`, `tap_text`, `swipe` или `nav` один поток **локального захвата экрана** и канал управления сохраняются до 10 секунд бездействия. По умолчанию 0 (закрывать после каждого действия), максимум 60 секунд. Управление другим устройством, вызов `stop_session` для текущего устройства или закрытие стандартного ввода освобождает канал. Сеанс Skydive не запускается.
+
 | Инструмент | Что делает | Нужен вход в Skydive? |
 | :--- | :--- | :---: |
 | `list_devices` | Список онлайн-устройств, модели, версии ОС, разрешения и дисплеев | Нет |
-| `screenshot` | Снимок текущего экрана в виде PNG-изображения | Нет |
+| `screenshot` | Снимок текущего экрана в виде PNG-изображения; необязательное кадрирование/масштабирование (`x`, `y`, `width`, `height` или `center_x`, `center_y`, `size` small/medium/large) возвращает начало области и масштаб для пересчёта в координаты полного экрана | Нет |
 | `tap` / `swipe` | Касание по координатам или свайп заданной длительности через `GeometrySnapshot` | Нет |
 | `tap_text` | Поиск элемента UIAutomator по тексту / content-desc и касание его центра | Нет |
 | `launch_app` | Запуск по имени пакета или псевдониму (`wechat`, `camera`, `settings`, ...) | Нет |
+| `list_notifications` | Чтение активных уведомлений телефона (`include_ongoing`, необязательный фильтр `package`) | Нет |
 | `nav` | Системная навигация (`back`, `home`, `recents`, `notifications`) | Нет |
 | `start_session` | Запуск сессии Skydive в реальном времени (`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | Да |
 | `send_instruction` | Отправка последующей текстовой инструкции в активную сессию | Да |
@@ -469,6 +492,7 @@ cargo build --release --features ios
 - **`skyphone connect <ip:port|preset>`** — Подключение по беспроводному ADB; пресеты: `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — Список устройств Android и/или iOS, DPI/точек, размера потока и дисплеев (`--platform ios` требует `--features ios`).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — Запуск по пакету или псевдониму (`wechat`, `alipay`, `camera` с определением бренда, `settings` и 20+ псевдонимов приложений CN/EN).
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — Чтение активных уведомлений (сообщения, коды подтверждения, статус доставки) от новых к старым (через `dumpsys notification --noredact` с автоматическим откатом).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — Инъекция системных жестов или нажатий клавиш.
 
 ### Сессии реального времени и серверы
@@ -479,7 +503,7 @@ cargo build --release --features ios
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Запускает MCP-сервер stdio JSON-RPC 2.0 для Claude Code, Codex, Cursor и других MCP-клиентов.`start_session` принимает `"mic": "computer|phone"` (некорректные значения возвращают ошибку).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - Локальный HTTP API: `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` или `{}` для всех).
+  - Локальный HTTP API: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications` (`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` или `{}` для всех).
 
 ---
 
@@ -508,7 +532,7 @@ cargo build --release --features ios
 <details>
 <summary><strong>Можно ли использовать skyphone с ChatGPT Plus или API-ключом?</strong></summary>
 
-Да — **ChatGPT Plus, Pro и ProMax** работают при наличии активной платной подписки ChatGPT. Управление в реальном времени обращается к `/realtime/sd` в ChatGPT, используя вашу авторизацию ChatGPT (OAuth в браузере или импортированные учётные данные Codex CLI), а не API-ключ платформы. Для тарифа Free нужна платная подписка. Прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`) не используют Skydive и работают без подписки.
+Да — **ChatGPT Plus, Pro и ProMax** работают при наличии активной платной подписки ChatGPT. Управление в реальном времени обращается к `/realtime/sd` в ChatGPT, используя вашу авторизацию ChatGPT (OAuth в браузере или импортированные учётные данные Codex CLI), а не API-ключ платформы. Для тарифа Free нужна платная подписка. Прямые MCP-инструменты устройства (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`) не используют Skydive и работают без подписки.
 
 </details>
 

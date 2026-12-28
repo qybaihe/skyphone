@@ -131,6 +131,8 @@ pub enum ComputerCommand {
     LaunchApp { app: String },
     #[serde(rename = "computer.tap_text", alias = "computer.click_text")]
     TapText { text: String },
+    #[serde(rename = "drawing")]
+    Drawing { payload: Value },
     #[serde(other)]
     Unknown,
 }
@@ -300,6 +302,15 @@ impl ComputerCommand {
                     .unwrap_or("")
                     .to_owned(),
             }),
+            k if super::marks::supported(k) => Ok(Self::Drawing { payload: v.clone() }),
+            k if k == "computer.ink"
+                || k.starts_with("computer.ink.")
+                || k.starts_with("computer.drawing")
+                || k.starts_with("computer.annotations.")
+                || v.get("drawing_id").is_some() =>
+            {
+                Ok(Self::invalid(k, "unsupported_drawing"))
+            }
             _ => Ok(Self::Unknown),
         }
         .map_err(|e: String| format!("{kind}: {e}"))
@@ -352,6 +363,15 @@ pub fn is_preview_op(op: &str) -> bool {
 
 pub fn is_executable_op(op: &str) -> bool {
     op.is_empty() || op == "ready"
+}
+
+pub const NTP_UNIX_EPOCH_OFFSET_MS: u64 = 2_208_988_800_000;
+
+/// Telemetry-only age of the frame a command was planned against, converted
+/// from the server's 1900-epoch `input_video_capture_ntp_ms`.
+pub fn frame_ntp_age_ms(ntp_ms: Option<u64>, now_unix_ms: u64) -> Option<u64> {
+    let unix_ms = ntp_ms?.checked_sub(NTP_UNIX_EPOCH_OFFSET_MS)?;
+    (unix_ms > 0 && unix_ms <= now_unix_ms).then(|| now_unix_ms - unix_ms)
 }
 
 fn fmt_coord(c: &Coord) -> String {
@@ -452,7 +472,7 @@ pub fn summarize_command(cmd: &ComputerCommand) -> String {
         ComputerCommand::Gesture { name } => format!("name={name}"),
         ComputerCommand::LaunchApp { app } => format!("app={app}"),
         ComputerCommand::TapText { text } => format!("chars={}", text.chars().count()),
-        ComputerCommand::Unknown => String::new(),
+        ComputerCommand::Drawing { .. } | ComputerCommand::Unknown => String::new(),
     }
 }
 
@@ -521,7 +541,14 @@ impl ServerEvent {
                             continue;
                         }
                         match item.get("command").cloned() {
-                            Some(cmd_val) => match ComputerCommand::from_value(cmd_val) {
+                            Some(mut cmd_val) => match ComputerCommand::from_value({
+                                if let Some(draw_id) = item.get("drawing_id") {
+                                    if cmd_val.is_object() && cmd_val.get("drawing_id").is_none() {
+                                        cmd_val["drawing_id"] = draw_id.clone();
+                                    }
+                                }
+                                cmd_val
+                            }) {
                                 Ok(command) => updates.push(CommandUpdate {
                                     op,
                                     command_id,
@@ -634,6 +661,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn frame_ntp_age_converts_1900_epoch_and_filters_invalid_values() {
+        let now = 1_735_000_400_000u64;
+        assert_eq!(frame_ntp_age_ms(None, now), None);
+        assert_eq!(frame_ntp_age_ms(Some(0), now), None);
+        assert_eq!(frame_ntp_age_ms(Some(123), now), None);
+        assert_eq!(frame_ntp_age_ms(Some(NTP_UNIX_EPOCH_OFFSET_MS), now), None);
+        assert_eq!(
+            frame_ntp_age_ms(Some(NTP_UNIX_EPOCH_OFFSET_MS + now - 250), now),
+            Some(250)
+        );
+        assert_eq!(
+            frame_ntp_age_ms(Some(NTP_UNIX_EPOCH_OFFSET_MS + now + 5_000), now),
+            None
+        );
+    }
+
+    #[test]
     fn parses_all_computer_commands() {
         let raw = json!({
             "type": "computer.commands",
@@ -722,7 +766,9 @@ mod tests {
         );
         assert_eq!(updates[12].command, ComputerCommand::Stop);
         assert_eq!(updates[13].command, ComputerCommand::Wait);
-        assert_eq!(updates[14].command, ComputerCommand::Unknown);
+        assert!(
+            matches!(&updates[14].command, ComputerCommand::Invalid { reason, .. } if reason == "unsupported_drawing")
+        );
     }
 
     #[test]

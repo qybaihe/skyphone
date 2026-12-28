@@ -50,10 +50,11 @@ import kotlin.coroutines.resumeWithException
 sealed interface RtcEvent {
     data object FirstSample : RtcEvent
     data object AudioFailure : RtcEvent
-    data class Speaking(val active: Boolean) : RtcEvent
+    data class RemoteSpeech(val atMs: Long) : RtcEvent
     data object ChannelOpen : RtcEvent
     data class SessionCreated(val raw: JSONObject, val atMs: Long) : RtcEvent
     data class InputAccepted(val raw: JSONObject) : RtcEvent
+    data class MarkPreview(val update: JSONObject) : RtcEvent
     data class CommandBatch(
         val batchSeq: Long?,
         val updates: List<RemoteCommandUpdate>,
@@ -61,6 +62,7 @@ sealed interface RtcEvent {
     ) : RtcEvent
     data class StateChanged(val state: String) : RtcEvent
     data class ServerError(val code: String?, val message: String?) : RtcEvent
+    data object ChannelLost : RtcEvent
     data object ServerClosed : RtcEvent
     data class Info(val message: String) : RtcEvent
 }
@@ -74,6 +76,8 @@ data class RemoteCommandUpdate(
 
 class SkydiveRtcClient(
     private val context: Context,
+    private val mediaCoexist: Boolean = false,
+    private val duckOnSpeech: (speaking: Boolean) -> Boolean = { !mediaCoexist && it },
     private val onEvent: (RtcEvent) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -89,19 +93,29 @@ class SkydiveRtcClient(
     private var audioDeviceModule: JavaAudioDeviceModule? = null
     private var statsJob: Job? = null
     private var connectStartMs = 0L
-    private var firstSample = true
+    @Volatile private var firstSample = true
     private val meter = TurnMeter { line -> scope.launch { OverlayLog.i(line) } }
     @Volatile private var muted = false
+    private val speaker = SpeakerGate()
+
+    fun setSpeakerSilent(value: Boolean) {
+        speaker.silent = value
+        updateSpeakerMute()
+    }
 
     private var releaseMic: Job? = null
 
     // All track changes and disposal run on the service's main thread.
-    fun setMuted(value: Boolean, stopping: Boolean = false) {
+    fun setMuted(value: Boolean, stopping: Boolean = false, pausePlayback: Boolean = false) {
         releaseMic?.cancel()
         releaseMic = null
         muted = value
         meter.setMuted(value)
         audioDeviceModule?.setMicrophoneMute(value)
+        if (!stopping) {
+            speaker.playbackPaused = pausePlayback
+            updateSpeakerMute()
+        }
         if (value && !stopping) {
             // ADM already zeroes PCM. Abrupt RTP suspension can leave the receiver's
             // jitter buffer holding the last syllable until the next unmute.
@@ -114,13 +128,17 @@ class SkydiveRtcClient(
         }
     }
 
-    fun duck(value: Boolean) {
-        audioDeviceModule?.setSpeakerMute(value)
+    private fun updateSpeakerMute() {
+        // Read the current turn on the main thread, even for queued audio callbacks.
+        // Manual silence, focus pause and speech ducking share one gate, so none clears another.
+        speaker.ducked = duckOnSpeech(meter.isSpeaking())
+        audioDeviceModule?.setSpeakerMute(speaker.blocked)
     }
 
     fun firstAction() = meter.response(SystemClock.elapsedRealtime(), false)
 
-    private var iceGatheringDone = CompletableDeferred<Unit>()
+    private var generation = 0L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     @Volatile
     var isChannelOpen: Boolean = false
@@ -247,6 +265,13 @@ class SkydiveRtcClient(
         val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
         val decoderFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
         val adm = JavaAudioDeviceModule.builder(context.applicationContext)
+            .apply {
+                if (mediaCoexist) {
+                    setAudioAttributes(android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                }
+            }
             .setUseHardwareAcousticEchoCanceler(true)
             .setUseHardwareNoiseSuppressor(true)
             .setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION)
@@ -270,9 +295,15 @@ class SkydiveRtcClient(
                     onEvent(RtcEvent.FirstSample)
                 }
                 val loud = !muted && TurnMeter.audible(ByteBuffer.wrap(samples.data), 700)
-                meter.input(SystemClock.elapsedRealtime(), loud)?.let { onEvent(RtcEvent.Speaking(it)) }
+                if (meter.input(SystemClock.elapsedRealtime(), loud) != null) {
+                    scope.launch(Dispatchers.Main.immediate) { updateSpeakerMute() }
+                }
             }
-            .createAudioDeviceModule().also { audioDeviceModule = it }
+            .createAudioDeviceModule().also {
+                audioDeviceModule = it
+                it.setMicrophoneMute(muted)
+                it.setSpeakerMute(speaker.blocked)
+            }
         return PeerConnectionFactory.builder()
             .setVideoEncoderFactory(encoderFactory)
             .setVideoDecoderFactory(decoderFactory)
@@ -285,10 +316,22 @@ class SkydiveRtcClient(
         creds: Credentials,
         proxyUrl: String?,
         model: String = SkydiveApi.DEFAULT_MODEL,
+        marks: Boolean = false,
     ) {
         disconnectPeerOnly()
         connectStartMs = SystemClock.elapsedRealtime()
-        iceGatheringDone = CompletableDeferred()
+        val iceGatheringDone = CompletableDeferred<Unit>()
+        val epoch = generation
+        // A disposed peer may have already queued commands or a close callback.
+        val emit: (RtcEvent) -> Unit = { event ->
+            main.post {
+                if (epoch == generation) {
+                    if (event == RtcEvent.ChannelOpen) isChannelOpen = true
+                    if (event == RtcEvent.ChannelLost) isChannelOpen = false
+                    onEvent(event)
+                }
+            }
+        }
 
         val f = ensureFactory()
         val rtcConfig = PeerConnection.RTCConfiguration(emptyList()).apply {
@@ -299,12 +342,12 @@ class SkydiveRtcClient(
             override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
                 OverlayLog.i("ICE state: $state (+${SystemClock.elapsedRealtime() - connectStartMs}ms)")
-                onEvent(RtcEvent.StateChanged("ICE: $state"))
+                emit(RtcEvent.StateChanged("ICE: $state"))
             }
 
             override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
                 OverlayLog.i("PeerConnection state: $state (+${SystemClock.elapsedRealtime() - connectStartMs}ms)")
-                onEvent(RtcEvent.StateChanged("PC: $state"))
+                emit(RtcEvent.StateChanged("PC: $state"))
             }
 
             override fun onIceConnectionReceivingChange(receiving: Boolean) {}
@@ -332,9 +375,15 @@ class SkydiveRtcClient(
                     track.setEnabled(true)
                     track.setVolume(1.0)
                     var firstDecoded = true
+                    var lastNotice = -1L
                     track.addSink { pcm, bits, _, _, _, _ ->
                         if (bits == 16 && TurnMeter.audible(pcm, 160)) {
                             val decoded = SystemClock.elapsedRealtime()
+                            // Report activity, not audio. emit() rejects events from replaced peers.
+                            if (lastNotice < 0 || decoded - lastNotice >= 200L) {
+                                lastNotice = decoded
+                                emit(RtcEvent.RemoteSpeech(decoded))
+                            }
                             if (firstDecoded) {
                                 firstDecoded = false
                                 scope.launch { OverlayLog.i("voice remoteDecodedMs=${decoded - connectStartMs}") }
@@ -353,22 +402,26 @@ class SkydiveRtcClient(
         val vt = videoTrack ?: f.createVideoTrack("video0", vs).also { videoTrack = it }
         val aConstraints = MediaConstraints()
         val asrc = audioSource ?: f.createAudioSource(aConstraints).also { audioSource = it }
-        val at = audioTrack ?: f.createAudioTrack("audio0", asrc).also { audioTrack = it }
+        val at = audioTrack ?: f.createAudioTrack("audio0", asrc).also {
+            audioTrack = it
+            if (muted) it.setEnabled(false)
+        }
 
         val videoSender = pc.addTrack(vt, listOf("stream0"))
         pc.addTrack(at, listOf("stream0"))
 
         videoSender?.let { sender ->
             val params = sender.parameters
-            val enc = params.encodings.firstOrNull()
-            if (enc != null) {
-                enc.minBitrateBps = 1_200_000
-                enc.maxBitrateBps = 2_500_000
-                enc.maxFramerate = 15
-                runCatching { sender.parameters = params }
-                    .onSuccess { OverlayLog.i("Video RtpSender bitrate set: min=1200kbps max=2500kbps maxFps=15") }
-                    .onFailure { OverlayLog.w("Failed to set RtpSender parameters") }
-            }
+            val configured = VideoSenderPolicy.configureParameters(params)
+            runCatching { sender.parameters = params }
+                .onSuccess {
+                    OverlayLog.i(
+                        "Video RtpSender set: min=${VideoSenderPolicy.MIN_BITRATE_BPS / 1000}kbps " +
+                            "max=${VideoSenderPolicy.MAX_BITRATE_BPS / 1000}kbps maxFps=${VideoSenderPolicy.MAX_FRAMERATE} " +
+                            "degradation=${params.degradationPreference} encoding=$configured",
+                    )
+                }
+                .onFailure { OverlayLog.w("Failed to set RtpSender parameters") }
         }
 
         preferH264Baseline(f, pc)
@@ -382,11 +435,10 @@ class SkydiveRtcClient(
             override fun onStateChange() {
                 val state = dc.state()
                 OverlayLog.i("DataChannel skydive_v1 state=$state (+${SystemClock.elapsedRealtime() - connectStartMs}ms)")
-                isChannelOpen = state == DataChannel.State.OPEN
-                if (isChannelOpen) {
-                    onEvent(RtcEvent.ChannelOpen)
+                if (state == DataChannel.State.OPEN) {
+                    emit(RtcEvent.ChannelOpen)
                 } else if (state == DataChannel.State.CLOSED) {
-                    onEvent(RtcEvent.ServerClosed)
+                    emit(RtcEvent.ChannelLost)
                 }
             }
 
@@ -395,7 +447,7 @@ class SkydiveRtcClient(
                 val bytes = ByteArray(buffer.data.remaining())
                 buffer.data.get(bytes)
                 val text = String(bytes, StandardCharsets.UTF_8)
-                handleServerMessage(text)
+                handleServerMessage(text, emit)
             }
         })
         dataChannel = dc
@@ -409,7 +461,7 @@ class SkydiveRtcClient(
 
         val hs = withContext(Dispatchers.IO) {
             val client = SkydiveApi.buildClient(proxyUrl)
-            SkydiveApi.createSession(client, creds, localSdp, model = model)
+            SkydiveApi.createSession(client, creds, localSdp, model = model, marks = marks)
         }
         sessionId = hs.sessionId
         OverlayLog.i(
@@ -442,7 +494,7 @@ class SkydiveRtcClient(
         return dc.send(DataChannel.Buffer(buf, false))
     }
 
-    private fun handleServerMessage(raw: String) {
+    private fun handleServerMessage(raw: String, onEvent: (RtcEvent) -> Unit) {
         val now = SystemClock.elapsedRealtime()
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
         when (val type = json.optString("type")) {
@@ -459,10 +511,12 @@ class SkydiveRtcClient(
                     val item = arr.optJSONObject(i) ?: continue
                     val op = item.optString("op", "")
                     if (op == "begin" || op == "delta" || op == "cancelled" || op == "cancel") {
+                        onEvent(RtcEvent.MarkPreview(item))
                         continue
                     }
                     if (op.isNotEmpty() && op != "ready") continue
                     val cmd = item.optJSONObject("command") ?: continue
+                    if (item.has("drawing_id") && !cmd.has("drawing_id")) cmd.put("drawing_id", item.opt("drawing_id"))
                     val commandId = item.optString("command_id", "")
                     val ntp = if (item.has("input_video_capture_ntp_ms")) {
                         item.optLong("input_video_capture_ntp_ms")
@@ -608,9 +662,13 @@ class SkydiveRtcClient(
             }, desc)
         }
 
-    private fun disconnectPeerOnly() {
+    // Retain the same tracks, capturer and MediaProjection across peer replacements.
+    fun disconnectPeerOnly() {
+        generation++
+        sessionId = null
         statsJob?.cancel()
         isChannelOpen = false
+        runCatching { dataChannel?.unregisterObserver() }
         runCatching { peerConnection?.close() }
         runCatching { dataChannel?.dispose() }
         dataChannel = null

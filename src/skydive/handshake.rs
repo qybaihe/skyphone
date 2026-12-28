@@ -21,7 +21,11 @@ pub const ANDROID_SESSION_CONTEXT: &str = concat!(
     "(select_all, copy, paste, undo, redo) or type text directly with computer.text.\n",
     "- After each action, wait for the screen to change before deciding the next step.\n",
     "- Ignore the status bar, navigation bar, and any floating overlay bubble; never tap the bubble.\n",
-    "- Use computer.hangup only when the user asks to end the session."
+    "- Use computer.hangup only when the user asks to end the session.\n",
+    "- Scroll one step at a time with overlap. Browse up/down with negative/positive dy and left/right ",
+    "with negative/positive dx. Explicit finger swipes go the opposite way. Wait for new content. ",
+    "The device may retry once. If blocked, wait silently for input. Never increase the distance or ",
+    "chain drags to compensate. Use computer.fling only for explicitly requested fast swipes."
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -170,7 +174,21 @@ pub async fn create_session_with_config(
     offer_sdp: &str,
     config: &SessionConfig,
 ) -> Result<HandshakeResponse, SkydiveError> {
-    let body = build_handshake_body_with_config(offer_sdp, config);
+    create_session_for_screen(client, sd_url, creds, offer_sdp, config, false).await
+}
+
+pub(super) async fn create_session_for_screen(
+    client: &reqwest::Client,
+    sd_url: &str,
+    creds: &AuthCredentials,
+    offer_sdp: &str,
+    config: &SessionConfig,
+    show_marks: bool,
+) -> Result<HandshakeResponse, SkydiveError> {
+    let mut body = build_handshake_body_with_config(offer_sdp, config);
+    if show_marks {
+        super::marks::configure(&mut body["session"]);
+    }
     let resp = client
         .post(sd_url)
         .header("Authorization", format!("Bearer {}", creds.access_token))

@@ -193,6 +193,80 @@ pub fn camera_package_for_brand(brand: &str) -> &'static str {
     }
 }
 
+/// Reverse lookup from a package name to a human-friendly app label.
+pub fn app_name_for_package(package: &str) -> Option<&'static str> {
+    match package.trim() {
+        "com.tencent.mm" => Some("微信 (WeChat)"),
+        "com.eg.android.AlipayGphone" => Some("支付宝 (Alipay)"),
+        "com.tencent.mobileqq" => Some("QQ"),
+        "com.ss.android.ugc.aweme" => Some("抖音 (Douyin)"),
+        "com.taobao.taobao" => Some("淘宝 (Taobao)"),
+        "com.jingdong.app.mall" => Some("京东 (JD)"),
+        "com.xunmeng.pinduoduo" => Some("拼多多 (Pinduoduo)"),
+        "com.sankuai.meituan" => Some("美团 (Meituan)"),
+        "com.sankuai.meituan.takeoutnew" => Some("美团外卖 (Meituan Waimai)"),
+        "me.ele" => Some("饿了么 (Ele.me)"),
+        "com.autonavi.minimap" => Some("高德地图 (Amap)"),
+        "com.baidu.BaiduMap" => Some("百度地图 (Baidu Maps)"),
+        "tv.danmaku.bili" => Some("哔哩哔哩 (Bilibili)"),
+        "com.xingin.xhs" => Some("小红书 (RedNote)"),
+        "com.sina.weibo" => Some("微博 (Weibo)"),
+        "com.netease.cloudmusic" => Some("网易云音乐 (NetEase Cloud Music)"),
+        "com.tencent.qqmusic" => Some("QQ音乐 (QQ Music)"),
+        "com.alibaba.android.rimet" => Some("钉钉 (DingTalk)"),
+        "com.tencent.wework" => Some("企业微信 (WeCom)"),
+        "com.ss.android.lark" => Some("飞书 (Lark)"),
+        "com.whatsapp" => Some("WhatsApp"),
+        "org.telegram.messenger" => Some("Telegram"),
+        "com.android.settings" => Some("设置 (Settings)"),
+        "com.android.chrome" => Some("Chrome"),
+        "com.android.dialer"
+        | "com.google.android.dialer"
+        | "com.android.incallui"
+        | "com.android.server.telecom" => Some("电话 (Phone)"),
+        "com.google.android.apps.messaging"
+        | "com.android.mms"
+        | "com.coloros.mms"
+        | "com.oplus.mms"
+        | "com.miui.smsextra" => Some("短信 (Messages)"),
+        "com.google.android.calendar"
+        | "com.coloros.calendar"
+        | "com.miui.calendar"
+        | "com.vivo.calendar"
+        | "com.huawei.calendar"
+        | "com.samsung.android.calendar" => Some("日历 (Calendar)"),
+        "com.google.android.deskclock"
+        | "com.android.deskclock"
+        | "com.coloros.alarmclock"
+        | "com.vivo.deskclock"
+        | "com.huawei.deskclock"
+        | "com.sec.android.app.clockpackage" => Some("时钟 (Clock)"),
+        "com.google.android.calculator"
+        | "com.android.calculator2"
+        | "com.coloros.calculator"
+        | "com.miui.calculator"
+        | "com.vivo.calculator"
+        | "com.huawei.calculator"
+        | "com.sec.android.app.popupcalculator" => Some("计算器 (Calculator)"),
+        "com.google.android.documentsui"
+        | "com.coloros.filemanager"
+        | "com.android.fileexplorer"
+        | "com.vivo.filemanager"
+        | "com.huawei.filemanager"
+        | "com.sec.android.app.myfiles" => Some("文件 (Files)"),
+        "com.oplus.camera"
+        | "com.android.camera"
+        | "com.vivo.camera"
+        | "com.huawei.camera"
+        | "com.sec.android.app.camera"
+        | "com.google.android.GoogleCamera" => Some("相机 (Camera)"),
+        "android" => Some("Android 系统 (Android System)"),
+        "com.android.systemui" => Some("系统界面 (System UI)"),
+        "com.android.vending" => Some("Google Play"),
+        _ => None,
+    }
+}
+
 pub fn build_launch_command(target: &AppTarget) -> String {
     match target {
         AppTarget::Package(pkg) => {
@@ -374,6 +448,27 @@ mod tests {
         dedup.sort();
         dedup.dedup();
         assert_eq!(dedup.len(), cands.len());
+    }
+
+    #[test]
+    fn maps_known_packages_to_friendly_app_names() {
+        assert_eq!(
+            app_name_for_package("com.tencent.mm"),
+            Some("微信 (WeChat)")
+        );
+        assert_eq!(
+            app_name_for_package(" com.sankuai.meituan "),
+            Some("美团 (Meituan)")
+        );
+        assert_eq!(
+            app_name_for_package("com.coloros.calculator"),
+            Some("计算器 (Calculator)")
+        );
+        assert_eq!(
+            app_name_for_package("com.google.android.apps.messaging"),
+            Some("短信 (Messages)")
+        );
+        assert_eq!(app_name_for_package("com.example.unknown"), None);
     }
 
     #[cfg(unix)]

@@ -8,9 +8,9 @@
 
 **Configurez votre ordinateur en une phrase — pilotez votre téléphone Android à la voix avec ChatGPT Skydive**
 
-**[🤖 Configuration en une phrase sur ordinateur](#one-sentence-setup)** · **[Télécharger pour Android (APK)](#android)** · v0.3.0
+**[🤖 Configuration en une phrase sur ordinateur](#one-sentence-setup)** · **[Télécharger pour Android (APK)](#android)** · v0.3.2
 
-Sous Android 13 ou version ultérieure, l’application fonctionne seule, sans ordinateur, USB ni ADB.
+À partir d’Android 11, l’application fonctionne sans ordinateur, USB ni ADB.
 
 [🌐 Site officiel](https://skyphone.dev) · [💬 Discussions](https://github.com/qybaihe/skyphone/discussions) · [Configuration en une phrase](#one-sentence-setup) · [Application Android](#android) · [Application de bureau](#desktop-app) · [Téléchargements](#downloads) · [CLI · Démarrage rapide](#quick-start) · [Agents IA](#use-with-ai-agents) · [📖 Référence des commandes](#command-reference) · [FAQ](#faq)
 
@@ -27,9 +27,11 @@ Installe et lance https://github.com/qybaihe/skyphone (installe la CLI ainsi que
 ```
 
 > [!IMPORTANT]
-> **Abonnement requis :** Le contrôle Skydive en temps réel nécessite un **abonnement payant ChatGPT actif (Plus, Pro ou ProMax)** ; les outils MCP directs (`screenshot`, `tap`, `swipe`, `launch_app`) fonctionnent sans Skydive.
+> **Point de terminaison et abonnement requis :** Le contrôle Skydive en temps réel est un **client tiers qui se connecte directement au point de terminaison du produit Skydive de ChatGPT** (et non à l'API Realtime publique d'OpenAI), sans nécessiter de proxy Codex local. Lors des tests du projet, il nécessite un **abonnement payant ChatGPT actif (Plus, Pro ou ProMax)**, sans garantie officielle : des changements d'autorisations côté serveur ou de protocole peuvent interrompre l'accès. Les outils MCP directs (`screenshot`, `tap`, `swipe`, `launch_app`) fonctionnent sans connexion à Skydive.
 >
-> **Usage autorisé uniquement :** Aucune confirmation, liste blanche d'applications ni limite de débit — tout écran qu'ADB peut afficher peut être contrôlé par le modèle ; utilisez-le uniquement sur vos propres appareils et comptes ou ceux autorisés, et arrêtez à tout moment avec `Ctrl+C` / `skyphone stop`.
+> **Identifiants :** L'importation d'une session Codex locale (`skyphone login --import-codex`) enregistre une **copie distincte** de ces identifiants ; en l'absence de session, un démarrage non interactif peut aussi importer automatiquement les identifiants Codex locaux détectés. Consultez [SECURITY.md](../../SECURITY.md) pour le stockage des identifiants et le comportement à la déconnexion.
+>
+> **Écran, audio et usage autorisé uniquement :** Le mode temps réel envoie les images de l'écran du téléphone (ainsi que l'audio du microphone ou de l'appareil s'il est activé) à ChatGPT. Aucune confirmation, liste blanche d'applications ni limite de débit — tout écran qu'ADB peut afficher peut être contrôlé par le modèle. Essayez d'abord sur un **émulateur ou un appareil de rechange**, utilisez-le uniquement sur vos propres appareils et comptes ou ceux autorisés, et arrêtez à tout moment avec `Ctrl+C` / `skyphone stop`.
 
 Vous préférez une interface graphique ou saisir les commandes vous-même ? Consultez l’[application de bureau et les téléchargements](#desktop-app) ou suivez l’[installation manuelle de la CLI](#quick-start).
 
@@ -37,9 +39,9 @@ Vous préférez une interface graphique ou saisir les commandes vous-même ? Con
 
 ## Sur le téléphone seul
 
-**Android 13+** · [skyphone-v0.3.0-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-android.apk)
+**Android 11+** · [Guide de compilation](../../android/README.md)
 
-Sous Android 13 ou version ultérieure, l’APK signé fonctionne de façon autonome, sans ordinateur, USB ni ADB. **La connexion ChatGPT intégrée à l’application Android n’est pas encore ouverte dans v0.3.0** (une nouvelle connexion affiche un message d’indisponibilité ; les appareils disposant déjà d’une session locale `auth.json` valide peuvent continuer). Activez le service d’accessibilité, autorisez le micro et approuvez le partage d’écran à chaque session. La voix est activée par défaut et aucune autorisation de superposition n’est nécessaire.
+Sous Android 11 et 12, compilez l’application à partir du code source actuel. Le fichier [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) nécessite le niveau d’API 33 ou supérieur. **À partir de v0.3.1, vous pouvez vous connecter à ChatGPT directement dans le navigateur de votre téléphone, sans ordinateur** ; les appareils disposant déjà d’une session valide peuvent continuer à l’utiliser. Activez le service d’accessibilité, autorisez le micro et approuvez le partage d’écran à chaque session. La voix est activée par défaut et aucune autorisation de superposition n’est nécessaire.
 
 > Essayez de dire « Ouvre les paramètres et vérifie le niveau de la batterie ».
 
@@ -50,7 +52,25 @@ Sous Android 13 ou version ultérieure, l’APK signé fonctionne de façon auto
 <sub>Guide de démarrage · Autorisation du micro (简体中文)<br />Émulateur Android 16 · version de test sans session active</sub>
 </div>
 
-Pendant la session, le son et l’écran sont transmis au cloud. Couper le micro laisse le partage d’écran actif. Terminez la session pour arrêter le partage.
+Pendant la session, le son et l’écran sont transmis au cloud. Couper le micro laisse le partage d’écran actif. Terminez la session pour arrêter le partage. En cas de coupure réseau, l’application Android autonome maintient la capture d’écran active et retente automatiquement la connexion pendant trois minutes au maximum (six tentatives au plus). La nouvelle connexion peut perdre le contexte de la conversation précédente. Touchez Arrêter pour annuler la reconnexion.
+
+Dans l’application Android autonome, **Paramètres → Lecture simultanée** (媒体共存) permet de donner des commandes vocales pendant la lecture. Cette option est désactivée par défaut et prend effet à la prochaine session. Android choisit le périphérique audio. Si un appel est détecté, le partage s’arrête.
+
+### Annotations à l’écran sur Android
+
+Utilisez la même version de l’application Android et de la CLI ou de l’application de bureau. Sur le téléphone, ouvrez **Paramètres → Bouton flottant et sous-titres** (设置 → 悬浮钮与字幕) et autorisez Skyphone à s’afficher par-dessus les autres applications. La commande vocale fonctionne aussi sans cette autorisation. Le même APK permet une utilisation autonome ou depuis un ordinateur via ADB.
+
+En mode autonome, touchez le bouton flottant pour régler séparément le micro et la voix de l’assistant. Vous pouvez masquer ou réorganiser les actions. Les sous-titres laissent passer les appuis, sauf pendant leur déplacement. Verrouillez le bouton pour qu’il laisse aussi passer les appuis. Déverrouillez-le depuis l’accueil ou la notification.
+
+Dans le convertisseur de la calculatrice, essayez « Entoure l’icône de température et surligne la ligne des longueurs. Explique la différence à l’écran sans appuyer sur quoi que ce soit. » Le texte apparaît progressivement. Les annotations laissent passer les appuis et s’effacent automatiquement ou sur demande. Android peut les masquer sur l’écran de verrouillage et les écrans protégés.
+
+Dans **Paramètres → Lire les réponses à voix haute** (朗读回复), l’application peut lire les sous-titres définitifs avec une voix chinoise hors ligne déjà installée si elle ne détecte pas de voix du service distant. Cette option est désactivée par défaut. Activez d’abord les réponses textuelles. Sans voix adaptée, les sous-titres restent disponibles.
+
+Lors d’une session depuis l’ordinateur, celui-ci gère la connexion au compte, la capture d’écran et le microphone. Le téléphone reçoit les instructions de dessin via une connexion ADB temporaire. Les commandes habituelles restent disponibles avec un ancien APK ou sans APK.
+
+### Défilement sur Android
+
+Le défilement normal ralentit avant le lever du doigt et limite le trajet à 55 % de chaque dimension de l’écran. Pour aller plus loin, demandez un balayage rapide. Si les nouvelles images restent identiques, l’application Android autonome peut réessayer une seule fois avec un geste plus court. Sur ordinateur, activez cette fonction pour les sessions H.264 avec `cargo build --features visual-scroll`.
 
 <a id="desktop-app"></a>
 
@@ -138,16 +158,16 @@ Au premier lancement, l’application de bureau affiche une animation de particu
 
 <a id="downloads"></a>
 
-## Téléchargements · v0.3.0
+## Téléchargements · v0.3.2
 
-- **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
-- **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
-- **Windows · x64** [`skyphone_0.3.0_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64-setup.exe) · [`skyphone_0.3.0_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64_en-US.msi)
-- **CLI · Mac** [`skyphone-v0.3.0-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.0-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-apple-darwin.tar.gz)
-- **CLI · Windows** [`skyphone-v0.3.0-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-pc-windows-msvc.zip)
-- **CLI · Linux** [`skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz)
+- **Mac · Apple Silicon** [`skyphone_0.3.2_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.dmg) · [`skyphone_0.3.2_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.app.tar.gz)
+- **Mac · Intel** [`skyphone_0.3.2_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.dmg) · [`skyphone_0.3.2_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.app.tar.gz)
+- **Windows · x64** [`skyphone_0.3.2_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64-setup.exe) · [`skyphone_0.3.2_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64_en-US.msi)
+- **CLI · Mac** [`skyphone-v0.3.2-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.2-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-apple-darwin.tar.gz)
+- **CLI · Windows** [`skyphone-v0.3.2-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-pc-windows-msvc.zip)
+- **CLI · Linux** [`skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz)
 
-[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.0) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.2) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
 
 <details>
 <summary>🖥️ Application de bureau (macOS & Windows) · Node.js 22+</summary>
@@ -292,13 +312,16 @@ Formulez ensuite votre demande naturellement — par ex. *« Connecte-toi à mon
 
 ### Outils MCP fournis (`skyphone mcp`, protocole `2024-11-05`)
 
+Pour enchaîner les actions, lancez le serveur avec `skyphone mcp --control-idle-secs 10`. Après un appel autonome réussi à `tap`, `tap_text`, `swipe` ou `nav`, une seule **capture locale de l’écran** et son canal de contrôle restent actifs pendant 10 secondes d’inactivité. La valeur par défaut est 0 (fermeture après chaque action), le maximum est de 60 secondes. Contrôler un autre appareil, appeler `stop_session` sur cet appareil ou fermer l’entrée standard libère le canal. Aucune session Skydive ne démarre.
+
 | Outil | Rôle | Connexion Skydive requise ? |
 | :--- | :--- | :---: |
 | `list_devices` | Liste les appareils en ligne, modèle, version de l'OS, résolution et écrans | Non |
-| `screenshot` | Capture l'écran actuel en image PNG | Non |
+| `screenshot` | Capture l'écran actuel en image PNG ; recadrage/zoom optionnel (`x`, `y`, `width`, `height` ou `center_x`, `center_y`, `size` small/medium/large) renvoyant l'origine et l'échelle pour reconvertir en coordonnées plein écran | Non |
 | `tap` / `swipe` | Toucher par coordonnées ou balayage temporisé mappé via `GeometrySnapshot` | Non |
 | `tap_text` | Trouve un élément UIAutomator par texte / content-desc et touche son centre | Non |
 | `launch_app` | Lance une app par package ou alias (`wechat`, `camera`, `settings`, ...) | Non |
+| `list_notifications` | Lit les notifications actives du téléphone (`include_ongoing`, filtre `package` optionnel) | Non |
 | `nav` | Navigation système (`back`, `home`, `recents`, `notifications`) | Non |
 | `start_session` | Démarre une session Skydive temps réel (`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | Oui |
 | `send_instruction` | Envoie une instruction texte de suivi dans une session active | Oui |
@@ -469,6 +492,7 @@ Options globales (avant ou après toute sous-commande) : `--auth-file <path>` (`
 - **`skyphone connect <ip:port|preset>`** — Connexion ADB sans fil ; préréglages : `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — Liste les appareils Android et/ou iOS, DPI/points, taille du flux et écrans (`--platform ios` nécessite `--features ios`).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — Lance par package ou alias (`wechat`, `alipay`, `camera` détecté selon la marque, `settings` et 20+ alias d'apps CN/EN).
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — Lit les notifications actives (messages, codes de vérification, livraisons) de la plus récente à la plus ancienne (via `dumpsys notification --noredact` avec repli automatique).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — Injecte des gestes système ou événements clavier.
 
 ### Sessions temps réel et serveurs
@@ -479,7 +503,7 @@ Options globales (avant ou après toute sous-commande) : `--auth-file <path>` (`
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Exécute le serveur MCP stdio JSON-RPC 2.0 pour Claude Code, Codex, Cursor et autres clients MCP.`start_session` accepte `"mic": "computer|phone"` (les valeurs invalides renvoient une erreur).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - API HTTP locale : `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` ou `{}` pour toutes).
+  - API HTTP locale : `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications` (`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` ou `{}` pour toutes).
 
 ---
 
@@ -508,7 +532,7 @@ Options globales (avant ou après toute sous-commande) : `--auth-file <path>` (`
 <details>
 <summary><strong>Puis-je utiliser skyphone avec ChatGPT Plus ou une clé d'API ?</strong></summary>
 
-Oui — **ChatGPT Plus, Pro et ProMax** fonctionnent tous avec un abonnement payant ChatGPT actif. Le contrôle temps réel appelle le point de terminaison `/realtime/sd` de ChatGPT avec votre connexion ChatGPT (OAuth navigateur ou identifiants Codex CLI importés), et non une clé d'API de la plateforme. Les comptes Free doivent disposer d'un abonnement payant pour les sessions Skydive. Les outils MCP directs (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`) n'utilisent pas Skydive et fonctionnent sans abonnement.
+Oui — **ChatGPT Plus, Pro et ProMax** fonctionnent tous avec un abonnement payant ChatGPT actif. Le contrôle temps réel appelle le point de terminaison `/realtime/sd` de ChatGPT avec votre connexion ChatGPT (OAuth navigateur ou identifiants Codex CLI importés), et non une clé d'API de la plateforme. Les comptes Free doivent disposer d'un abonnement payant pour les sessions Skydive. Les outils MCP directs (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`) n'utilisent pas Skydive et fonctionnent sans abonnement.
 
 </details>
 

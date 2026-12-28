@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.SkyphoneOverlay" parent="BaseSkyphoneOverlay">
+        <item name="android:windowSplashScreenBackground">@color/skyphone_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>

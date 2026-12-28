@@ -1,9 +1,8 @@
 <resources>
-    <style name="Theme.SkyphoneOverlay" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFFFFF</item>
-        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    <color name="skyphone_background">#FFFFFF</color>
+    <style name="Theme.SkyphoneOverlay" parent="BaseSkyphoneOverlay" />
+    <style name="BaseSkyphoneOverlay" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/skyphone_background</item>
         <item name="android:colorAccent">#131313</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>

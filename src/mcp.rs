@@ -1,4 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
+
+mod idle;
+use idle::IdleSlot;
 
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -48,8 +52,25 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "screenshot",
-            "description": "Capture the current device screen as a PNG image.",
-            "inputSchema": {"type": "object", "properties": {"serial": {"type": "string"}}}
+            "description": "Capture the current device screen as a PNG image. Optionally crop and upscale a region to inspect small icons, buttons, or text: pass x, y, width, height (screenshot pixels) or center_x, center_y with optional size (small=1/6, medium=1/3, large=1/2 of the screen). Cropped results report the crop origin and scale for mapping local coordinates back to full-screen pixels.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "serial": {"type": "string"},
+                    "x": {"type": "number", "description": "Explicit crop left edge in screenshot pixels (requires y, width, height)."},
+                    "y": {"type": "number", "description": "Explicit crop top edge in screenshot pixels (requires x, width, height)."},
+                    "width": {"type": "number", "description": "Explicit crop width in screenshot pixels (> 0)."},
+                    "height": {"type": "number", "description": "Explicit crop height in screenshot pixels (> 0)."},
+                    "center_x": {"type": "number", "description": "Zoom center X in screenshot pixels (requires center_y; mutually exclusive with x/y/width/height)."},
+                    "center_y": {"type": "number", "description": "Zoom center Y in screenshot pixels (requires center_x; mutually exclusive with x/y/width/height)."},
+                    "size": {
+                        "type": "string",
+                        "enum": ["small", "medium", "large"],
+                        "default": "medium",
+                        "description": "Zoom region size as a fraction of the screen: small=1/6, medium=1/3, large=1/2 (used with center_x, center_y)."
+                    }
+                }
+            }
         },
         {
             "name": "tap",
@@ -102,6 +123,25 @@ pub fn tool_definitions() -> Value {
                     "app": {"type": "string"}
                 },
                 "required": ["app"]
+            }
+        },
+        {
+            "name": "list_notifications",
+            "description": "Read current active phone notifications (e.g. WeChat messages, SMS verification codes, delivery updates). Returns package, app_name, title, text, big_text, sub_text, post_time_ms, ongoing, clearable, key, id, tag, channel, and category.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "serial": {"type": "string"},
+                    "include_ongoing": {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "Include ongoing/persistent notifications (default true; set false to hide them)."
+                    },
+                    "package": {
+                        "type": "string",
+                        "description": "Optional package name or common app alias to filter by (e.g. wechat, 微信, com.tencent.mm)."
+                    }
+                }
             }
         },
         {
@@ -186,6 +226,15 @@ pub struct McpContext {
 
 impl McpContext {
     pub async fn dispatch(&self, req: JsonRpcRequest) -> Option<JsonRpcResponse> {
+        self.dispatch_with_controls(req, &mut IdleSlot::default())
+            .await
+    }
+
+    async fn dispatch_with_controls(
+        &self,
+        req: JsonRpcRequest,
+        controls: &mut IdleSlot<LocalStream>,
+    ) -> Option<JsonRpcResponse> {
         // JSON-RPC notifications have no id and must not be answered.
         let id = req.id.clone()?;
         let result = match req.method.as_str() {
@@ -196,7 +245,7 @@ impl McpContext {
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({"tools": tool_definitions()})),
-            "tools/call" => self.handle_tool_call(&req.params).await,
+            "tools/call" => self.handle_tool_call(&req.params, controls).await,
             other => Err(JsonRpcError {
                 code: -32601,
                 message: format!("Method not found: {other}"),
@@ -226,11 +275,15 @@ impl McpContext {
             .map_err(|e| e.to_string())
     }
 
-    async fn handle_tool_call(&self, params: &Value) -> std::result::Result<Value, JsonRpcError> {
+    async fn handle_tool_call(
+        &self,
+        params: &Value,
+        controls: &mut IdleSlot<LocalStream>,
+    ) -> std::result::Result<Value, JsonRpcError> {
         let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let empty = json!({});
         let args = params.get("arguments").unwrap_or(&empty);
-        match self.execute_tool(name, args).await {
+        match self.execute_tool(name, args, controls).await {
             Ok(content) => Ok(json!({"content": content, "isError": false})),
             Err(msg) => Ok(json!({
                 "content": [{"type": "text", "text": msg}],
@@ -243,6 +296,7 @@ impl McpContext {
         &self,
         name: &str,
         args: &Value,
+        controls: &mut IdleSlot<LocalStream>,
     ) -> std::result::Result<Vec<Value>, String> {
         match name {
             "list_devices" => {
@@ -256,29 +310,42 @@ impl McpContext {
                 ])
             }
             "screenshot" => {
+                let crop = crate::screenshot::parse_crop_request(args)?;
                 let serial = self.resolve_serial(args).await?;
                 let png = self
                     .adb
                     .screenshot_png(&serial)
                     .await
                     .map_err(|e| e.to_string())?;
+                let Some(request) = crop else {
+                    return Ok(vec![
+                        json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(&png), "mimeType": "image/png"}),
+                        json!({"type": "text", "text": format!("Screenshot captured on {serial}")}),
+                    ]);
+                };
+                let (cropped, plan, full_w, full_h) =
+                    crate::screenshot::crop_png(&png, request).map_err(|e| e.to_string())?;
+                let tap_space = self.registry.get(&serial).await.and_then(|s| {
+                    let snap = s.geometry.load();
+                    (snap.rotation_epoch > 0).then_some((snap.wire_w, snap.wire_h))
+                });
                 Ok(vec![
-                    json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(png), "mimeType": "image/png"}),
-                    json!({"type": "text", "text": format!("Screenshot captured on {serial}")}),
+                    json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(cropped), "mimeType": "image/png"}),
+                    json!({"type": "text", "text": format!("Screenshot captured on {serial}: {}", plan.mapping_hint(full_w, full_h, tap_space))}),
                 ])
             }
             "tap" => {
                 let serial = self.resolve_serial(args).await?;
                 let x = args.get("x").and_then(|v| v.as_f64()).ok_or("missing x")?;
                 let y = args.get("y").and_then(|v| v.as_f64()).ok_or("missing y")?;
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let (vx, vy) = snap.map_point(x, y);
                 let res = scoped
                     .control
                     .tap_pixel(vx, vy, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Tapped ({x},{y}) -> video ({vx},{vy}) on {serial}")}),
@@ -297,7 +364,7 @@ impl McpContext {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(240)
                     .clamp(80, 2000);
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let (sx, sy) = snap.map_point(x0, y0);
                 let (ex, ey) = snap.map_point(x1, y1);
@@ -331,7 +398,7 @@ impl McpContext {
                     .control
                     .run_gesture_sequence(seq, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Swiped ({x0},{y0}) -> ({x1},{y1}) on {serial}")}),
@@ -354,7 +421,7 @@ impl McpContext {
                     .map_err(|e| e.to_string())?;
                 let el = crate::uiautomator::find_element(&elements, query)
                     .ok_or_else(|| format!("no visible UI element matching '{query}'"))?;
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let (wx, wy) = el.center_wire(pw, ph, &snap);
                 let (vx, vy) = snap.map_point(wx as f64, wy as f64);
@@ -362,7 +429,7 @@ impl McpContext {
                     .control
                     .tap_pixel(vx, vy, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Tapped '{}' at wire ({wx},{wy}) on {serial}", el.label())}),
@@ -379,6 +446,25 @@ impl McpContext {
                     .map_err(|e| e.to_string())?;
                 Ok(vec![json!({"type": "text", "text": msg})])
             }
+            "list_notifications" | "get_notifications" => {
+                let serial = self.resolve_serial(args).await?;
+                let include_ongoing = args
+                    .get("include_ongoing")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let package = args.get("package").and_then(|v| v.as_str());
+                let items = crate::notifications::read_notifications(
+                    &self.adb,
+                    &serial,
+                    include_ongoing,
+                    package,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(vec![
+                    json!({"type": "text", "text": serde_json::to_string_pretty(&items).unwrap_or_default()}),
+                ])
+            }
             "nav" => {
                 let serial = self.resolve_serial(args).await?;
                 let action = args
@@ -387,14 +473,14 @@ impl McpContext {
                     .ok_or("missing action")?;
                 let g = crate::scrcpy::control::parse_system_gesture(action)
                     .ok_or_else(|| format!("unknown nav action '{action}'"))?;
-                let scoped = self.control_for(&serial).await?;
+                let scoped = self.control_for(&serial, controls).await?;
                 let snap = scoped.snap;
                 let steps = crate::gestures::system_gesture(g, &snap);
                 let res = scoped
                     .control
                     .run_gesture_sequence(steps, snap.video_w, snap.video_h)
                     .await;
-                scoped.close().await;
+                scoped.finish(controls, &serial, res.is_ok()).await;
                 res.map_err(|e| e.to_string())?;
                 Ok(vec![
                     json!({"type": "text", "text": format!("Executed nav {action} on {serial}")}),
@@ -429,7 +515,7 @@ impl McpContext {
                     .registry
                     .get(&serial)
                     .await
-                    .is_some_and(|s| !*s.stop_tx.borrow())
+                    .is_some_and(|s| s.is_running())
                 {
                     return Ok(vec![
                         json!({"type": "text", "text": format!("Session already running on {serial}")}),
@@ -451,16 +537,18 @@ impl McpContext {
                 let summary = Arc::new(tokio::sync::Mutex::new(
                     crate::skydive::SessionSummary::default(),
                 ));
-                let handle = Arc::new(crate::session::ActiveSession {
-                    serial: serial.clone(),
-                    instruction_tx: itx,
-                    control_rx: crx,
-                    geometry: Arc::clone(&geometry),
-                    stop_tx: stx,
-                    summary: Arc::clone(&summary),
-                });
-                self.registry.insert(&serial, handle).await;
-                let mut cfg = self.default_scrcpy;
+                let handle = Arc::new(crate::session::ActiveSession::new(
+                    serial.clone(),
+                    itx,
+                    crx,
+                    Arc::clone(&geometry),
+                    stx,
+                    summary,
+                ));
+                controls.clear(Some(&serial)).await;
+                self.registry.insert(&serial, Arc::clone(&handle)).await;
+                let lease = crate::session::SessionLease::new(self.registry.clone(), handle);
+                let mut cfg = self.default_scrcpy.clone();
                 cfg.phone_audio = phone_audio;
                 cfg.phone_mic = mic == crate::cli::MicSource::Phone;
                 let opts = crate::skydive::SessionOptions {
@@ -497,10 +585,17 @@ impl McpContext {
                     observer: None,
                 };
                 tokio::spawn(async move {
-                    match crate::skydive::run_session(opts).await {
-                        Ok(sum) => *summary.lock().await = sum,
-                        Err(err) => tracing::warn!("MCP session ended with error: {err:#}"),
-                    }
+                    let final_summary = match crate::skydive::run_session(opts).await {
+                        Ok(sum) => sum,
+                        Err(err) => {
+                            tracing::warn!("MCP session ended with error: {err:#}");
+                            crate::skydive::SessionSummary {
+                                stop_reason: "error".to_owned(),
+                                ..Default::default()
+                            }
+                        }
+                    };
+                    lease.finish(final_summary).await;
                 });
                 Ok(vec![
                     json!({"type": "text", "text": format!("Started session on {serial} (mic={mic})")}),
@@ -516,6 +611,7 @@ impl McpContext {
                     .registry
                     .get(&serial)
                     .await
+                    .filter(|s| !s.is_finished())
                     .ok_or_else(|| format!("no active session on {serial}"))?;
                 session
                     .instruction_tx
@@ -527,7 +623,8 @@ impl McpContext {
             }
             "stop_session" => {
                 let serial = args.get("serial").and_then(|v| v.as_str());
-                let count = self.registry.stop(serial).await;
+                let count =
+                    self.registry.stop(serial).await + usize::from(controls.clear(serial).await);
                 Ok(vec![
                     json!({"type": "text", "text": format!("Stopped {count} session(s)")}),
                 ])
@@ -536,17 +633,26 @@ impl McpContext {
         }
     }
 
-    /// Reuses the active session's scrcpy control channel when running; otherwise opens a scoped stream
-    /// that is deterministically torn down as soon as the one-shot action completes.
-    async fn control_for(&self, serial: &str) -> std::result::Result<ScopedControl, String> {
+    async fn control_for(
+        &self,
+        serial: &str,
+        controls: &mut IdleSlot<LocalStream>,
+    ) -> std::result::Result<ScopedControl, String> {
         if let Some(active) = self.registry.get(serial).await {
-            if let Some(ctrl) = active.control_rx.borrow().clone() {
+            if let Some(control) = live_shared_control(&active) {
+                controls.clear(Some(serial)).await;
                 return Ok(ScopedControl {
-                    control: ctrl,
+                    control,
                     snap: active.geometry.load(),
-                    guard: None,
+                    local: None,
                 });
             }
+        }
+        if let Some(mut stream) = controls.take(serial).await {
+            if stream.healthy() {
+                return Ok(stream.scope());
+            }
+            stream.guard.cleanup().await;
         }
         let cfg = crate::scrcpy::ScrcpyConfig::default();
         let info = self
@@ -559,7 +665,7 @@ impl McpContext {
         let geometry = crate::geometry::GeometryTracker::new(
             crate::geometry::GeometrySnapshot::passthrough(ew, eh),
         );
-        let session = crate::scrcpy::start_scrcpy(&self.adb, serial, cfg)
+        let session = crate::scrcpy::start_scrcpy(&self.adb, serial, cfg.clone())
             .await
             .map_err(|e| e.to_string())?;
         let mut guard = session.guard;
@@ -576,32 +682,91 @@ impl McpContext {
             }
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         }
-        let snap = geometry.load();
-        Ok(ScopedControl {
+        Ok(LocalStream {
             control: ctrl,
-            snap,
-            guard: Some(guard),
-        })
+            geometry,
+            video: shared,
+            guard,
+        }
+        .scope())
+    }
+}
+
+/// Borrows a running session's scrcpy control handle only while both the session and the
+/// underlying control channel are still live; otherwise the caller opens a standalone stream.
+fn live_shared_control(
+    active: &crate::session::ActiveSession,
+) -> Option<crate::scrcpy::control::ControlHandle> {
+    if !active.is_running() {
+        return None;
+    }
+    active
+        .control_rx
+        .borrow()
+        .clone()
+        .filter(|ctrl| !ctrl.is_closed())
+}
+
+struct LocalStream {
+    control: crate::scrcpy::control::ControlHandle,
+    geometry: Arc<crate::geometry::GeometryTracker>,
+    video: Arc<crate::skydive::SharedVideo>,
+    guard: crate::scrcpy::ScrcpyGuard,
+}
+
+impl LocalStream {
+    fn healthy(&self) -> bool {
+        !self.video.is_eof() && !self.control.is_closed()
+    }
+
+    fn scope(self) -> ScopedControl {
+        ScopedControl {
+            control: self.control.clone(),
+            snap: self.geometry.load(),
+            local: Some(self),
+        }
+    }
+
+    async fn cleanup(mut self) {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        self.guard.cleanup().await;
     }
 }
 
 struct ScopedControl {
     control: crate::scrcpy::control::ControlHandle,
     snap: crate::geometry::GeometrySnapshot,
-    guard: Option<crate::scrcpy::ScrcpyGuard>,
+    local: Option<LocalStream>,
 }
 
 impl ScopedControl {
-    async fn close(mut self) {
-        if let Some(mut guard) = self.guard.take() {
-            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-            guard.cleanup().await;
+    async fn finish(self, controls: &mut IdleSlot<LocalStream>, serial: &str, success: bool) {
+        if let Some(stream) = self.local {
+            // Never cache a failed operation or defer restoring a display we woke.
+            if success && stream.healthy() && !stream.guard.woke_display {
+                controls.put(serial, stream, LocalStream::cleanup).await;
+            } else {
+                stream.cleanup().await;
+            }
         }
     }
 }
 
-/// Runs the stdio MCP JSON-RPC 2.0 loop (newline-delimited JSON).
+/// Runs the stdio MCP JSON-RPC 2.0 loop with one-shot standalone controls.
 pub async fn serve_stdio(ctx: McpContext) -> Result<()> {
+    serve_stdio_with_idle_timeout(ctx, 0).await
+}
+
+/// Keep at most one local stream between sequential calls on this stdio connection.
+pub async fn serve_stdio_with_idle_timeout(ctx: McpContext, seconds: u64) -> Result<()> {
+    anyhow::ensure!(seconds <= 60, "control idle timeout exceeds 60 seconds");
+    let mut controls = IdleSlot::new(Duration::from_secs(seconds));
+    let result = serve_loop(ctx, &mut controls).await;
+    controls.clear(None).await;
+    result
+}
+
+async fn serve_loop(ctx: McpContext, controls: &mut IdleSlot<LocalStream>) -> Result<()> {
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     let mut lines = BufReader::new(stdin).lines();
@@ -613,7 +778,7 @@ pub async fn serve_stdio(ctx: McpContext) -> Result<()> {
         let parsed = serde_json::from_str::<JsonRpcRequest>(trimmed);
         match parsed {
             Ok(req) => {
-                if let Some(resp) = ctx.dispatch(req).await {
+                if let Some(resp) = ctx.dispatch_with_controls(req, controls).await {
                     let mut s = serde_json::to_string(&resp)?;
                     s.push('\n');
                     stdout.write_all(s.as_bytes()).await?;
@@ -692,6 +857,7 @@ mod tests {
             "swipe",
             "tap_text",
             "launch_app",
+            "list_notifications",
             "stop_session",
         ] {
             assert!(names.contains(&expected), "missing MCP tool {expected}");
@@ -737,6 +903,29 @@ mod tests {
         let resp = ctx.dispatch(list).await.unwrap();
         let tools = resp.result.unwrap();
         let arr = tools["tools"].as_array().unwrap();
+        let notif = arr
+            .iter()
+            .find(|t| t["name"] == "list_notifications")
+            .unwrap();
+        assert_eq!(
+            notif["inputSchema"]["properties"]["include_ongoing"]["default"],
+            json!(true)
+        );
+        assert_eq!(
+            notif["inputSchema"]["properties"]["package"]["type"],
+            "string"
+        );
+        let shot = arr.iter().find(|t| t["name"] == "screenshot").unwrap();
+        let shot_props = &shot["inputSchema"]["properties"];
+        for key in ["x", "y", "width", "height", "center_x", "center_y"] {
+            assert_eq!(shot_props[key]["type"], "number", "missing {key}");
+        }
+        assert_eq!(
+            shot_props["size"]["enum"],
+            json!(["small", "medium", "large"])
+        );
+        assert_eq!(shot_props["size"]["default"], "medium");
+        assert!(shot["inputSchema"].get("required").is_none());
         let start = arr.iter().find(|t| t["name"] == "start_session").unwrap();
         assert_eq!(
             start["inputSchema"]["properties"]["speed"]["enum"],
@@ -900,5 +1089,403 @@ mod tests {
         assert!(text.contains("skyphone login"));
         assert!(text.contains("skyphone login --manual"));
         assert!(text.contains("skyphone login --import-codex"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn list_notifications_reads_and_filters_device_dump() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            r#"#!/bin/sh
+if [ "$1" = "devices" ]; then
+  printf 'List of devices attached\n<device-serial> device\n'
+  exit 0
+fi
+if [ "$4" = "getprop ro.product.brand" ]; then
+  echo "OPPO"
+  exit 0
+fi
+if [ "$4" = "dumpsys notification --noredact" ]; then
+  cat <<'EOF'
+Current Notification Manager state:
+  Notification List:
+    NotificationRecord(0x01: pkg=com.tencent.mm user=UserHandle{0} id=10 tag=null key=0|com.tencent.mm|10|null|10001: Notification(channel=msg flags=0x10))
+      when=1735000200000
+      extras={
+        android.title=String (测试联系人)
+        android.text=String (验证码 112233)
+      }
+    NotificationRecord(0x02: pkg=android user=UserHandle{0} id=20 tag=null key=0|android|20|null|1000: Notification(channel=sys flags=0x02))
+      when=1735000100000
+      extras={
+        android.title=String (系统常驻)
+        android.text=String (正在运行)
+      }
+EOF
+  exit 0
+fi
+exit 1
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = McpContext {
+            adb: Adb::new(fake_adb),
+            registry: SessionRegistry::new(),
+            auth_file: tmp.path().join("auth.json"),
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            default_scrcpy: crate::scrcpy::ScrcpyConfig::default(),
+            default_uiautomator: false,
+            default_mic: crate::cli::MicSource::Computer,
+        };
+
+        let resp = ctx
+            .dispatch(JsonRpcRequest {
+                jsonrpc: "2.0".to_owned(),
+                id: Some(json!(21)),
+                method: "tools/call".to_owned(),
+                params: json!({
+                    "name": "list_notifications",
+                    "arguments": {"serial": "<device-serial>", "include_ongoing": false}
+                }),
+            })
+            .await
+            .unwrap();
+        let result = resp.result.unwrap();
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let items: Vec<crate::notifications::NotificationItem> =
+            serde_json::from_str(text).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].package, "com.tencent.mm");
+        assert_eq!(items[0].title, "测试联系人");
+        assert_eq!(items[0].text, "验证码 112233");
+
+        let alias_resp = ctx
+            .dispatch(JsonRpcRequest {
+                jsonrpc: "2.0".to_owned(),
+                id: Some(json!(22)),
+                method: "tools/call".to_owned(),
+                params: json!({
+                    "name": "get_notifications",
+                    "arguments": {"serial": "<device-serial>", "package": "wechat"}
+                }),
+            })
+            .await
+            .unwrap();
+        let alias_result = alias_resp.result.unwrap();
+        assert_eq!(alias_result["isError"], json!(false));
+        let alias_items: Vec<crate::notifications::NotificationItem> =
+            serde_json::from_str(alias_result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(alias_items.len(), 1);
+        assert_eq!(alias_items[0].app_name.as_deref(), Some("微信 (WeChat)"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn screenshot_crop_zoom_and_backward_compatibility() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut img = image::RgbImage::new(1080, 2400);
+        for (x, _y, px) in img.enumerate_pixels_mut() {
+            *px = if x < 540 {
+                image::Rgb([220, 30, 30])
+            } else {
+                image::Rgb([30, 30, 220])
+            };
+        }
+        let png_path = tmp.path().join("screen.png");
+        img.save(&png_path).unwrap();
+        let original_png = std::fs::read(&png_path).unwrap();
+
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"devices\" ]; then\n  printf 'List of devices attached\\n<device-serial> device\\n'\n  exit 0\nfi\nif [ \"$4\" = \"screencap\" ]; then\n  cat \"{}\"\n  exit 0\nfi\nexit 1\n",
+                png_path.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = McpContext {
+            adb: Adb::new(fake_adb),
+            registry: SessionRegistry::new(),
+            auth_file: tmp.path().join("auth.json"),
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            default_scrcpy: crate::scrcpy::ScrcpyConfig::default(),
+            default_uiautomator: false,
+            default_mic: crate::cli::MicSource::Computer,
+        };
+
+        let call = |id: i64, arguments: Value| {
+            let ctx = ctx.clone();
+            async move {
+                ctx.dispatch(JsonRpcRequest {
+                    jsonrpc: "2.0".to_owned(),
+                    id: Some(json!(id)),
+                    method: "tools/call".to_owned(),
+                    params: json!({"name": "screenshot", "arguments": arguments}),
+                })
+                .await
+                .unwrap()
+                .result
+                .unwrap()
+            }
+        };
+
+        let full = call(30, json!({"serial": "<device-serial>"})).await;
+        assert_eq!(full["isError"], json!(false));
+        assert_eq!(full["content"][0]["mimeType"], "image/png");
+        assert_eq!(
+            full["content"][0]["data"],
+            base64::engine::general_purpose::STANDARD.encode(&original_png)
+        );
+        assert_eq!(
+            full["content"][1]["text"],
+            "Screenshot captured on <device-serial>"
+        );
+
+        let zoomed = call(
+            31,
+            json!({"serial": "<device-serial>", "center_x": 900, "center_y": 1200, "size": "small"}),
+        )
+        .await;
+        assert_eq!(zoomed["isError"], json!(false));
+        let zoomed_bytes = base64::engine::general_purpose::STANDARD
+            .decode(zoomed["content"][0]["data"].as_str().unwrap())
+            .unwrap();
+        let zoomed_img = image::load_from_memory(&zoomed_bytes).unwrap();
+        assert_eq!((zoomed_img.width(), zoomed_img.height()), (540, 1200));
+        assert_eq!(
+            zoomed_img.to_rgb8().get_pixel(10, 10).0,
+            [30, 30, 220],
+            "small zoom around x=900 should sample the right half"
+        );
+        let zoom_text = zoomed["content"][1]["text"].as_str().unwrap();
+        assert!(
+            zoom_text.contains("crop origin=(810,1000) size=180x400 of 1080x2400"),
+            "{zoom_text}"
+        );
+        assert!(zoom_text.contains("scale=3 -> 540x1200"), "{zoom_text}");
+        assert!(
+            zoom_text.contains("original_x = 810 + local_x / 3"),
+            "{zoom_text}"
+        );
+        assert!(
+            zoom_text.contains("original_y = 1000 + local_y / 3"),
+            "{zoom_text}"
+        );
+
+        let rect = call(
+            32,
+            json!({"serial": "<device-serial>", "x": 0, "y": 0, "width": 360, "height": 800}),
+        )
+        .await;
+        assert_eq!(rect["isError"], json!(false));
+        let rect_bytes = base64::engine::general_purpose::STANDARD
+            .decode(rect["content"][0]["data"].as_str().unwrap())
+            .unwrap();
+        let rect_img = image::load_from_memory(&rect_bytes).unwrap();
+        assert_eq!((rect_img.width(), rect_img.height()), (1080, 2400));
+        assert!(rect["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("crop origin=(0,0) size=360x800 of 1080x2400"));
+
+        let (itx, _irx) = tokio::sync::mpsc::unbounded_channel();
+        let (stx, _srx) = tokio::sync::watch::channel(false);
+        let (_ctx_tx, crx) = tokio::sync::watch::channel(None);
+        ctx.registry
+            .insert(
+                "<device-serial>",
+                Arc::new(crate::session::ActiveSession::new(
+                    "<device-serial>".to_owned(),
+                    itx,
+                    crx,
+                    crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::new(
+                        480, 1056, 480, 1056, 1,
+                    )),
+                    stx,
+                    Arc::new(tokio::sync::Mutex::new(
+                        crate::skydive::SessionSummary::default(),
+                    )),
+                )),
+            )
+            .await;
+        let with_session = call(
+            33,
+            json!({"serial": "<device-serial>", "center_x": 100, "center_y": 100, "size": "large"}),
+        )
+        .await;
+        let session_text = with_session["content"][1]["text"].as_str().unwrap();
+        assert!(
+            session_text.contains("tap_x = original_x * 480 / 1080"),
+            "{session_text}"
+        );
+
+        for (id, bad, needle) in [
+            (
+                34,
+                json!({"serial": "<device-serial>", "x": 10, "y": 10}),
+                "requires x, y, width, and height",
+            ),
+            (
+                35,
+                json!({"serial": "<device-serial>", "center_x": 10, "center_y": 10, "size": "huge"}),
+                "invalid size 'huge'",
+            ),
+            (
+                36,
+                json!({"serial": "<device-serial>", "x": 5000, "y": 0, "width": 100, "height": 100}),
+                "outside the 1080x2400 screenshot",
+            ),
+            (
+                37,
+                json!({"serial": "<device-serial>", "x": 1075, "y": 0, "width": 50, "height": 50}),
+                "too small",
+            ),
+            (
+                38,
+                json!({"serial": "<device-serial>", "x": 0, "y": 0, "width": 100, "height": 100, "center_x": 50, "center_y": 50}),
+                "cannot combine",
+            ),
+        ] {
+            let res = call(id, bad).await;
+            assert_eq!(res["isError"], json!(true), "id={id}");
+            let text = res["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(needle), "id={id} text={text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_control_is_rejected_when_closed_cleared_or_session_ended() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let ctrl = crate::scrcpy::control::ControlHandle::new(rd, wr, true);
+
+        let (itx, _irx) = tokio::sync::mpsc::unbounded_channel();
+        let (stx, _srx) = tokio::sync::watch::channel(false);
+        let (ctx, crx) = tokio::sync::watch::channel(Some(ctrl));
+        let active = crate::session::ActiveSession::new(
+            "<device-serial>".to_owned(),
+            itx,
+            crx,
+            crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(
+                480, 1056,
+            )),
+            stx,
+            Arc::new(tokio::sync::Mutex::new(
+                crate::skydive::SessionSummary::default(),
+            )),
+        );
+
+        // Live session with an open control channel: handle is handed out.
+        let handed = live_shared_control(&active).expect("live handle should be shared");
+        assert!(!handed.is_closed());
+
+        // Session ends and clears shared_control: no handle even if the channel were open.
+        let _ = ctx.send(None);
+        assert!(live_shared_control(&active).is_none());
+
+        // Session ends without clearing shared_control, and the peer socket closes while a
+        // stale handle is still in the watch slot: is_closed() must force standalone fallback.
+        let _ = ctx.send(Some(handed));
+        assert!(live_shared_control(&active).is_some());
+        drop(server);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while live_shared_control(&active).is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("closed shared control must not be handed out");
+
+        // Stop-signalled or finished sessions never lend their control handle either.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (_server, _) = listener.accept().await.unwrap();
+        let (rd, wr) = client.into_split();
+        let fresh = crate::scrcpy::control::ControlHandle::new(rd, wr, true);
+        let _ = ctx.send(Some(fresh));
+        assert!(live_shared_control(&active).is_some());
+        active.stop_tx.send_replace(true);
+        assert!(live_shared_control(&active).is_none());
+        active.stop_tx.send_replace(false);
+        active.mark_finished();
+        assert!(live_shared_control(&active).is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn send_instruction_and_stop_ignore_finished_session() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_adb = tmp.path().join("adb");
+        std::fs::write(
+            &fake_adb,
+            "#!/bin/sh\nif [ \"$1\" = \"devices\" ]; then printf 'List of devices attached\\n<device-serial> device\\n'; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = McpContext {
+            adb: Adb::new(fake_adb),
+            registry: SessionRegistry::new(),
+            auth_file: tmp.path().join("auth.json"),
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            default_scrcpy: crate::scrcpy::ScrcpyConfig::default(),
+            default_uiautomator: false,
+            default_mic: crate::cli::MicSource::Computer,
+        };
+        let (itx, _irx) = tokio::sync::mpsc::unbounded_channel();
+        let (stx, _srx) = tokio::sync::watch::channel(false);
+        let (_ctx_tx, crx) = tokio::sync::watch::channel(None);
+        let session = Arc::new(crate::session::ActiveSession::new(
+            "<device-serial>".to_owned(),
+            itx,
+            crx,
+            crate::geometry::GeometryTracker::new(crate::geometry::GeometrySnapshot::passthrough(
+                480, 1056,
+            )),
+            stx,
+            Arc::new(tokio::sync::Mutex::new(
+                crate::skydive::SessionSummary::default(),
+            )),
+        ));
+        ctx.registry
+            .insert("<device-serial>", Arc::clone(&session))
+            .await;
+        session.mark_finished();
+
+        let mut controls = IdleSlot::default();
+        let err = ctx
+            .execute_tool(
+                "send_instruction",
+                &json!({"serial": "<device-serial>", "text": "open settings"}),
+                &mut controls,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.contains("no active session"), "{err}");
+
+        let stopped = ctx
+            .execute_tool(
+                "stop_session",
+                &json!({"serial": "<device-serial>"}),
+                &mut controls,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stopped[0]["text"], "Stopped 0 session(s)");
     }
 }

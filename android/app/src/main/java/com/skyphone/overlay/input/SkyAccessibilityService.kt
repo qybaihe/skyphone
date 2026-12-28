@@ -2,13 +2,13 @@ package com.skyphone.overlay.input
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.accessibilityservice.InputMethod
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,10 +18,59 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import androidx.annotation.RequiresApi
 import com.skyphone.overlay.OverlayLog
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.abs
+
+// Once a continuing stroke is submitted, wait for its callback and lift even
+// if the session is cancelled. Bound both waits in case Android loses a callback.
+internal suspend fun completeScrollStroke(
+    durationMs: Long,
+    move: suspend () -> Boolean,
+    release: suspend () -> Boolean,
+): Boolean {
+    currentCoroutineContext().ensureActive()
+    return withContext(NonCancellable) {
+        val moved = withTimeoutOrNull(durationMs + 500L) { move() }
+        // A rejected or system-cancelled move has no pointer to continue.
+        if (moved == false) return@withContext false
+        val lifted = withTimeoutOrNull(600L) { release() }
+        moved == true && lifted == true
+    }
+}
+
+// Keep Android 13's accessibility IME types out of the service's method signatures.
+private interface ImeConnection {
+    val options: Int
+    fun commitText(text: String)
+    fun performEditorAction(action: Int)
+    fun deletePrevious()
+    fun performContextMenuAction(id: Int)
+    fun sendKeyEvent(event: KeyEvent)
+}
+
+@RequiresApi(33)
+private object Api33Ime {
+    fun current(service: AccessibilityService): ImeConnection? {
+        val ime = service.inputMethod ?: return null
+        val connection = ime.currentInputConnection ?: return null
+        return object : ImeConnection {
+            override val options get() = ime.currentInputEditorInfo?.imeOptions ?: 0
+            override fun commitText(text: String) { connection.commitText(text, 1, null) }
+            override fun performEditorAction(action: Int) { connection.performEditorAction(action) }
+            override fun deletePrevious() { connection.deleteSurroundingText(1, 0) }
+            override fun performContextMenuAction(id: Int) { connection.performContextMenuAction(id) }
+            override fun sendKeyEvent(event: KeyEvent) { connection.sendKeyEvent(event) }
+        }
+    }
+}
 
 class SkyAccessibilityService : AccessibilityService(), InputBackend {
 
@@ -76,6 +125,85 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         return dispatchStrokes(listOf(stroke), "tap(${x.toInt()},${y.toInt()},${durationMs}ms)")
     }
 
+    override suspend fun tapText(query: String, avoid: ScreenBounds?): String {
+        if (query.isBlank()) return InputStatus.ELEMENT_NOT_FOUND
+        val root = rootInActiveWindow ?: return InputStatus.NO_INPUT_TARGET
+        val collected = ArrayList<Pair<UiCandidate, AccessibilityNodeInfo>>()
+        try {
+            collectCandidates(root, collected)
+            val best = selectCandidate(collected.map { it.first }, query) ?: return InputStatus.ELEMENT_NOT_FOUND
+            val node = collected.first { it.first === best }.second
+            val cx = (best.bounds.left + best.bounds.right) / 2f
+            val cy = (best.bounds.top + best.bounds.bottom) / 2f
+            if (avoid?.contains(cx, cy) == true) return InputStatus.IGNORED_OVERLAY
+            if (clickNodeOrAncestor(node)) return InputStatus.NODE_ACTION_CLICK
+            return if (tap(cx, cy, 60L)) InputStatus.NODE_BOUNDS_TAP else InputStatus.UNHANDLED
+        } finally {
+            for ((_, node) in collected) recycle(node)
+        }
+    }
+
+    private fun collectCandidates(
+        node: AccessibilityNodeInfo,
+        out: MutableList<Pair<UiCandidate, AccessibilityNodeInfo>>,
+    ) {
+        if (!node.isVisibleToUser) return
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val viewId = node.viewIdResourceName?.trim().orEmpty()
+        if (!rect.isEmpty && (node.isClickable || text.isNotEmpty() || desc.isNotEmpty() || viewId.isNotEmpty())) {
+            val candidate = UiCandidate(
+                text = text,
+                contentDesc = desc,
+                viewId = viewId,
+                clickable = node.isClickable,
+                enabled = node.isEnabled,
+                bounds = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom),
+            )
+            @Suppress("DEPRECATION")
+            out.add(candidate to AccessibilityNodeInfo.obtain(node))
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectCandidates(child, out)
+            } finally {
+                recycle(child)
+            }
+        }
+    }
+
+    private fun clickNodeOrAncestor(start: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = start
+        var owned = false
+        try {
+            while (current != null) {
+                if (current.isClickable && current.isEnabled && current.isVisibleToUser &&
+                    runCatching { current.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                ) {
+                    return true
+                }
+                val parent = current.parent
+                if (owned) recycle(current)
+                current = parent
+                owned = true
+            }
+            return false
+        } finally {
+            if (owned && current != null) recycle(current)
+        }
+    }
+
+    override fun keyboardTop(): Float? = runCatching {
+        inputMethodTop(windows.orEmpty().map { window ->
+            val rect = Rect()
+            window.getBoundsInScreen(rect)
+            WindowRect(window.type, rect.top, rect.bottom)
+        })
+    }.getOrNull()
+
     override suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
         if (points.isEmpty()) return false
         val path = Path().apply {
@@ -84,6 +212,25 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         return dispatchStrokes(listOf(stroke), "swipe(pts=${points.size},${durationMs}ms)")
+    }
+
+    // Accessibility paths run at constant velocity. Continue the same finger
+    // at the endpoint so Android sees a stationary release instead of a fling.
+    override suspend fun scroll(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
+        if (points.size < 2) return false
+        val path = Path().apply {
+            moveTo(points.first().first, points.first().second)
+            for (i in 1 until points.size) lineTo(points[i].first, points[i].second)
+        }
+        val move = GestureDescription.StrokeDescription(path, 0L, durationMs, true)
+        val end = points.last()
+        val rest = Path().apply { moveTo(end.first, end.second) }
+        val up = move.continueStroke(rest, 0L, 85L, false)
+        return completeScrollStroke(
+            durationMs,
+            move = { dispatchStrokes(listOf(move), "scroll.move") },
+            release = { dispatchStrokes(listOf(up), "scroll.release") },
+        )
     }
 
     override suspend fun pinch(cx: Float, cy: Float, startHalfSpan: Float, endHalfSpan: Float, durationMs: Long): Boolean {
@@ -152,17 +299,21 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         return ok
     }
 
-    override fun globalBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
-    override fun globalHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
-    override fun globalRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
-    override fun globalNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    override suspend fun globalBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+    override suspend fun globalHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+    override suspend fun globalRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
+    override suspend fun globalNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
 
-    override fun typeText(text: String): String {
+    // On Android 11–12 use the same node actions as when no IME is connected.
+    private fun currentIme(): ImeConnection? =
+        if (Build.VERSION.SDK_INT >= 33) runCatching { Api33Ime.current(this) }.getOrNull() else null
+
+    override suspend fun typeText(text: String): String {
         if (text.isEmpty()) return InputStatus.EMPTY
         runCatching {
-            val ic = inputMethod?.currentInputConnection
+            val ic = currentIme()
             if (ic != null) {
-                ic.commitText(text, 1, null)
+                ic.commitText(text)
                 lastTextTarget = null
                 return InputStatus.IME_COMMIT_TEXT
             }
@@ -194,10 +345,9 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         return InputStatus.NO_INPUT_TARGET
     }
 
-    override fun pressEnter(): String {
-        val im = runCatching { inputMethod }.getOrNull()
-        val ic = runCatching { im?.currentInputConnection }.getOrNull()
-        val options = runCatching { im?.currentInputEditorInfo?.imeOptions ?: 0 }.getOrDefault(0)
+    override suspend fun pressEnter(): String {
+        val ic = currentIme()
+        val options = runCatching { ic?.options ?: 0 }.getOrDefault(0)
         return dispatchEnter(
             hasImeConnection = ic != null,
             imeAction = options and EditorInfo.IME_MASK_ACTION,
@@ -214,13 +364,13 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         }
     }
 
-    override fun pressKeyCode(keyCode: Int): Boolean =
-        sendImeKey(inputMethod?.currentInputConnection, keyCode)
+    override suspend fun pressKeyCode(keyCode: Int): Boolean =
+        sendImeKey(currentIme(), keyCode)
 
-    override fun backspace(): String {
-        val ic = inputMethod?.currentInputConnection
+    override suspend fun backspace(): String {
+        val ic = currentIme()
         if (ic != null) {
-            if (runCatching { ic.deleteSurroundingText(1, 0); true }.getOrDefault(false)) {
+            if (runCatching { ic.deletePrevious(); true }.getOrDefault(false)) {
                 return InputStatus.IME_DELETE
             }
             if (sendImeKey(ic, KeyEvent.KEYCODE_DEL)) return InputStatus.IME_KEYEVENT
@@ -233,8 +383,8 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         } ?: if (ic != null) InputStatus.UNHANDLED else InputStatus.NO_INPUT_TARGET
     }
 
-    override fun performHotkey(chord: String): String {
-        val ic = runCatching { inputMethod?.currentInputConnection }.getOrNull()
+    override suspend fun performHotkey(chord: String): String {
+        val ic = currentIme()
         val root = rootInActiveWindow
         val target = root?.let(::resolveKeyTarget)
         try {
@@ -286,7 +436,7 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         }
     }
 
-    private fun sendImeKey(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int): Boolean {
+    private fun sendImeKey(ic: ImeConnection?, keyCode: Int): Boolean {
         if (ic == null) return false
         return runCatching {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
@@ -295,7 +445,7 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         }.getOrDefault(false)
     }
 
-    private fun sendImeKeyWithMeta(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int, meta: Int): Boolean {
+    private fun sendImeKeyWithMeta(ic: ImeConnection?, keyCode: Int, meta: Int): Boolean {
         if (ic == null) return false
         return runCatching {
             val now = SystemClock.uptimeMillis()

@@ -8,9 +8,9 @@
 
 **Set up on your computer in one sentence — control your Android phone by voice with ChatGPT Skydive**
 
-**[🤖 One-Sentence Setup for Computers](#one-sentence-setup)** · **[Android download (APK)](#android)** · v0.3.0
+**[🤖 One-Sentence Setup for Computers](#one-sentence-setup)** · **[Android download (APK)](#android)** · v0.3.2
 
-On Android 13+, the standalone app runs with no computer, USB or ADB required.
+On Android 11+, the standalone app runs without a computer, USB or ADB.
 
 [🌐 Official Website](https://skyphone.dev) · [💬 Discussions](https://github.com/qybaihe/skyphone/discussions) · [One-Sentence Setup](#one-sentence-setup) · [Android App](#android) · [Desktop App](#desktop-app) · [Downloads](#downloads) · [CLI · Quick Start](#quick-start) · [AI Agents](#use-with-ai-agents) · [📖 Command Reference](#command-reference) · [FAQ](#faq)
 
@@ -27,9 +27,11 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 ```
 
 > [!IMPORTANT]
-> **Plan requirement:** Live Skydive control requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**; direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without Skydive.
+> **Endpoint & plan requirement:** Live Skydive control is a **third-party client connecting directly to ChatGPT's Skydive product endpoint** (not OpenAI's public Realtime API), and does not require a local Codex proxy. In project testing, it requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**, though this is not an official guarantee and backend permissions or protocol changes may break access. Direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without signing in to Skydive.
 >
-> **Authorized use only:** No confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it; run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
+> **Credentials:** Importing a local Codex login (`skyphone login --import-codex`) saves a **separate copy** of those credentials; when no login is found, non-interactive startup may also auto-import detected local Codex credentials. See [SECURITY.md](SECURITY.md) for credential storage and logout behavior.
+>
+> **Screen, audio & authorized use only:** Live mode sends phone screen frames (and microphone or device audio when enabled) to ChatGPT. There are no confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it. Try on an **emulator or spare device** first, run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
 
 Prefer a visual app or manual commands? Get the [Desktop App & downloads](#desktop-app) or follow the [manual CLI setup](#quick-start).
 
@@ -37,9 +39,9 @@ Prefer a visual app or manual commands? Get the [Desktop App & downloads](#deskt
 
 ## On your phone
 
-**Android 13+** · [skyphone-v0.3.0-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-android.apk)
+**Android 11+** · [Build from source](android/README.md)
 
-On Android 13+, the signed APK runs standalone without a computer, USB or ADB. **In-app ChatGPT sign-in on Android is not yet open in v0.3.0** (new sign-in shows that login is unavailable; devices with an existing valid app-local `auth.json` session can continue). Enable the accessibility service, allow microphone access for voice, and approve screen sharing for each session. Voice is the default and no overlay permission is needed.
+On Android 11 and 12, build the app from the current source. The published [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) requires API 33 or later. **Starting in v0.3.1, you can sign in to ChatGPT directly in your phone's browser — no computer needed**; devices with an existing valid session can continue using it. Enable the accessibility service, allow microphone access for voice, and approve screen sharing for each session. Voice is the default and no overlay permission is needed.
 
 > Try saying “Open Settings and check the battery level.”
 
@@ -50,7 +52,25 @@ On Android 13+, the signed APK runs standalone without a computer, USB or ADB. *
 <sub>First-run guide · Microphone permission prompt (简体中文)<br />Android 16 emulator · test build, idle</sub>
 </div>
 
-During a session, audio and screen content go to the cloud. Muting the microphone keeps screen sharing active. Stop the session to end sharing.
+During a session, audio and screen content go to the cloud. Muting the microphone keeps screen sharing active. Stop the session to end sharing. During a network interruption, the standalone Android app keeps screen capture active and automatically retries for up to three minutes (six attempts maximum). A new connection may lose the previous conversation context. Tap Stop to cancel recovery.
+
+On standalone Android, **Settings → Media coexistence** (媒体共存) lets you give voice commands during media playback. It’s off by default and takes effect next session. Android controls audio routing. If a call is detected, sharing stops.
+
+### Android screen annotations
+
+Use the same release of the Android app and the CLI or desktop app. On the phone, open **Settings → Floating button and captions** (设置 → 悬浮钮与字幕) and allow Skyphone to display over other apps. Voice control also works with this permission off. The same APK can render a standalone session or a computer session over ADB.
+
+In standalone sessions, tap the floating button to control the microphone and assistant sound separately. You can reorder or hide actions. Captions pass touches through unless you’re moving them. Lock the button for full touch-through; unlock it from Home or the notification.
+
+Try “Circle the temperature icon and highlight the length row. Explain the difference on screen without tapping.” Text appears as it streams. Marks let touches pass through and fade automatically. Ask to clear them at any time. Android may hide annotations on the lock screen and on protected screens.
+
+**Settings → Read replies aloud** (朗读回复) optionally reads final captions with an installed offline Chinese voice if no cloud speech is detected. It’s off by default. Enable text replies first. Without a suitable voice, captions still work.
+
+For a computer session, connect the phone and start Skyphone as usual. The computer handles sign-in, screen capture and microphone input. The phone receives drawing instructions over a temporary ADB connection. A missing or older APK leaves ordinary control available.
+
+### Scrolling on Android
+
+Ordinary scrolls slow down before release and travel at most 55% of the screen on each axis. Ask for a fast swipe to go farther. The standalone Android app uses screen feedback to try one shorter scroll if fresh frames show no movement. For H.264 sessions on a computer, opt in with `cargo build --features visual-scroll`.
 
 <a id="desktop-app"></a>
 
@@ -138,16 +158,16 @@ On first launch, the desktop app plays a skippable particle-logo intro followed 
 
 <a id="downloads"></a>
 
-## Downloads · v0.3.0
+## Downloads · v0.3.2
 
-- **Mac · Apple Silicon** [`skyphone_0.3.0_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.dmg) · [`skyphone_0.3.0_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_aarch64.app.tar.gz)
-- **Mac · Intel** [`skyphone_0.3.0_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.dmg) · [`skyphone_0.3.0_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64.app.tar.gz)
-- **Windows · x64** [`skyphone_0.3.0_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64-setup.exe) · [`skyphone_0.3.0_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone_0.3.0_x64_en-US.msi)
-- **CLI · Mac** [`skyphone-v0.3.0-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.0-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-apple-darwin.tar.gz)
-- **CLI · Windows** [`skyphone-v0.3.0-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-pc-windows-msvc.zip)
-- **CLI · Linux** [`skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/skyphone-v0.3.0-x86_64-unknown-linux-gnu.tar.gz)
+- **Mac · Apple Silicon** [`skyphone_0.3.2_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.dmg) · [`skyphone_0.3.2_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.app.tar.gz)
+- **Mac · Intel** [`skyphone_0.3.2_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.dmg) · [`skyphone_0.3.2_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.app.tar.gz)
+- **Windows · x64** [`skyphone_0.3.2_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64-setup.exe) · [`skyphone_0.3.2_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64_en-US.msi)
+- **CLI · Mac** [`skyphone-v0.3.2-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.2-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-apple-darwin.tar.gz)
+- **CLI · Windows** [`skyphone-v0.3.2-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-pc-windows-msvc.zip)
+- **CLI · Linux** [`skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz)
 
-[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.0) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.0/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.2) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
 
 <details>
 <summary>🖥️ Desktop App (macOS & Windows) · Node.js 22+</summary>
@@ -299,13 +319,16 @@ Then prompt your agent naturally — e.g. *"Connect to my phone and open Setting
 
 ### Bundled MCP Tools (`skyphone mcp`, protocol `2024-11-05`)
 
+For repeated standalone actions, set the MCP server command to `skyphone mcp --control-idle-secs 10`. This keeps one **local screen capture** and control channel open for up to 10 idle seconds after a successful `tap`, `tap_text`, `swipe` or `nav`. The default is 0 (close after each action), maximum 60. Controlling another device, calling `stop_session` for this device or closing stdin releases the stream. No Skydive session is started.
+
 | Tool | What it does | Needs Skydive sign-in? |
 | :--- | :--- | :---: |
 | `list_devices` | List online devices, model, OS version, resolution, and displays | No |
-| `screenshot` | Capture the current screen as a PNG image | No |
+| `screenshot` | Capture the current screen as a PNG image; optional crop/zoom (`x`, `y`, `width`, `height` or `center_x`, `center_y`, `size` small/medium/large) reports crop origin and scale for mapping back to full-screen pixels | No |
 | `tap` / `swipe` | Coordinate tap or timed swipe mapped through `GeometrySnapshot` | No |
 | `tap_text` | Find a UIAutomator element by text / content-desc and tap its center | No |
 | `launch_app` | Launch by package or alias (`wechat`, `camera`, `settings`, ...) | No |
+| `list_notifications` | Read active phone notifications (`include_ongoing`, optional `package` filter) | No |
 | `nav` | System navigation (`back`, `home`, `recents`, `notifications`) | No |
 | `start_session` | Start a real-time Skydive session (`serial`, `text`, `voice`, `uiautomator`, `phone_audio`, `max_duration`, `speed`, `model`) | Yes |
 | `send_instruction` | Send follow-up text into a running session | Yes |
@@ -476,17 +499,22 @@ Global flags (before or after any subcommand): `--auth-file <path>` (`SKYPHONE_A
 - **`skyphone connect <ip:port|preset>`** — Wireless ADB connect; presets: `mumu`, `ldplayer`, `nox`, `bluestacks`.
 - **`skyphone devices [--platform all|android|ios] [--max-long-edge 1056] [--displays] [--json]`** — List Android and/or iOS devices, DPI/points, stream size, and displays (`--platform ios` requires `--features ios`).
 - **`skyphone open <app|package> [--device <serial|udid>]`** — Launch by package or alias (`wechat`, `alipay`, `camera` brand-probed, `settings`, and 20+ CN/EN app aliases).
+- **`skyphone notifications [--device <serial>] [--include-ongoing <true|false>] [--package <alias|package>] [--json]`** — Read current active phone notifications (messages, verification codes, delivery status) newest-first via `dumpsys notification --noredact` (falls back automatically when `--noredact` is unsupported).
 - **`skyphone nav <back|home|recents|notifications|pinch|fling> [--device <serial>] [--display <id>] [--gesture <true|false>]`** — Inject system gestures or keyevents.
 
 ### Real-Time Sessions & Servers
 
-- **`skyphone run [--device A --device B ...] [--ios] [--wda-url <url>] [--text "<prompt>"] [--voice] [--mic computer|phone] [--phone-audio] [--uiautomator] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--no-codec-fallback] [--once] [--max-duration <secs>] [--reconnect-policy never|scrcpy-only|always] [--max-retries 6] [--no-adaptive-bitrate] [--secure-hint <true|false>] [--no-clipboard-restore] [--dry-run] [--dry-run-secs 3.0]`**
+- **Android display options for `run` and `up`** (including `up --daemon`):
+  - `--keep-active` asks scrcpy to signal activity during the session, including over Wi-Fi. It does not change the system timeout or unlock the device.
+  - `--leave-screen-on` skips the sleep key at exit if Skyphone woke the display. The normal Android timeout still applies. Use both flags to keep an idle session awake and continue on the phone afterward.
+  - Both options are off by default. Keeping the screen on can drain the battery and delay automatic locking.
+- **`skyphone run [--device A --device B ...] [--ios] [--wda-url <url>] [--text "<prompt>"] [--voice] [--mic computer|phone] [--phone-audio] [--uiautomator] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--no-codec-fallback] [--once] [--max-duration <secs>] [--reconnect-policy never|scrcpy-only|always] [--max-retries 6] [--no-adaptive-bitrate] [--secure-hint <true|false>] [--no-clipboard-restore] [--keep-active] [--leave-screen-on] [--dry-run] [--dry-run-secs 3.0]`**
   - Starts one or more concurrent real-time voice/text sessions (defaults: USB `4 Mbps @ 24 fps`, wireless `2 Mbps @ 15 fps`). `--ios` targets an iOS simulator/device via WebDriverAgent (`SKYPHONE_WDA_URL`, default `http://127.0.0.1:8100`). `--mic computer|phone` selects the voice mic (default `computer`; `phone` captures the Android 11+ device mic via scrcpy `audio_source=mic` with fallback to `mic-voice-communication` / `mic-voice-recognition`, conflicts with `--phone-audio`, and is unsupported on `--ios`).
   - **Codec & fallback:** Skydive (`/realtime/sd`) currently negotiates **H.264 only**; `--video-codec h265` is for `--dry-run` or endpoints whose SDP answer negotiates H.265. If H.264 stalls, auto-fallback switches to H.265 only when the remote SDP negotiated H.265 (otherwise H.264 capture is restarted); `--no-codec-fallback` disables this automatic fallback/restart.
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Runs the stdio JSON-RPC 2.0 MCP server for Claude Code, Codex, Cursor, and other MCP clients. `start_session` accepts `"mic": "computer|phone"` (invalid values return an error).
 - **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
-  - Local HTTP API: `GET /healthz`, `GET /v1/sessions`, `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` or `{}` for all).
+  - Local HTTP API: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications` (`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks` (`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop` (`{"serial": "..."}` or `{}` for all).
 
 ---
 
@@ -515,7 +543,7 @@ Global flags (before or after any subcommand): `--auth-file <path>` (`SKYPHONE_A
 <details>
 <summary><strong>Can I use skyphone with ChatGPT Plus or an API key?</strong></summary>
 
-Yes — **ChatGPT Plus, Pro, and ProMax** all work with an active paid ChatGPT subscription. Realtime control calls ChatGPT's `/realtime/sd` endpoint using your ChatGPT sign-in (browser OAuth or imported Codex CLI credentials), not a platform API key. Free accounts need an active paid subscription for Skydive sessions. Direct MCP device tools (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `nav`) do not use Skydive and work without a plan.
+Yes — **ChatGPT Plus, Pro, and ProMax** all work with an active paid ChatGPT subscription. Realtime control calls ChatGPT's `/realtime/sd` endpoint using your ChatGPT sign-in (browser OAuth or imported Codex CLI credentials), not a platform API key. Free accounts need an active paid subscription for Skydive sessions. Direct MCP device tools (`screenshot`, `tap`, `swipe`, `tap_text`, `launch_app`, `list_notifications`, `nav`) do not use Skydive and work without a plan.
 
 </details>
 

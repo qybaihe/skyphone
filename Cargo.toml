@@ -1,6 +1,6 @@
 [package]
 name = "skyphone"
-version = "0.3.0"
+version = "0.3.2"
 edition = "2021"
 rust-version = "1.85"
 description = "Control any Android phone or emulator in real time with ChatGPT Skydive using voice or text"
@@ -9,7 +9,8 @@ license = "MIT"
 
 [features]
 default = []
-ios = ["dep:image", "dep:openh264"]
+visual-scroll = ["dep:openh264"]
+ios = ["dep:openh264"]
 
 [dependencies]
 anyhow = "1"
@@ -21,7 +22,7 @@ bytes = "1"
 clap = { version = "4.6", features = ["derive", "env"] }
 cpal = "0.18"
 futures-util = "0.3"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 libc = "0.2"
 openh264 = { version = "0.9", optional = true }
 opus = "0.3"

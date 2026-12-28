@@ -21,7 +21,7 @@ def version():
 
 def inventory(v):
     return {
-        f"skyphone-v{v}-android.apk": "Android 13+ · Standalone APK / 安卓独立版",
+        f"skyphone-v{v}-android.apk": "Android 11+ · Standalone APK / 安卓独立版",
         f"skyphone_{v}_aarch64.dmg": "macOS Apple Silicon · DMG",
         f"skyphone_{v}_aarch64.app.tar.gz": "macOS Apple Silicon · App",
         f"skyphone_{v}_x64.dmg": "macOS Intel · DMG",
