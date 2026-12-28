@@ -123,4 +123,35 @@ class SessionHealthGuardTest {
         assertFalse(SkyAccessibilityService.containsComponent(list, expected, masterEnabled = false))
         assertFalse(SkyAccessibilityService.containsComponent(null, expected, masterEnabled = true))
     }
+
+    @Test
+    fun settingsCheckMatchesReleaseShortFormWrittenBySystemSettings() {
+        val full = "com.skyphone.overlay/com.skyphone.overlay.input.SkyAccessibilityService"
+        val short = "com.skyphone.overlay/.input.SkyAccessibilityService"
+        assertTrue(SkyAccessibilityService.containsComponent("com.example/.OtherService:$short", full, masterEnabled = true))
+        assertTrue(SkyAccessibilityService.containsComponent(full, short, masterEnabled = true))
+        assertTrue(SkyAccessibilityService.containsComponent(" $short ", full, masterEnabled = true))
+    }
+
+    @Test
+    fun settingsCheckRejectsMalformedOrDifferentComponents() {
+        val expected = "com.skyphone.overlay/com.skyphone.overlay.input.SkyAccessibilityService"
+        assertFalse(SkyAccessibilityService.containsComponent("com.skyphone.overlay/.input.OtherService", expected, masterEnabled = true))
+        assertFalse(SkyAccessibilityService.containsComponent("com.skyphone.overlay.other/.input.SkyAccessibilityService", expected, masterEnabled = true))
+        assertFalse(SkyAccessibilityService.containsComponent("com.skyphone.overlay/:com.skyphone.overlay:/missing", expected, masterEnabled = true))
+        assertFalse(SkyAccessibilityService.containsComponent("", expected, masterEnabled = true))
+        assertFalse(SkyAccessibilityService.containsComponent(expected, "malformed", masterEnabled = true))
+    }
+
+    @Test
+    fun releaseShortFormSettingKeepsRebindGraceInsteadOfFalseRevocation() {
+        val full = "com.skyphone.overlay/com.skyphone.overlay.input.SkyAccessibilityService"
+        val short = "com.skyphone.overlay/.input.SkyAccessibilityService"
+        val enabled = SkyAccessibilityService.containsComponent(short, full, masterEnabled = true)
+        val guard = SessionHealthGuard(graceMs = 3_000L)
+        assertEquals(AccessibilityHealth.REBINDING, guard.observe(connected = false, enabledInSettings = enabled, nowMs = 1_000L))
+        assertFalse(guard.canDispatchPhysical)
+        assertEquals(AccessibilityHealth.CONNECTED, guard.observe(connected = true, enabledInSettings = enabled, nowMs = 2_000L))
+        assertTrue(guard.canDispatchPhysical)
+    }
 }

@@ -584,9 +584,23 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         @Volatile
         var onConnectionChanged: ((Boolean) -> Unit)? = null
 
+        // Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES stores ComponentName.flattenToShortString()
+        // (e.g. "com.skyphone.overlay/.input.SkyAccessibilityService" in release builds), while
+        // flattenToString() and some ADB/OEM writers store the full class name.
+        internal fun canonicalComponentName(flattened: String?): String? {
+            val raw = flattened?.trim().orEmpty()
+            val sep = raw.indexOf('/')
+            if (sep <= 0 || sep >= raw.lastIndex) return null
+            val pkg = raw.substring(0, sep)
+            val cls = raw.substring(sep + 1)
+            val fullClass = if (cls.startsWith('.')) pkg + cls else cls
+            return "$pkg/$fullClass".lowercase()
+        }
+
         internal fun containsComponent(enabledList: String?, expectedComponent: String, masterEnabled: Boolean): Boolean {
             if (!masterEnabled || enabledList.isNullOrEmpty()) return false
-            return enabledList.split(':').any { it.equals(expectedComponent, ignoreCase = true) }
+            val expected = canonicalComponentName(expectedComponent) ?: return false
+            return enabledList.split(':').any { canonicalComponentName(it) == expected }
         }
 
         fun isEnabledInSettings(context: Context): Boolean {
