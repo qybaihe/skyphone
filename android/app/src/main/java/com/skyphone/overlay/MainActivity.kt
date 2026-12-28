@@ -46,6 +46,7 @@ class MainActivity : Activity() {
     private var receipt: String? = null
     private lateinit var frame: FrameLayout
     private var page = Page.HOME
+    internal var dockDialog: android.app.Dialog? = null
     private var replay = false
     private var accountFromHome = false
     val signIn by lazy { SignIn.get(this) }
@@ -62,15 +63,26 @@ class MainActivity : Activity() {
     private var grant: Intent? = null
     private var resumingVoice = false
     private var rendered: Step? = null
+    private fun dockState() = OverlayService.instance?.let { Triple(it.overlayVisible, it.overlayLocked, it.speakerSilent) }
+    private var renderedDock: Triple<Boolean, Boolean, Boolean>? = null
     private var resumed = false
+    private val dockPrefs = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        // The floating controls can change these while Settings is still open.
+        if (resumed && (key == DockStyle.SILENT && page == Page.SETTINGS ||
+                key == SessionOverlay.CAPTION_MODE && page == Page.MARKS)) {
+            val current = page
+            frame.post { if (resumed && page == current && dockDialog == null) show(current) }
+        }
+    }
     private val status get() = OverlayService.status
     val rootMode get() = prefs.getBoolean(ROOT_MODE, false)
     var checkingRoot = false
         private set
     private val inputReady get() = rootMode || SkyAccessibilityService.instance != null
     fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    private fun step() = nextStep(status, account, hasMic(),
-        inputReady, OverlayService.instance?.muted == true, cancelled)
+    private fun step() = OverlayService.changes.value.let {
+        nextStep(it.status, account, hasMic(), inputReady, it.muted, cancelled, it.voicePaused)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,11 +112,11 @@ class MainActivity : Activity() {
         refreshAccount()
         show(page)
         if (savedInstanceState == null) handle(intent)
-        // Render readiness immediately. Polling still covers external permission and mute changes.
-        scope.launch {
+        // Let a local mute tap update its labels in place before checking for a redraw.
+        scope.launch(Dispatchers.Main) {
             OverlayService.changes.collect {
                 if (resumed && page == Page.HOME && rendered != step()) show(Page.HOME)
-                if (resumed && page == Page.SETTINGS && !it.active) show(Page.SETTINGS)
+                if (resumed && page == Page.SETTINGS && !it.status.active) show(Page.SETTINGS)
             }
         }
         scope.launch {
@@ -187,7 +199,7 @@ class MainActivity : Activity() {
                     }
                 }
                 val current = step()
-                if (current != rendered) show(Page.HOME)
+                if (current != rendered || renderedDock != dockState()) show(Page.HOME)
             }
             frame.removeCallbacks(this)
             if (page == Page.HOME) frame.postDelayed(this, 500)
@@ -197,6 +209,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        prefs.registerOnSharedPreferenceChangeListener(dockPrefs)
         if (status.active) OverlayService.instance?.refreshOverlay()
         signIn.onResult = { success ->
             if (success) {
@@ -270,6 +283,8 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        prefs.unregisterOnSharedPreferenceChangeListener(dockPrefs)
+        dockDialog?.dismiss()
         signIn.onResult = null
         signIn.onStateChanged = null
         if (fastest.checking) {
@@ -320,6 +335,9 @@ class MainActivity : Activity() {
     }
 
     fun show(target: Page) {
+        val keepY = if (target == page && target in setOf(Page.MARKS, Page.SETTINGS, Page.TOOLS)) {
+            (frame.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        } else 0
         if (target != Page.HOME) fastest.cancel()
         if (target == Page.ACCOUNT) accountFromHome = page == Page.HOME || page == Page.ACCOUNT && accountFromHome
         if (target != page) window.insetsController?.hide(WindowInsets.Type.ime())
@@ -350,8 +368,11 @@ class MainActivity : Activity() {
             val limit = if (wide && page == Page.HOME) 780 else 520
             if (resources.configuration.screenWidthDp > limit) width = dp(limit)
         })
-        scroller.alpha = .55f
-        scroller.animate().alpha(1f).setDuration(160).start()
+        if (keepY > 0) scroller.post { scroller.scrollTo(0, keepY) }
+        else {
+            scroller.alpha = .55f
+            scroller.animate().alpha(1f).setDuration(160).start()
+        }
     }
 
     private val wide get() = resources.configuration.screenWidthDp >= 560 &&
@@ -360,6 +381,7 @@ class MainActivity : Activity() {
     private fun home() = stack().apply {
         val current = step()
         rendered = current
+        renderedDock = dockState()
         val fast = fastest.selected
         put(stack(false).apply {
             put(label("Skyphone", 22, bold = true).apply { gravity = Gravity.START }, w = 0, weight = 1f)
@@ -376,7 +398,8 @@ class MainActivity : Activity() {
             put(heading, if (wide) 14 else 28)
             val detail = when {
                 current == Step.CONNECTING -> "连接完成后再说话"
-                status.active && OverlayService.instance?.overlayVisible == true -> "正在共享屏幕 · 可从悬浮窗停止"
+                status.active && OverlayService.instance?.overlayLocked == true -> "正在共享 · 悬浮钮与字幕均可穿透"
+                status.active && OverlayService.instance?.overlayVisible == true -> "正在共享 · 轻点浮钮展开控制"
                 status.active && !OverlayService.notificationsVisible(context) -> "通知已关闭，请回到这里停止共享"
                 status.active -> "正在共享屏幕 · 可从通知停止"
                 current == Step.MIC -> "仅在会话期间使用，可随时静音"
@@ -406,20 +429,39 @@ class MainActivity : Activity() {
             val hint = listOfNotNull(if (fast) FastestAccess.NOTICE else null,
                 if (status.active) "切换速度下次会话生效" else null).joinToString(" · ")
             put(label(hint, 15, muted).apply { minimumHeight = dp(28) }, 6)
+            if (sessionControls && OverlayService.instance?.overlayLocked == true) {
+                put(button("解锁悬浮钮") { OverlayService.instance?.setOverlayLocked(false) }, 8)
+            }
             if (sessionControls && current != Step.CONNECTING) {
                 // Keep Stop attached so a tap immediately after Mute cannot be lost during layout.
-                fun muteLabel(step: Step) = if (step == Step.MUTED) "恢复麦克风" else "静音"
+                fun muteLabel(step: Step) = when (step) {
+                    Step.VOICE_PAUSED -> "恢复语音"
+                    Step.MUTED -> "恢复麦克风"
+                    else -> "麦克风静音"
+                }
                 lateinit var muteButton: TextView
                 muteButton = button(muteLabel(current)) {
                     if (status.active) {
-                        OverlayService.instance?.toggleMute()
+                        if (rendered == Step.VOICE_PAUSED) OverlayService.instance?.resumeVoice()
+                        else OverlayService.instance?.setMicrophoneMuted(rendered != Step.MUTED)
                         val next = step()
                         heading.text = next.title
                         muteButton.text = muteLabel(next)
                         rendered = next
                     }
                 }
-                put(muteButton, 8)
+                val silent = OverlayService.instance?.speakerSilent == true
+                val soundButton = button(if (silent) "开启助手声音" else "关闭助手声音") {
+                    OverlayService.instance?.setSpeakerSilent(!silent)
+                }
+                if (vertical) {
+                    put(muteButton, 8)
+                    put(soundButton, 8)
+                } else put(stack(false).apply {
+                    put(muteButton, w = 0, weight = 1f)
+                    put(View(context), w = dp(8), h = 1)
+                    put(soundButton, w = 0, weight = 1f)
+                }, 8)
             }
             val checking = fastest.checking && !status.active
             val refreshing = signIn.refreshing && !status.active
@@ -563,7 +605,8 @@ class MainActivity : Activity() {
                     prompt(current)
                     open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }.setNegativeButton("稍后", null).show()
-            Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED -> OverlayService.instance?.stopSession("user_stop")
+            Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED, Step.VOICE_PAUSED ->
+                OverlayService.instance?.stopSession("user_stop")
             Step.READY, Step.CANCELLED, Step.RETRY -> {
                 if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked_notify", false) &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

@@ -22,6 +22,7 @@ enum class Step(val title: String, val action: String) {
     LIVE("可以说话了", "停止会话"),
     RUNNING("正在执行", "停止会话"),
     MUTED("麦克风已静音", "停止会话"),
+    VOICE_PAUSED("音频被占用，语音已暂停", "停止会话"),
     RETRY("会话中断", "重新连接"),
     CANCELLED("已取消共享", "重新共享屏幕"),
 }
@@ -67,8 +68,9 @@ fun formatAccountExpiry(
 }
 
 fun nextStep(status: SessionStatus, account: Account, microphone: Boolean, access: Boolean,
-             muted: Boolean, cancelled: Boolean): Step = when {
+             muted: Boolean, cancelled: Boolean, voicePaused: Boolean = false): Step = when {
     status == SessionStatus.CONNECTING -> Step.CONNECTING
+    status.active && voicePaused -> Step.VOICE_PAUSED
     status.active && muted -> Step.MUTED
     status == SessionStatus.EXECUTING -> Step.RUNNING
     status == SessionStatus.CONNECTED -> Step.LIVE

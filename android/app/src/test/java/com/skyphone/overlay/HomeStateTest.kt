@@ -50,4 +50,16 @@ class HomeStateTest {
             assertEquals(expected, nextStep(status, Account.EXPIRED, false, false, false, true))
         }
     }
+
+    @Test
+    fun focusPauseShowsResumeVoiceAndKeepsManualMuteAfterRecovery() {
+        for (status in listOf(SessionStatus.CONNECTED, SessionStatus.EXECUTING)) {
+            assertEquals(Step.VOICE_PAUSED, nextStep(status, Account.READY, true, true, false, false, voicePaused = true))
+            assertEquals(Step.VOICE_PAUSED, nextStep(status, Account.READY, true, true, true, false, voicePaused = true))
+            assertEquals(Step.MUTED, nextStep(status, Account.READY, true, true, true, false, voicePaused = false))
+        }
+        assertEquals(Step.CONNECTING,
+            nextStep(SessionStatus.CONNECTING, Account.READY, true, true, false, false, voicePaused = true))
+        assertEquals(Step.RETRY, nextStep(SessionStatus.ERROR, Account.READY, true, true, false, false, voicePaused = true))
+    }
 }

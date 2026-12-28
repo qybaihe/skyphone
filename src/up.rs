@@ -28,6 +28,7 @@ pub fn scrcpy_config_for_serial(
     bitrate: Option<u32>,
     display_id: Option<u32>,
     video_codec: VideoCodec,
+    video_encoder: Option<String>,
     phone_audio: bool,
     mic: MicSource,
 ) -> ScrcpyConfig {
@@ -38,8 +39,10 @@ pub fn scrcpy_config_for_serial(
         bitrate: bitrate.unwrap_or(tier.bitrate),
         display_id,
         video_codec,
+        video_encoder,
         phone_audio,
         phone_mic: mic == MicSource::Phone,
+        keep_active: false,
     }
 }
 
@@ -150,6 +153,17 @@ pub async fn resolve_up_device(adb: &Adb, requested: Option<&str>) -> Result<Str
     )
 }
 
+pub fn resolve_env_video_encoder(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    crate::cli::parse_video_encoder(raw).map(Some)
+}
+
+fn video_encoder_from_env() -> Result<Option<String>, String> {
+    resolve_env_video_encoder(std::env::var("SCRCPY_VIDEO_ENCODER").ok().as_deref())
+}
+
 pub fn up_to_run_args(args: &UpArgs, serial: &str) -> RunArgs {
     let voice = args.voice || (args.text.is_none() && !args.once);
     RunArgs {
@@ -164,6 +178,7 @@ pub fn up_to_run_args(args: &UpArgs, serial: &str) -> RunArgs {
         bitrate: None,
         display: None,
         video_codec: VideoCodec::H264,
+        video_encoder: video_encoder_from_env().ok().flatten(),
         no_codec_fallback: args.no_codec_fallback,
         reasoning: args.reasoning,
         speed: args.speed,
@@ -180,6 +195,8 @@ pub fn up_to_run_args(args: &UpArgs, serial: &str) -> RunArgs {
         no_clipboard_restore: false,
         uiautomator: args.uiautomator,
         phone_audio: args.phone_audio,
+        keep_active: args.keep_active,
+        leave_screen_on: args.leave_screen_on,
     }
 }
 
@@ -190,6 +207,7 @@ pub async fn run_up(
     sd_url: &str,
 ) -> Result<()> {
     validate_audio_sources(args.mic, args.phone_audio).map_err(anyhow::Error::msg)?;
+    video_encoder_from_env().map_err(anyhow::Error::msg)?;
     let non_interactive = args.daemon || !std::io::stdin().is_terminal();
     let codex_file = default_codex_auth_file();
     ensure_logged_in(
@@ -267,17 +285,19 @@ pub async fn run_foreground_sessions(
     };
     if args.dry_run {
         let results = join_all(serials.iter().map(|serial| {
-            let cfg = scrcpy_config_for_serial(
+            let mut cfg = scrcpy_config_for_serial(
                 serial,
                 args.max_long_edge,
                 args.fps,
                 args.bitrate,
                 args.display,
                 args.video_codec,
+                args.video_encoder.clone(),
                 args.phone_audio,
                 args.mic,
             );
-            dry_run_device(&adb, serial, cfg, args.dry_run_secs)
+            cfg.keep_active = args.keep_active;
+            dry_run_device(&adb, serial, cfg, args.dry_run_secs, !args.leave_screen_on)
         }))
         .await;
         for res in results {
@@ -299,16 +319,18 @@ pub async fn run_foreground_sessions(
         ReconnectPolicy::Always
     });
     let tasks = serials.iter().enumerate().map(|(idx, serial)| {
-        let scrcpy = scrcpy_config_for_serial(
+        let mut scrcpy = scrcpy_config_for_serial(
             serial,
             args.max_long_edge,
             args.fps,
             args.bitrate,
             args.display,
             args.video_codec,
+            args.video_encoder.clone(),
             args.phone_audio,
             args.mic,
         );
+        scrcpy.keep_active = args.keep_active;
         let text = if serials.len() > 1 {
             args.text.clone().map(|t| format!("[Device {serial}] {t}"))
         } else {
@@ -344,7 +366,7 @@ pub async fn run_foreground_sessions(
             voice_rx: None,
             shared_control: None,
             shared_geometry: None,
-            restore_display_sleep: true,
+            restore_display_sleep: !args.leave_screen_on,
             observer: None,
         })
     });
@@ -379,6 +401,8 @@ mod tests {
             no_codec_fallback: false,
             uiautomator: false,
             phone_audio: false,
+            keep_active: false,
+            leave_screen_on: false,
             mic: MicSource::Computer,
             reasoning: ReasoningEffort::Low,
             speed: crate::cli::SpeedTier::Default,
@@ -387,14 +411,20 @@ mod tests {
         let r = up_to_run_args(&base, "usb-device-1");
         assert!(r.voice);
         assert!(!r.once);
+        assert!(!r.keep_active);
+        assert!(!r.leave_screen_on);
 
         let mut text_task = base;
         text_task.text = Some("open settings".into());
         text_task.once = true;
+        text_task.keep_active = true;
+        text_task.leave_screen_on = true;
         text_task.max_duration = Some(60.0);
         let r = up_to_run_args(&text_task, "usb-device-1");
         assert!(!r.voice);
         assert!(r.once);
+        assert!(r.keep_active);
+        assert!(r.leave_screen_on);
         assert_eq!(r.max_duration, Some(60.0));
         assert_eq!(r.device, Some(vec!["usb-device-1".to_owned()]));
 
@@ -403,6 +433,17 @@ mod tests {
         fast.model = Some("sd-ultrafast".into());
         assert_eq!(fast.speed, crate::cli::SpeedTier::Ultrafast);
         assert_eq!(fast.model.as_deref(), Some("sd-ultrafast"));
+    }
+
+    #[test]
+    fn up_resolves_scrcpy_video_encoder_env() {
+        assert_eq!(resolve_env_video_encoder(None), Ok(None));
+        assert_eq!(resolve_env_video_encoder(Some("   ")), Ok(None));
+        assert_eq!(
+            resolve_env_video_encoder(Some(" OMX.google.h264.encoder ")),
+            Ok(Some("OMX.google.h264.encoder".to_owned()))
+        );
+        assert!(resolve_env_video_encoder(Some("bad;encoder")).is_err());
     }
 
     #[tokio::test]

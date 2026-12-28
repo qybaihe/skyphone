@@ -50,7 +50,7 @@ import kotlin.coroutines.resumeWithException
 sealed interface RtcEvent {
     data object FirstSample : RtcEvent
     data object AudioFailure : RtcEvent
-    data class Speaking(val active: Boolean) : RtcEvent
+    data class RemoteSpeech(val atMs: Long) : RtcEvent
     data object ChannelOpen : RtcEvent
     data class SessionCreated(val raw: JSONObject, val atMs: Long) : RtcEvent
     data class InputAccepted(val raw: JSONObject) : RtcEvent
@@ -76,6 +76,8 @@ data class RemoteCommandUpdate(
 
 class SkydiveRtcClient(
     private val context: Context,
+    private val mediaCoexist: Boolean = false,
+    private val duckOnSpeech: (speaking: Boolean) -> Boolean = { !mediaCoexist && it },
     private val onEvent: (RtcEvent) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -94,16 +96,26 @@ class SkydiveRtcClient(
     @Volatile private var firstSample = true
     private val meter = TurnMeter { line -> scope.launch { OverlayLog.i(line) } }
     @Volatile private var muted = false
+    private val speaker = SpeakerGate()
+
+    fun setSpeakerSilent(value: Boolean) {
+        speaker.silent = value
+        updateSpeakerMute()
+    }
 
     private var releaseMic: Job? = null
 
     // All track changes and disposal run on the service's main thread.
-    fun setMuted(value: Boolean, stopping: Boolean = false) {
+    fun setMuted(value: Boolean, stopping: Boolean = false, pausePlayback: Boolean = false) {
         releaseMic?.cancel()
         releaseMic = null
         muted = value
         meter.setMuted(value)
         audioDeviceModule?.setMicrophoneMute(value)
+        if (!stopping) {
+            speaker.playbackPaused = pausePlayback
+            updateSpeakerMute()
+        }
         if (value && !stopping) {
             // ADM already zeroes PCM. Abrupt RTP suspension can leave the receiver's
             // jitter buffer holding the last syllable until the next unmute.
@@ -116,8 +128,11 @@ class SkydiveRtcClient(
         }
     }
 
-    fun duck(value: Boolean) {
-        audioDeviceModule?.setSpeakerMute(value)
+    private fun updateSpeakerMute() {
+        // Read the current turn on the main thread, even for queued audio callbacks.
+        // Manual silence, focus pause and speech ducking share one gate, so none clears another.
+        speaker.ducked = duckOnSpeech(meter.isSpeaking())
+        audioDeviceModule?.setSpeakerMute(speaker.blocked)
     }
 
     fun firstAction() = meter.response(SystemClock.elapsedRealtime(), false)
@@ -250,6 +265,13 @@ class SkydiveRtcClient(
         val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
         val decoderFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
         val adm = JavaAudioDeviceModule.builder(context.applicationContext)
+            .apply {
+                if (mediaCoexist) {
+                    setAudioAttributes(android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                }
+            }
             .setUseHardwareAcousticEchoCanceler(true)
             .setUseHardwareNoiseSuppressor(true)
             .setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION)
@@ -273,9 +295,15 @@ class SkydiveRtcClient(
                     onEvent(RtcEvent.FirstSample)
                 }
                 val loud = !muted && TurnMeter.audible(ByteBuffer.wrap(samples.data), 700)
-                meter.input(SystemClock.elapsedRealtime(), loud)?.let { onEvent(RtcEvent.Speaking(it)) }
+                if (meter.input(SystemClock.elapsedRealtime(), loud) != null) {
+                    scope.launch(Dispatchers.Main.immediate) { updateSpeakerMute() }
+                }
             }
-            .createAudioDeviceModule().also { audioDeviceModule = it }
+            .createAudioDeviceModule().also {
+                audioDeviceModule = it
+                it.setMicrophoneMute(muted)
+                it.setSpeakerMute(speaker.blocked)
+            }
         return PeerConnectionFactory.builder()
             .setVideoEncoderFactory(encoderFactory)
             .setVideoDecoderFactory(decoderFactory)
@@ -347,9 +375,15 @@ class SkydiveRtcClient(
                     track.setEnabled(true)
                     track.setVolume(1.0)
                     var firstDecoded = true
+                    var lastNotice = -1L
                     track.addSink { pcm, bits, _, _, _, _ ->
                         if (bits == 16 && TurnMeter.audible(pcm, 160)) {
                             val decoded = SystemClock.elapsedRealtime()
+                            // Report activity, not audio. emit() rejects events from replaced peers.
+                            if (lastNotice < 0 || decoded - lastNotice >= 200L) {
+                                lastNotice = decoded
+                                emit(RtcEvent.RemoteSpeech(decoded))
+                            }
                             if (firstDecoded) {
                                 firstDecoded = false
                                 scope.launch { OverlayLog.i("voice remoteDecodedMs=${decoded - connectStartMs}") }
@@ -368,7 +402,10 @@ class SkydiveRtcClient(
         val vt = videoTrack ?: f.createVideoTrack("video0", vs).also { videoTrack = it }
         val aConstraints = MediaConstraints()
         val asrc = audioSource ?: f.createAudioSource(aConstraints).also { audioSource = it }
-        val at = audioTrack ?: f.createAudioTrack("audio0", asrc).also { audioTrack = it }
+        val at = audioTrack ?: f.createAudioTrack("audio0", asrc).also {
+            audioTrack = it
+            if (muted) it.setEnabled(false)
+        }
 
         val videoSender = pc.addTrack(vt, listOf("stream0"))
         pc.addTrack(at, listOf("stream0"))
@@ -629,7 +666,6 @@ class SkydiveRtcClient(
     fun disconnectPeerOnly() {
         generation++
         sessionId = null
-        duck(false)
         statsJob?.cancel()
         isChannelOpen = false
         runCatching { dataChannel?.unregisterObserver() }

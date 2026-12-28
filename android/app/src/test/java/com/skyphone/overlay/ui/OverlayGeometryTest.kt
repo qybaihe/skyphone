@@ -100,4 +100,34 @@ class OverlayGeometryTest {
         assertFalse(tracker.isApplied)
         assertTrue(tracker.shouldApply(draggedPastEdge.left, draggedPastEdge.top, draggedPastEdge.right, draggedPastEdge.bottom))
     }
+
+    @Test fun touchRegionMustBeNonEmptyAndInsideTheWindowBeforeActivation() {
+        assertTrue(OverlayGeometry.isBoundedRegion(1080, 2400, 144, 168, 1044, 368))
+        assertTrue(OverlayGeometry.isBoundedRegion(1080, 2400, 0, 0, 1080, 2400))
+        assertFalse(OverlayGeometry.isBoundedRegion(1080, 2400, 144, 168, 144, 368))
+        assertFalse(OverlayGeometry.isBoundedRegion(1080, 2400, 144, 368, 1044, 168))
+        assertFalse(OverlayGeometry.isBoundedRegion(1080, 2400, -1, 168, 1044, 368))
+        assertFalse(OverlayGeometry.isBoundedRegion(1080, 2400, 144, 168, 1081, 368))
+        assertFalse(OverlayGeometry.isBoundedRegion(1080, 2400, 144, 168, 1044, 2401))
+        assertFalse(OverlayGeometry.isBoundedRegion(0, 2400, 0, 0, 10, 10))
+    }
+
+    @Test fun failedActivationIsRetriedOnTheNextLayoutForTheSameBounds() {
+        val tracker = TouchRegionTracker()
+        var activations = 0
+        var allowActivation = false
+        fun apply(left: Int, top: Int, right: Int, bottom: Int) {
+            if (!tracker.shouldApply(left, top, right, bottom)) return
+            if (allowActivation) activations++ else tracker.reset()
+        }
+        apply(144, 168, 1044, 368)
+        assertFalse(tracker.isApplied)
+        assertEquals(0, activations)
+        allowActivation = true
+        apply(144, 168, 1044, 368)
+        assertTrue(tracker.isApplied)
+        assertEquals(1, activations)
+        apply(144, 168, 1044, 368)
+        assertEquals(1, activations)
+    }
 }

@@ -67,6 +67,13 @@ final class MarkStore {
         return false;
     }
 
+    boolean hasVisibleContent() {
+        for (Mark mark : marks.values()) {
+            if (!"label".equals(mark.kind) || !mark.text().isEmpty()) return true;
+        }
+        return false;
+    }
+
     boolean expire(long now) { return marks.values().removeIf(mark -> mark.expires <= now); }
     Collection<Mark> values() { return marks.values(); }
     boolean isEmpty() { return marks.isEmpty(); }

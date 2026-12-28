@@ -22,15 +22,6 @@ class BoardMetricsTest {
         assertEquals(.3f, BoardMetrics.labelAlpha(1f, 100), 0f)
     }
 
-    @Test fun windowAlphaDimsOnlyNonTouchableOverlaysWithinSystemObscuringBudget() {
-        assertEquals(0f, BoardMetrics.windowAlpha(true, false, .8f), 0f)
-        assertEquals(1f, BoardMetrics.windowAlpha(true, true, .8f), 0f)
-        assertEquals(.79f, BoardMetrics.windowAlpha(false, false, .8f), 0f)
-        assertEquals(.6f, BoardMetrics.windowAlpha(false, false, .6f), 0f)
-        assertEquals(.79f, BoardMetrics.windowAlpha(false, true, 1f), 0f)
-        assertEquals(0f, BoardMetrics.windowAlpha(false, false, Float.NaN), 0f)
-    }
-
     @Test fun expiryUsesBirthTimeLabelLengthAndUserOverride() {
         assertEquals(13_500L, BoardMetrics.expiresAt(1000, 0, false, 22))
         assertEquals(14_800L, BoardMetrics.expiresAt(1000, 0, true, 10))

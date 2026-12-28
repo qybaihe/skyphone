@@ -106,6 +106,19 @@ impl CodecPolicy {
     }
 }
 
+/// Switch the active scrcpy codec during automatic fallback or recovery.
+/// An explicit `video_encoder` is codec-specific (e.g. `OMX.google.h264.encoder`),
+/// so switching away from the requested codec clears it to let scrcpy pick a
+/// matching encoder, and returning to the requested codec restores it.
+fn switch_session_codec(cfg: &mut ScrcpyConfig, codec: VideoCodec, requested: &ScrcpyConfig) {
+    cfg.video_codec = codec;
+    cfg.video_encoder = if codec == requested.video_codec {
+        requested.video_encoder.clone()
+    } else {
+        None
+    };
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ActionLogEntry {
     pub command_id: String,
@@ -282,7 +295,7 @@ impl Clone for SessionOptions {
         Self {
             adb: self.adb.clone(),
             serial: self.serial.clone(),
-            scrcpy: self.scrcpy,
+            scrcpy: self.scrcpy.clone(),
             platform: self.platform.clone(),
             reasoning: self.reasoning.clone(),
             speed: self.speed,
@@ -664,6 +677,7 @@ pub async fn dry_run_device(
     serial: &str,
     scrcpy_cfg: ScrcpyConfig,
     duration_secs: f64,
+    restore_display_sleep: bool,
 ) -> Result<DryRunReport> {
     let info = adb.device_info(serial, scrcpy_cfg.max_long_edge).await?;
     let (est_w, est_h) = info
@@ -673,7 +687,7 @@ pub async fn dry_run_device(
         .unwrap_or((480, 1056));
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(est_w, est_h));
     let power_snap = adb.power_settings_snapshot(serial).await.ok();
-    let session = start_scrcpy(adb, serial, scrcpy_cfg).await?;
+    let session = start_scrcpy(adb, serial, scrcpy_cfg.clone()).await?;
     let ScrcpySession {
         mut guard,
         handshake,
@@ -687,10 +701,17 @@ pub async fn dry_run_device(
     }
     guard.power_snapshot = power_snap;
     let screen = preflight_wake_and_lock(adb, serial, &control, &mut guard).await;
+    guard.woke_display &= restore_display_sleep;
     let mut executor = ActionExecutor::new(control.clone(), Arc::clone(&geometry));
     let shared_video = SharedVideo::new();
     shared_video
-        .attach(video, Arc::clone(&geometry), scrcpy_cfg, true, &control)
+        .attach(
+            video,
+            Arc::clone(&geometry),
+            scrcpy_cfg.clone(),
+            true,
+            &control,
+        )
         .await;
     let sigterm = crate::signal::sigterm_future()
         .await
@@ -874,8 +895,10 @@ pub async fn run_nav_action(
         bitrate: tier.bitrate,
         display_id,
         video_codec: VideoCodec::H264,
+        video_encoder: None,
         phone_audio: false,
         phone_mic: false,
+        keep_active: false,
     };
     let info = adb.device_info(serial, cfg.max_long_edge).await?;
     let (est_w, est_h) = info
@@ -885,7 +908,7 @@ pub async fn run_nav_action(
         .unwrap_or((480, 1056));
     let geometry = GeometryTracker::new(GeometrySnapshot::passthrough(est_w, est_h));
     let power_snap = adb.power_settings_snapshot(serial).await.ok();
-    let session = start_scrcpy(adb, serial, cfg).await?;
+    let session = start_scrcpy(adb, serial, cfg.clone()).await?;
     let ScrcpySession {
         mut guard,
         handshake: _,
@@ -1029,7 +1052,7 @@ pub async fn run_local_preview(mut opts: SessionOptions) -> Result<SessionSummar
     let shared_video = SharedVideo::new();
     shared_video.set_observer(opts.observer.clone());
     let auto_display = opts.scrcpy.display_id.is_none();
-    let mut cfg = opts.scrcpy;
+    let mut cfg = opts.scrcpy.clone();
     cfg.phone_audio = false;
     cfg.phone_mic = false;
     let mut codec_policy = CodecPolicy::new(opts.scrcpy.video_codec, opts.codec_fallback);
@@ -1037,6 +1060,7 @@ pub async fn run_local_preview(mut opts: SessionOptions) -> Result<SessionSummar
         &opts.adb,
         &opts.serial,
         &mut cfg,
+        &opts.scrcpy,
         auto_display,
         &codec_policy,
         &geometry,
@@ -1280,12 +1304,13 @@ pub async fn run_session(opts: SessionOptions) -> Result<SessionSummary> {
     let shared_video = SharedVideo::new();
     shared_video.set_observer(opts.observer.clone());
     let auto_display = opts.scrcpy.display_id.is_none();
-    let mut cfg = opts.scrcpy;
+    let mut cfg = opts.scrcpy.clone();
     let mut codec_policy = CodecPolicy::new(opts.scrcpy.video_codec, opts.codec_fallback);
     let (mut stream, initial_screen) = open_stream_attached(
         &opts.adb,
         &opts.serial,
         &mut cfg,
+        &opts.scrcpy,
         auto_display,
         &codec_policy,
         &geometry,
@@ -1330,6 +1355,7 @@ async fn open_stream_attached(
     adb: &Adb,
     serial: &str,
     cfg: &mut ScrcpyConfig,
+    requested_scrcpy: &ScrcpyConfig,
     auto_display: bool,
     codec_policy: &CodecPolicy,
     geometry: &Arc<GeometryTracker>,
@@ -1346,13 +1372,13 @@ async fn open_stream_attached(
         }
     }
     let allow_h265 = codec_policy.allow_startup_h265_fallback();
-    let mut session = match start_scrcpy(adb, serial, *cfg).await {
+    let mut session = match start_scrcpy(adb, serial, cfg.clone()).await {
         Ok(s) => s,
         Err(e) if cfg.video_codec == VideoCodec::H264 && allow_h265 => {
             tracing::warn!("H.264 scrcpy startup failed ({e}); probing H.265 fallback");
             eprintln!("Warning: H.264 encoder failed ({e}); trying H.265 fallback...");
-            cfg.video_codec = VideoCodec::H265;
-            start_scrcpy(adb, serial, *cfg).await.map_err(|e2| {
+            switch_session_codec(cfg, VideoCodec::H265, requested_scrcpy);
+            start_scrcpy(adb, serial, cfg.clone()).await.map_err(|e2| {
                 anyhow::anyhow!("H.264 failed ({e}); H.265 fallback also failed: {e2}")
             })?
         }
@@ -1372,8 +1398,8 @@ async fn open_stream_attached(
         session.guard.cleanup().await;
         if cfg.video_codec == VideoCodec::H264 && allow_h265 {
             tracing::warn!("scrcpy did not negotiate H.264; probing H.265 fallback");
-            cfg.video_codec = VideoCodec::H265;
-            session = start_scrcpy(adb, serial, *cfg).await?;
+            switch_session_codec(cfg, VideoCodec::H265, requested_scrcpy);
+            session = start_scrcpy(adb, serial, cfg.clone()).await?;
         } else {
             anyhow::bail!(
                 "scrcpy negotiated unexpected codec {:?}",
@@ -1394,7 +1420,13 @@ async fn open_stream_attached(
     // Disarm both explicit cleanup and Drop before the next cancellation point.
     guard.woke_display &= restore_display_sleep;
     shared
-        .attach(video, Arc::clone(geometry), *cfg, secure_hint, &control)
+        .attach(
+            video,
+            Arc::clone(geometry),
+            cfg.clone(),
+            secure_hint,
+            &control,
+        )
         .await;
     Ok((
         DeviceStream {
@@ -1424,6 +1456,7 @@ async fn reopen_scrcpy_preserving_session(
         &opts.adb,
         &opts.serial,
         cfg,
+        &opts.scrcpy,
         auto_display,
         codec_policy,
         geometry,
@@ -1845,7 +1878,7 @@ async fn run_session_supervisor(
             tracing::warn!(
                 "remote SDP answer did not negotiate H.265; forcing H.264 for Skydive session rebuild"
             );
-            cfg.video_codec = offer_codec;
+            switch_session_codec(cfg, offer_codec, &opts.scrcpy);
             if let Ok(sc) = reopen_scrcpy_preserving_session(
                 opts,
                 stream,
@@ -2032,7 +2065,7 @@ async fn run_session_supervisor(
                 eprintln!(
                     "Warning: remote endpoint did not negotiate H.265; retrying session with H.264..."
                 );
-                cfg.video_codec = VideoCodec::H264;
+                switch_session_codec(cfg, VideoCodec::H264, &opts.scrcpy);
                 match reopen_scrcpy_preserving_session(
                     opts,
                     stream,
@@ -2785,7 +2818,7 @@ async fn run_session_supervisor(
                                     NO_FRAME_GRACE.as_secs()
                                 );
                                 eprintln!("Warning: H.264 produced no frames; switching to H.265 fallback...");
-                                cfg.video_codec = VideoCodec::H265;
+                                switch_session_codec(cfg, VideoCodec::H265, &opts.scrcpy);
                                 match reopen_scrcpy_preserving_session(opts, stream, cfg, auto_display, &executor, geometry, shared_video, codec_policy).await {
                                     Ok(sc) => {
                                         screen = sc;
@@ -2794,7 +2827,7 @@ async fn run_session_supervisor(
                                     }
                                     Err(e) => {
                                         tracing::warn!("H.265 scrcpy restart failed ({e}); reverting to H.264");
-                                        cfg.video_codec = VideoCodec::H264;
+                                        switch_session_codec(cfg, VideoCodec::H264, &opts.scrcpy);
                                         if let Ok(sc) = reopen_scrcpy_preserving_session(opts, stream, cfg, auto_display, &executor, geometry, shared_video, codec_policy).await {
                                             screen = sc;
                                             reattach_phone_audio(&mut phone_audio_task, &phone_audio_active, stream);
@@ -3795,6 +3828,44 @@ mod tests {
         );
         assert!(!policy.allow_startup_h265_fallback());
         assert!(!policy.should_retry_as_h264(VideoCodec::H265, h265_answer));
+    }
+
+    #[test]
+    fn codec_switch_clears_explicit_video_encoder_on_fallback_and_restores_on_revert() {
+        let requested = ScrcpyConfig {
+            video_codec: VideoCodec::H264,
+            video_encoder: Some("OMX.google.h264.encoder".to_owned()),
+            ..Default::default()
+        };
+        let mut cfg = requested.clone();
+        assert!(crate::scrcpy::build_server_command(1, &cfg)
+            .contains("video_encoder=OMX.google.h264.encoder"));
+
+        // H.264 -> H.265 fallback must drop the H.264 encoder so scrcpy auto-selects one.
+        switch_session_codec(&mut cfg, VideoCodec::H265, &requested);
+        assert_eq!(cfg.video_codec, VideoCodec::H265);
+        assert_eq!(cfg.video_encoder, None);
+        assert!(!crate::scrcpy::build_server_command(1, &cfg).contains("video_encoder="));
+
+        // Reverting H.265 -> H.264 restores the user's requested H.264 encoder.
+        switch_session_codec(&mut cfg, VideoCodec::H264, &requested);
+        assert_eq!(cfg.video_codec, VideoCodec::H264);
+        assert_eq!(
+            cfg.video_encoder.as_deref(),
+            Some("OMX.google.h264.encoder")
+        );
+
+        // Explicit H.265 request forced back to H.264 by SDP also drops the H.265 encoder.
+        let requested_h265 = ScrcpyConfig {
+            video_codec: VideoCodec::H265,
+            video_encoder: Some("c2.android.hevc.encoder".to_owned()),
+            ..Default::default()
+        };
+        let mut cfg_h265 = requested_h265.clone();
+        switch_session_codec(&mut cfg_h265, VideoCodec::H264, &requested_h265);
+        assert_eq!(cfg_h265.video_codec, VideoCodec::H264);
+        assert_eq!(cfg_h265.video_encoder, None);
+        assert!(!crate::scrcpy::build_server_command(1, &cfg_h265).contains("video_encoder="));
     }
 
     #[tokio::test]
