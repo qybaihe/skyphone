@@ -1,14 +1,17 @@
 package com.skyphone.overlay.marks
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import android.os.Build
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import com.skyphone.overlay.OverlayLog
 import com.skyphone.overlay.capture.Geometry
 import com.skyphone.overlay.ui.SessionOverlay
 import org.json.JSONObject
@@ -38,36 +41,67 @@ internal class MarkWindow private constructor(private val app: Context, stop: ((
     private val stream = MarkStream()
     private lateinit var params: LayoutParams
     private var controlsActivated = false
-    private val maxObscuringOpacity
-        get() = ctx.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
+    // Guards stay dormant at minSdk 33 but keep the overlay safe if minSdk drops to Android 11/12.
+    @SuppressLint("ObsoleteSdkInt")
+    private val touchRegionSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    private val maxObscuringOpacity: Float
+        @SuppressLint("ObsoleteSdkInt")
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ctx.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
+        } else {
+            // Android 11 has no touch-occlusion opacity rule.
+            1f
+        }
 
     init {
         if (controls != null) {
             controls.addView(board, 0)
             board.captions = Consumer(controls::setCaption)
             redraw()
+        } else {
+            board.contentPresence = Consumer(::onMarksPresenceChanged)
         }
         params = LayoutParams(-1, -1, LayoutParams.TYPE_APPLICATION_OVERLAY,
-            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or
-            LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            OverlayWindowPolicy.windowFlags(false),
             PixelFormat.TRANSLUCENT).apply {
             setFitInsetsTypes(0)
             layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             gravity = Gravity.TOP or Gravity.START
-            // Controls start hidden and untouchable until SessionOverlay sets the panel region.
-            alpha = BoardMetrics.windowAlpha(controls != null, false, maxObscuringOpacity)
+            // Controls start hidden and untouchable until SessionOverlay sets the panel region;
+            // an empty annotation-only board stays fully transparent so it uses no opacity budget.
+            alpha = OverlayWindowPolicy.windowAlpha(controls != null, false, false, maxObscuringOpacity)
             title = if (controls == null) "Skyphone Marks" else "Skyphone"
         }
         wm.addView(root, params)
     }
 
-    private fun activateControls() {
-        if (controls == null || controlsActivated || !root.isAttachedToWindow) return
-        val alpha = BoardMetrics.windowAlpha(true, true, maxObscuringOpacity)
-        if (alpha <= 0f) return // Never enable an invisible touch target.
-        params.flags = params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        params.alpha = alpha
-        runCatching { wm.updateViewLayout(root, params) }.onSuccess { controlsActivated = true }
+    private fun activateControls(): Boolean {
+        if (controlsActivated) return true
+        if (controls == null || !root.isAttachedToWindow) return false
+        val alpha = OverlayWindowPolicy.windowAlpha(true, true, true, maxObscuringOpacity)
+        if (!OverlayWindowPolicy.canActivateControls(true, touchRegionSupported, true, alpha)) {
+            // Never enable an invisible touch target or a full-screen window without a touch region.
+            OverlayLog.w("Session controls stay pass-through (touchRegion=$touchRegionSupported alpha=$alpha)")
+            return false
+        }
+        return applyLayout(touchable = true, alpha = alpha).also { controlsActivated = it }
+    }
+
+    private fun onMarksPresenceChanged(present: Boolean) {
+        if (controls != null || current !== this || !root.isAttachedToWindow) return
+        val alpha = OverlayWindowPolicy.windowAlpha(false, false, present, maxObscuringOpacity)
+        if (params.alpha != alpha) applyLayout(touchable = false, alpha = alpha)
+    }
+
+    private fun applyLayout(touchable: Boolean, alpha: Float): Boolean {
+        val updated = LayoutParams().apply {
+            copyFrom(params)
+            flags = OverlayWindowPolicy.windowFlags(touchable)
+            this.alpha = alpha
+        }
+        return runCatching { wm.updateViewLayout(root, updated) }
+            .onSuccess { params = updated }
+            .isSuccess
     }
     val attached get() = root.isAttachedToWindow
     fun redraw() {

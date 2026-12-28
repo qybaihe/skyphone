@@ -78,4 +78,19 @@ class MarkStoreTest {
         val clear = stream.ready("x", JSONObject("""{"type":"computer.clear"}"""))!!
         assertFalse(MarkStore.isStreamingDelta(clear))
     }
+
+    @Test fun visibleContentTracksShapesNonBlankLabelsAndClears() {
+        assertFalse(store.hasVisibleContent())
+        deliver(stream.ready("blank", JSONObject("""{"type":"computer.label","text":"   "}""")))
+        assertFalse(store.isEmpty())
+        assertFalse(store.hasVisibleContent())
+        deliver(stream.ready("label", JSONObject("""{"type":"computer.label","text":"提示"}""")), 100)
+        assertTrue(store.hasVisibleContent())
+        deliver(stream.ready("x", JSONObject("""{"type":"computer.annotations.clear","drawing_id":"label"}""")))
+        assertFalse(store.hasVisibleContent())
+        deliver(stream.ready("shape", JSONObject("""{"type":"computer.box","from":[0,0],"to":[10,10]}""")))
+        assertTrue(store.hasVisibleContent())
+        deliver(stream.ready("y", JSONObject("""{"type":"computer.clear"}""")))
+        assertFalse(store.hasVisibleContent())
+    }
 }

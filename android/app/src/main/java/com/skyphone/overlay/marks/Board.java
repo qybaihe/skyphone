@@ -22,6 +22,8 @@ final class Board extends View {
     private final KeyguardManager guard;
     Consumer<String> captions;
     Runnable onCleared;
+    Consumer<Boolean> contentPresence;
+    private boolean hadContent;
     private final float dp;
     private final android.content.SharedPreferences prefs;
     private final Runnable refresh=this::refreshMarks;
@@ -58,6 +60,11 @@ final class Board extends View {
         coalescer.submit(!streaming);
     }
     private void publishContent() {
+        boolean hasContent = marks.hasVisibleContent();
+        if (hasContent != hadContent) {
+            hadContent = hasContent;
+            if (contentPresence != null) contentPresence.accept(hasContent);
+        }
         if (captions != null) captions.accept(marks.caption());
         scheduleExpiry();
         if (captions == null || drewShapes || marks.hasShapes()) invalidate();

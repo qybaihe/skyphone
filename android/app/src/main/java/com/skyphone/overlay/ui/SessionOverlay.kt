@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Region
+import android.os.Build
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.view.Gravity
@@ -25,7 +26,7 @@ import kotlin.math.roundToInt
 internal class SessionOverlay(
     context: Context,
     stop: () -> Unit,
-    private val onTouchRegionReady: () -> Unit = {},
+    private val onTouchRegionReady: () -> Boolean = { true },
 ) : FrameLayout(context) {
     companion object {
         const val ENABLED = "session_controls"
@@ -212,6 +213,7 @@ internal class SessionOverlay(
         return SafeInsets(bars.left, bars.top, bars.right, bars.bottom)
     }
 
+    @SuppressLint("ObsoleteSdkInt") // Dormant at minSdk 33; guards Android 11/12 if minSdk is lowered.
     private fun position(x: Int, y: Int) {
         if (width <= 0 || height <= 0 || panel.width <= 0 || panel.height <= 0) return
         val placement = OverlayGeometry.place(
@@ -228,12 +230,17 @@ internal class SessionOverlay(
         topOffset = placement.topOffset
         panel.x = placement.left.toFloat()
         panel.y = placement.top.toFloat()
+        // AttachedSurfaceControl.setTouchableRegion requires API 33; without it a full-screen
+        // window must stay FLAG_NOT_TOUCHABLE so it never swallows touches.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val surface = rootSurfaceControl ?: return
+        if (!OverlayGeometry.isBoundedRegion(
+                width, height, placement.left, placement.top, placement.right, placement.bottom)) return
         // Only the panel handles input. The rest of the window is a pass-through drawing surface.
         if (touchTracker.shouldApply(placement.left, placement.top, placement.right, placement.bottom)) {
             touchRegion.set(placement.left, placement.top, placement.right, placement.bottom)
             surface.setTouchableRegion(touchRegion)
-            onTouchRegionReady()
+            if (!onTouchRegionReady()) touchTracker.reset()
         }
     }
 

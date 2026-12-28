@@ -57,6 +57,13 @@ internal object OverlayGeometry {
             bottom = panelTop + boundedH,
         )
     }
+
+    /** A touch region must be non-empty and lie inside the window before a window turns touchable. */
+    fun isBoundedRegion(windowWidth: Int, windowHeight: Int, left: Int, top: Int, right: Int, bottom: Int): Boolean {
+        if (windowWidth <= 0 || windowHeight <= 0) return false
+        if (right <= left || bottom <= top) return false
+        return left >= 0 && top >= 0 && right <= windowWidth && bottom <= windowHeight
+    }
 }
 
 internal class TouchRegionTracker {

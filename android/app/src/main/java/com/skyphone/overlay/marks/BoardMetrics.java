@@ -11,15 +11,6 @@ final class BoardMetrics {
         return fade * (100 - Math.max(0, Math.min(MAX_TRANSPARENCY, transparency))) / 100f;
     }
 
-    /** InputDispatcher checks occlusion against the entire window frame, even when only
-     * the panel accepts touches. Keep the window transparent until its region is ready. */
-    static float windowAlpha(boolean interactive, boolean touchRegionReady, float maxObscuringOpacity) {
-        if (interactive && !touchRegionReady) return 0f;
-        if (!Float.isFinite(maxObscuringOpacity) || maxObscuringOpacity <= 0f) return 0f;
-        // Leave 1% headroom for half-precision rounding before InputDispatcher checks opacity.
-        return Math.min(0.79f, maxObscuringOpacity * 0.99f);
-    }
-
     static float scale(float pixels, float wire) {
         return pixels / wire;
     }
