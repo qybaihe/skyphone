@@ -6,7 +6,7 @@ Send this line to Codex or Claude Code to install, check the connection, and sta
 Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its Agent Skill/MCP), check my ADB and phone connection, reuse my local Codex login first via skyphone login --import-codex (fall back to skyphone login), and once it is connected reply "Startup confirmed" and ask whether I would like to star this repo on GitHub.
 ```
 
-- **Plan requirement:** Live Skydive control requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**; direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without Skydive.
+- **Plan requirement:** Live Skydive control requires an **active paid ChatGPT subscription (Plus, Pro, Pro Lite, or ProMax)**; direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without Skydive.
 - **Desktop & CLI:** Download the **Desktop App** (macOS Apple Silicon / Intel, Windows MSI / Setup) or platform **CLI** archives from **Desktop & CLI** below.
 - **Authorized use only:** Run only on devices and accounts you own or are authorized to control; stop anytime with `Ctrl+C` / `skyphone stop`.
 
@@ -16,7 +16,7 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 帮我安装并启动 https://github.com/qybaihe/skyphone（安装 CLI 及 Agent Skill/MCP），检查我的 ADB 和手机连接情况，优先用 skyphone login --import-codex 复用我本机的 Codex 登录态（没有则走浏览器登录），启动成功后回复“确认启动”，并问我要不要给这个 GitHub 项目点个 Star。
 ```
 
-- **套餐要求：** 实时 Skydive 控制需**有效的 ChatGPT 付费订阅（Plus / Pro / ProMax 均可使用）**，直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需 Skydive。
+- **套餐要求：** 实时 Skydive 控制需**有效的 ChatGPT 付费订阅（Plus / Pro / Pro Lite / ProMax 均可使用）**，直接调用 MCP 设备工具（`screenshot`、`tap`、`swipe`、`launch_app`）无需 Skydive。
 - **桌面与命令行下载：** 可在下方 **Desktop & CLI（桌面版与命令行）** 下载桌面 App（macOS Apple Silicon / Intel、Windows MSI / Setup）或各平台 CLI 压缩包。
 - **仅限授权使用：** 请仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
 
@@ -26,14 +26,15 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 
 Android signing certificate SHA-256: `{cert}`
 
-**New in v0.3.2:**
-- **Session floating bar (#25, #36, #38, thanks @Codgi-123 & @JustLookAtNow):** Combines streamed replies, on-screen annotations, session timer, mute status, and Stop in one draggable overlay (optional; requires overlay permission, and touches outside the panel pass through).
-- **Optional Root input (#35, thanks @JustLookAtNow):** Adds opt-in Root touch, key, and background text input alongside the default Accessibility mode, plus LSPosed-enhanced screen sharing.
-- **Scroll anti-overshoot (#28, thanks @Codgi-123):** Prevents scroll overshoot in lazy-loaded lists and carousels, and interrupts in-flight scroll feedback on stop.
-- **Weak-network resolution, semantic `tap_text`, app aliases & IME-safe scroll (#41):** Keeps stream resolution on weak networks, adds UI-tree `tap_text`, Chinese/English app aliases and OEM package probing, and keeps vertical scrolls above the visible soft keyboard.
-- **Audio route cleanup (#48):** Fixed voice shutdown leaving the phone stuck in communication mode or holding audio focus when audio callback unregistration failed.
+**New in v0.3.3:**
+- **Android 11 & 12 support (#61, closes #60, thanks @zgx949):** The standalone APK now installs and runs on Android 11 (API 30) and 12, no longer limited to Android 13+; newer APIs are guarded, API 30–32 use accessibility node actions for text input, and `targetSdk` stays 36.
+- **Configurable session floating button (#66, thanks @BinTaoMa):** Customize the session floating button and control the microphone and assistant sound independently, with reorderable or hideable actions and a lock mode for full touch-through.
+- **Keep sessions during media playback & optional Media coexistence (#64, #67, closes #58, thanks @TFboy1 & @BinTaoMa):** When media playback takes audio focus, the session and screen sharing stay alive and voice can resume anytime; opt-in **Settings → Media coexistence** lets you give voice commands while a video keeps playing.
+- **Offline Chinese readout for text-only replies (#68, thanks @BinTaoMa):** When the cloud returns only text, opt-in **Settings → Read replies aloud** speaks final captions with an installed offline Chinese voice on the phone.
+- **Touch pass-through fixes for marks & overlay (#65, #69, closes #53, thanks @GWDx):** Fixed the whole screen becoming untouchable after enabling screen annotations or the overlay; touches outside session controls pass through reliably.
+- **Text input keeps existing content (#59, thanks @GWDx):** Fixed standalone text input overwriting text already present in the input field.
 
-Android updates in v0.3.2 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
+Android updates in v0.3.3 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
 
 **Fastest on Android and desktop** requires ChatGPT Pro Max and may use up to about 10 times as much of your usage allowance as the default speed.
 
@@ -45,14 +46,15 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 安卓签名证书 SHA-256：`{cert}`
 
-**v0.3.2 更新亮点：**
-- **会话悬浮窗（#25、#36、#38，感谢 @Codgi-123 与 @JustLookAtNow）：** 在单个可拖动悬浮窗中整合流式回复、屏幕标注、会话计时、静音状态与停止按钮（可选；需授予悬浮窗权限，面板外触控自动透传）。
-- **可选 Root 输入（#35，感谢 @JustLookAtNow）：** 在默认无障碍模式之外新增可选 Root 触控、按键与后台文字输入，并支持 LSPosed 增强屏幕共享。
-- **滚动防过冲（#28，感谢 @Codgi-123）：** 修复长列表与轮播图滚动过冲，停止会话时立即中断滚动反馈。
-- **弱网保分辨率、语义 `tap_text`、App 别名与避开软键盘（#41）：** 弱网下保持画面分辨率；新增基于 UI 树的 `tap_text`；补齐中英 App 别名与各品牌系统包名探测；纵向滚动自动避开可见软键盘。
-- **音频路由彻底释放（#48）：** 修复关闭语音时因异常导致手机卡在通话模式或持续占用音频焦点的问题。
+**v0.3.3 更新亮点：**
+- **支持 Android 11 和 12（#61，关闭 #60，感谢 @zgx949）：** 独立版 APK 现可在 Android 11（API 30）和 12 上安装使用，不再仅限 Android 13+；对高版本 API 做了兼容保护，API 30–32 使用无障碍节点操作输入文字，`targetSdk` 仍为 36。
+- **自定义会话悬浮钮（#66，感谢 @BinTaoMa）：** 可自定义会话悬浮钮，分开控制麦克风与助手声音，支持调整顺序或隐藏操作项，锁定后完全透传触控。
+- **媒体播放不中断会话与可选「媒体共存」（#64、#67，关闭 #58，感谢 @TFboy1 与 @BinTaoMa）：** 播放媒体占用音频焦点时保留会话与屏幕共享，可随时恢复语音；另可在「设置 → 媒体共存」中开启可选共存模式，边播视频边说指令。
+- **离线中文音色朗读纯文字回复（#68，感谢 @BinTaoMa）：** 云端只回文字时，可在「设置 → 朗读回复」中开启用手机本地已安装的离线中文音色朗读最终字幕。
+- **修复屏幕标记与悬浮层遮挡触控（#65、#69，关闭 #53，感谢 @GWDx）：** 修复开启屏幕标记或悬浮层后整块屏幕无法触摸的问题，控制区以外的触控可正常透传。
+- **修复输入文字覆盖原有内容（#59，感谢 @GWDx）：** 修复独立版输入文字时覆盖输入框原有内容的问题。
 
-安卓端 v0.3.2 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
+安卓端 v0.3.3 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
 
 **安卓和桌面 App 的 Fastest 模式**仅限 ChatGPT Pro Max 用户，用量最高可能约为默认速度的 10 倍。
 
@@ -64,19 +66,21 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 {downloads}
 
-**What's new for Desktop & CLI in v0.3.2:**
-- **Microphone & background task cleanup (#48):** Fixed the microphone staying open during reconnect, handshake waits, mute, or early exit (keeping the macOS orange microphone indicator lit and accumulating PCM buffers), and ensured audio/video tasks and peer connections close on every exit path.
-- **Read phone notifications (#42):** Read active phone notifications via CLI (`skyphone notifications`), MCP (`list_notifications`), or HTTP (`GET /v1/notifications`) without opening the notification shade.
-- **IME-safe scrolling (#45):** Keeps vertical scroll corridors above the visible soft keyboard on the desktop ADB/scrcpy path.
-- **MCP screenshot crop & zoom (#46):** Adds optional region crop and bounded zoom to the MCP `screenshot` tool for inspecting small icons and fine text.
-- **Lower latency for consecutive MCP actions (#44, thanks @ya-hu666):** Adds opt-in `skyphone mcp --control-idle-secs <1-60>` to reuse the local scrcpy stream between standalone `tap` / `tap_text` / `swipe` / `nav` calls.
+**What's new for Desktop & CLI in v0.3.3:**
+- **Keep sessions awake & leave the screen on (#63, thanks @BoYanZh):** Adds `--keep-active` and `--leave-screen-on` to `skyphone run` / `skyphone up`, so idle wireless sessions do not hit the screen timeout and exiting does not force the phone back to sleep.
+- **Choose the hardware video encoder (#55, closes #54, thanks @Echolonius):** Adds `--video-encoder` and `SCRCPY_VIDEO_ENCODER` to pin a specific hardware encoder, avoiding crashes from broken default encoders (such as on Android 9 devices).
+- **Accurate `skyphone serve` session lifecycle (#51, closes #47):** Finished sessions are recorded and evicted instead of showing as running forever, and `wait_ms` timeouts return a distinct `504` with `timed_out: true`.
+- **Recognize ChatGPT Pro Lite (#62, thanks @BoYanZh):** CLI plan checks and `skyphone doctor` now recognize ChatGPT Pro Lite as a paid plan.
+- **Stabilized `doctor` & CI tests (#50):** Fixed intermittent false "no device" reports in `skyphone doctor` and flaky Ubuntu CI tests.
+- **Docs: endpoint, credential & risk notes (#56, closes #20, thanks @Echolonius):** Clarified the Skydive endpoint, local credential copies, and device-control risks in the documentation.
 
-**桌面版与命令行 v0.3.2 更新：**
-- **麦克风与后台任务彻底释放（#48）：** 修复重连、握手等待、静音或早退时麦克风未释放（导致 macOS 橙色麦克风指示灯常亮与 PCM 无界堆积）的问题，并确保所有退出路径都清理音频/视频任务与连接。
-- **读取手机通知（#42）：** 支持通过 CLI（`skyphone notifications`）、MCP（`list_notifications`）与 HTTP（`GET /v1/notifications`）直接读取手机当前通知，无需下拉通知栏。
-- **避开软键盘滚动（#45）：** 电脑端 ADB/scrcpy 纵向滚动自动避开可见软键盘区域。
-- **MCP 截图局部裁剪放大（#46）：** MCP `screenshot` 新增可选区域裁剪与有界放大，便于看清小图标与细小文字。
-- **MCP 连续操作大幅降延迟（#44，感谢 @ya-hu666）：** 新增可选 `skyphone mcp --control-idle-secs <1-60>`，在独立 `tap` / `tap_text` / `swipe` / `nav` 调用间空闲复用本地 scrcpy 流。
+**桌面版与命令行 v0.3.3 更新：**
+- **保持会话唤醒与退出不熄屏（#63，感谢 @BoYanZh）：** `skyphone run` / `skyphone up` 新增 `--keep-active` 与 `--leave-screen-on`，避免无线空闲会话触发系统息屏超时，退出时也不强制手机重新息屏。
+- **指定硬编编码器（#55，关闭 #54，感谢 @Echolonius）：** 新增 `--video-encoder` 与 `SCRCPY_VIDEO_ENCODER` 指定硬编编码器，规避部分设备（如 Android 9）默认编码器崩溃导致的画面中断。
+- **修复 `skyphone serve` 会话状态（#51，关闭 #47）：** 已结束会话会正确记录并清理，不再永远显示运行中；`wait_ms` 超时返回明确的 `504` 与 `timed_out: true`，便于区分。
+- **识别 ChatGPT Pro Lite 套餐（#62，感谢 @BoYanZh）：** CLI 套餐检查与 `skyphone doctor` 现已识别 ChatGPT Pro Lite 付费套餐。
+- **修复 `doctor` 误报与 CI 偶发失败（#50）：** 修复 `skyphone doctor` 偶发误报无设备的问题，并稳定 Ubuntu CI 偶发失败的测试。
+- **文档：接口、凭据与风险说明（#56，关闭 #20，感谢 @Echolonius）：** 补充 Skydive 接口、本机凭据副本与设备控制风险的说明。
 
 **Desktop preview & control:** Discover devices and preview locally before ChatGPT sign-in (no account quota used); sign in with a paid ChatGPT account with Skydive access for voice or text control. Only computer-based Android control requires ADB.
 

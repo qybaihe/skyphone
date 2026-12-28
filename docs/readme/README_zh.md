@@ -8,7 +8,7 @@
 
 **电脑端一句话即可自动配置 —— 用 ChatGPT Skydive 语音操控安卓手机**
 
-**[🤖 电脑端一句话配置](#one-sentence-setup)** · **[下载安卓版 (APK)](#android)** · v0.3.2
+**[🤖 电脑端一句话配置](#one-sentence-setup)** · **[下载安卓版 (APK)](#android)** · v0.3.3
 
 安卓 11 及以上可独立运行，无需电脑、USB 或 ADB。
 
@@ -39,9 +39,9 @@
 
 ## 只用手机
 
-**Android 11+** · [构建说明](../../android/README.md)
+**Android 11+** · [skyphone-v0.3.3-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-android.apk)
 
-Android 11 和 12 请使用当前源码构建。已发布的 [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) 需要 API 33 及以上。**v0.3.1 起支持直接调起手机浏览器登录 ChatGPT，无需电脑**；已有有效会话的设备可继续正常使用。请开启无障碍服务、授权麦克风，并在每次会话时同意屏幕共享。默认使用语音，无需悬浮窗权限。
+在 Android 11 及以上版本中，已签名的 APK 可独立运行，无需电脑、USB 或 ADB。 **v0.3.1 起支持直接调起手机浏览器登录 ChatGPT，无需电脑**；已有有效会话的设备可继续正常使用。请开启无障碍服务、授权麦克风，并在每次会话时同意屏幕共享。默认使用语音，无需悬浮窗权限。
 
 > 试着说「打开设置，看看还剩多少电」。
 
@@ -158,16 +158,16 @@ Android 11 和 12 请使用当前源码构建。已发布的 [skyphone-v0.3.2-an
 
 <a id="downloads"></a>
 
-## 下载 · v0.3.2
+## 下载 · v0.3.3
 
-- **Mac · Apple Silicon** [`skyphone_0.3.2_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.dmg) · [`skyphone_0.3.2_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_aarch64.app.tar.gz)
-- **Mac · Intel** [`skyphone_0.3.2_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.dmg) · [`skyphone_0.3.2_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64.app.tar.gz)
-- **Windows · x64** [`skyphone_0.3.2_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64-setup.exe) · [`skyphone_0.3.2_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone_0.3.2_x64_en-US.msi)
-- **CLI · Mac** [`skyphone-v0.3.2-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.2-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-apple-darwin.tar.gz)
-- **CLI · Windows** [`skyphone-v0.3.2-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-pc-windows-msvc.zip)
-- **CLI · Linux** [`skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-x86_64-unknown-linux-gnu.tar.gz)
+- **Mac · Apple Silicon** [`skyphone_0.3.3_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone_0.3.3_aarch64.dmg) · [`skyphone_0.3.3_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone_0.3.3_aarch64.app.tar.gz)
+- **Mac · Intel** [`skyphone_0.3.3_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone_0.3.3_x64.dmg) · [`skyphone_0.3.3_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone_0.3.3_x64.app.tar.gz)
+- **Windows · x64** [`skyphone_0.3.3_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone_0.3.3_x64-setup.exe) · [`skyphone_0.3.3_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone_0.3.3_x64_en-US.msi)
+- **CLI · Mac** [`skyphone-v0.3.3-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.3-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-x86_64-apple-darwin.tar.gz)
+- **CLI · Windows** [`skyphone-v0.3.3-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-x86_64-pc-windows-msvc.zip)
+- **CLI · Linux** [`skyphone-v0.3.3-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-x86_64-unknown-linux-gnu.tar.gz)
 
-[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.2) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.3) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
 
 <details>
 <summary>🖥️ 桌面应用（macOS / Windows） · Node.js 22+</summary>

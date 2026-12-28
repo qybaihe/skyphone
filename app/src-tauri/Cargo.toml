@@ -1,6 +1,6 @@
 [package]
 name = "skyphone-app"
-version = "0.3.2"
+version = "0.3.3"
 description = "skyphone desktop app — Talk to your phone"
 homepage = "https://skyphone.dev"
 edition = "2021"
