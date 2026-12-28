@@ -13,34 +13,38 @@ import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import com.skyphone.overlay.OverlayLog
 import com.skyphone.overlay.capture.Geometry
+import com.skyphone.overlay.ui.DockCommands
 import com.skyphone.overlay.ui.SessionOverlay
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.function.Consumer
 
 /** One window for annotations and optional phone session controls. Main thread only. */
-internal class MarkWindow private constructor(private val app: Context, stop: (() -> Unit)?) : AutoCloseable {
+internal class MarkWindow private constructor(
+    private val app: Context, commands: DockCommands?,
+) : AutoCloseable {
     companion object {
         const val REPLY_TRANSPARENCY = BoardMetrics.REPLY_TRANSPARENCY
         const val MAX_TRANSPARENCY = BoardMetrics.MAX_TRANSPARENCY
         private var active: WeakReference<MarkWindow>? = null
         val current: MarkWindow? get() = active?.get()
-        fun open(context: Context, stop: (() -> Unit)? = null): MarkWindow? {
+        fun open(context: Context, commands: DockCommands? = null): MarkWindow? {
             if (current != null || !Settings.canDrawOverlays(context)) return null
-            return runCatching { MarkWindow(context.applicationContext, stop) }.getOrNull()?.also { active = WeakReference(it) }
+            return runCatching { MarkWindow(context.applicationContext, commands) }
+                .getOrNull()?.also { active = WeakReference(it) }
         }
     }
     private val prefs = app.getSharedPreferences("skyphone_prefs", Context.MODE_PRIVATE)
     private val display = app.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
     private val ctx = app.createDisplayContext(display).createWindowContext(LayoutParams.TYPE_APPLICATION_OVERLAY, null)
     private val wm = ctx.getSystemService(WindowManager::class.java)
-    val controls = stop?.let { SessionOverlay(ctx, it, ::activateControls) }
+    val controls = commands?.let { SessionOverlay(ctx, it, ::activateControls, ::clear) }
     val annotationsEnabled get() = prefs.getBoolean("marks_text", true) || prefs.getBoolean("marks_shapes", true)
     private val board = Board(ctx)
     private val root = controls ?: board
     private val stream = MarkStream()
     private lateinit var params: LayoutParams
-    private var controlsActivated = false
+    private var controlsActivated: Boolean? = null
     // Guards stay dormant at minSdk 33 but keep the overlay safe if minSdk drops to Android 11/12.
     @SuppressLint("ObsoleteSdkInt")
     private val touchRegionSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -75,16 +79,25 @@ internal class MarkWindow private constructor(private val app: Context, stop: ((
         wm.addView(root, params)
     }
 
-    private fun activateControls(): Boolean {
-        if (controlsActivated) return true
+    private fun activateControls(interactive: Boolean): Boolean {
         if (controls == null || !root.isAttachedToWindow) return false
-        val alpha = OverlayWindowPolicy.windowAlpha(true, true, true, maxObscuringOpacity)
-        if (!OverlayWindowPolicy.canActivateControls(true, touchRegionSupported, true, alpha)) {
+        if (controlsActivated == interactive) return true
+        // The board outside the small movable regions is still a pass-through
+        // surface. Use the board's opacity budget in both locked and unlocked mode.
+        val alpha = OverlayWindowPolicy.windowAlpha(false, true, true, maxObscuringOpacity)
+        val allowed = if (interactive) {
+            OverlayWindowPolicy.canActivateControls(true, touchRegionSupported, true, alpha)
+        } else {
+            alpha > 0f
+        }
+        if (!allowed) {
             // Never enable an invisible touch target or a full-screen window without a touch region.
-            OverlayLog.w("Session controls stay pass-through (touchRegion=$touchRegionSupported alpha=$alpha)")
+            OverlayLog.w("Session controls stay pass-through (interactive=$interactive touchRegion=$touchRegionSupported alpha=$alpha)")
             return false
         }
-        return applyLayout(touchable = true, alpha = alpha).also { controlsActivated = it }
+        // Empty surface region AND a non-touchable window while locked. Alpha remains
+        // below Android's limit; style opacity only changes the individual child views.
+        return applyLayout(touchable = interactive, alpha = alpha).also { if (it) controlsActivated = interactive }
     }
 
     private fun onMarksPresenceChanged(present: Boolean) {
@@ -106,7 +119,8 @@ internal class MarkWindow private constructor(private val app: Context, stop: ((
     val attached get() = root.isAttachedToWindow
     fun redraw() {
         val alpha = BoardMetrics.labelAlpha(1f, prefs.getInt(REPLY_TRANSPARENCY, 0))
-        controls?.setCaptionStyle(prefs.getInt("marks_size", 16), alpha)
+        controls?.setCaptionStyle(prefs.getInt("marks_size", 16), alpha,
+            prefs.getInt(SessionOverlay.CAPTION_MODE, SessionOverlay.BOTTOM))
         board.invalidate()
     }
     fun size() = "${board.width} ${board.height}"

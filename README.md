@@ -27,9 +27,11 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 ```
 
 > [!IMPORTANT]
-> **Plan requirement:** Live Skydive control requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**; direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without Skydive.
+> **Endpoint & plan requirement:** Live Skydive control is a **third-party client connecting directly to ChatGPT's Skydive product endpoint** (not OpenAI's public Realtime API), and does not require a local Codex proxy. In project testing, it requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**, though this is not an official guarantee and backend permissions or protocol changes may break access. Direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without signing in to Skydive.
 >
-> **Authorized use only:** No confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it; run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
+> **Credentials:** Importing a local Codex login (`skyphone login --import-codex`) saves a **separate copy** of those credentials; when no login is found, non-interactive startup may also auto-import detected local Codex credentials. See [SECURITY.md](SECURITY.md) for credential storage and logout behavior.
+>
+> **Screen, audio & authorized use only:** Live mode sends phone screen frames (and microphone or device audio when enabled) to ChatGPT. There are no confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it. Try on an **emulator or spare device** first, run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
 
 Prefer a visual app or manual commands? Get the [Desktop App & downloads](#desktop-app) or follow the [manual CLI setup](#quick-start).
 
@@ -56,7 +58,9 @@ On standalone Android, **Settings → Media coexistence** (媒体共存) lets yo
 
 ### Android screen annotations
 
-Use the same release of the Android app and the CLI or desktop app. On the phone, open **Settings → Screen annotations** (设置 → 屏幕标注) and allow Skyphone to display over other apps. Voice control also works with this permission off. The same APK can render a standalone session or a computer session over ADB.
+Use the same release of the Android app and the CLI or desktop app. On the phone, open **Settings → Floating button and captions** (设置 → 悬浮钮与字幕) and allow Skyphone to display over other apps. Voice control also works with this permission off. The same APK can render a standalone session or a computer session over ADB.
+
+In standalone sessions, tap the floating button to control the microphone and assistant sound separately. You can reorder or hide actions. Captions pass touches through unless you’re moving them. Lock the button for full touch-through; unlock it from Home or the notification.
 
 Try “Circle the temperature icon and highlight the length row. Explain the difference on screen without tapping.” Text appears as it streams. Marks let touches pass through and fade automatically. Ask to clear them at any time. Android may hide annotations on the lock screen and on protected screens.
 

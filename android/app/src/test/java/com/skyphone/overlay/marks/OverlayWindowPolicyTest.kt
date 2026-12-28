@@ -40,6 +40,17 @@ class OverlayWindowPolicyTest {
         }
     }
 
+    @Test fun lockedAndUnlockedControlsShareTheBoardOpacityBudgetWhileOnlyUnlockedIsTouchable() {
+        val budget = OverlayWindowPolicy.windowAlpha(false, true, true, .8f)
+        assertEquals(.79f, budget, 0f)
+        assertTrue(OverlayWindowPolicy.windowFlags(false) and LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+        assertEquals(0, OverlayWindowPolicy.windowFlags(true) and LayoutParams.FLAG_NOT_TOUCHABLE)
+        assertTrue(OverlayWindowPolicy.canActivateControls(true, true, true, budget))
+        assertFalse(OverlayWindowPolicy.canActivateControls(true, false, true, budget))
+        assertFalse(OverlayWindowPolicy.canActivateControls(true, true, true, 0f))
+        assertTrue(OverlayWindowPolicy.combinedOpacity(rounded(budget)) <= .8f)
+    }
+
     @Test fun controlsStayTransparentUntilReadyThenRespectTheWindowOpacityLimit() {
         assertEquals(0f, OverlayWindowPolicy.windowAlpha(true, false, true, .8f), 0f)
         assertEquals(.79f, OverlayWindowPolicy.windowAlpha(true, true, true, .8f), 0f)

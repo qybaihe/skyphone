@@ -47,16 +47,16 @@ private fun LinearLayout.row(title: String, value: String = "", open: () -> Unit
     }
 }
 
-private fun MainActivity.replyTransparency() = stack().apply {
-    val initial = prefs.getInt(MarkWindow.REPLY_TRANSPARENCY, 0)
+private fun MainActivity.alphaSlider(title: String, key: String, default: Int) = stack().apply {
+    val initial = prefs.getInt(key, default).coerceIn(0, MarkWindow.MAX_TRANSPARENCY)
     val percentFormat = NumberFormat.getPercentInstance()
     val value = label(percentFormat.format(initial / 100.0), 15, muted)
     put(stack(false).apply {
-        put(label("文字回复透明度", 17).apply { gravity = Gravity.START }, w = 0, weight = 1f)
+        put(label(title, 17).apply { gravity = Gravity.START }, w = 0, weight = 1f)
         put(value, w = WRAP_CONTENT)
     }, 16)
     put(SeekBar(context).apply {
-        contentDescription = "文字回复透明度"
+        contentDescription = title
         stateDescription = value.text
         val step = 5
         max = MarkWindow.MAX_TRANSPARENCY / step
@@ -67,7 +67,7 @@ private fun MainActivity.replyTransparency() = stack().apply {
                 val percent = progress * step
                 value.text = percentFormat.format(percent / 100.0)
                 bar.stateDescription = value.text
-                prefs.edit { putInt(MarkWindow.REPLY_TRANSPARENCY, percent) }
+                prefs.edit { putInt(key, percent) }
                 MarkWindow.current?.redraw()
             }
             override fun onStartTrackingTouch(bar: SeekBar) = Unit
@@ -102,7 +102,7 @@ private fun LinearLayout.field(title: String, placeholder: String, initial: Stri
 fun MainActivity.settingsPage(page: Page) = stack().apply {
     gravity = Gravity.TOP
     val title = when (page) {
-        Page.MARKS -> "屏幕标注"
+        Page.MARKS -> "悬浮钮与字幕"
         Page.ACCOUNT -> "账号"
         Page.NETWORK -> "网络"
         Page.TOOLS -> "诊断与测试"
@@ -118,6 +118,24 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
         Account.MISSING -> "未登录"
         Account.EXPIRED -> "已过期"
         Account.READY -> "已登录"
+    }
+    fun toggle(title: String, key: String, hint: String? = null, default: Boolean = true, onChange: () -> Unit = {}) {
+        put(android.widget.Switch(context).apply {
+            text = title
+            textSize = 17f
+            setTextColor(ink)
+            isChecked = prefs.getBoolean(key, default)
+            minimumHeight = dp(60)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit { putBoolean(key, checked) }
+                onChange()
+            }
+        })
+        if (hint != null) put(label(hint, 14, muted).apply {
+            gravity = Gravity.START
+            setPadding(0, 0, 0, dp(12))
+        })
+        put(View(context).apply { setBackgroundColor(edge) }, h = 1)
     }
     when (page) {
         Page.SETTINGS -> {
@@ -167,7 +185,11 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
                     show(page)
                 }
             }
-            row("屏幕标注", if (!Settings.canDrawOverlays(context)) "待授权"
+            toggle("助手静音", DockStyle.SILENT,
+                "关闭助手声音，保留麦克风、字幕及其他应用声音。", default = false) {
+                OverlayService.instance?.setSpeakerSilent(prefs.getBoolean(DockStyle.SILENT, false))
+            }
+            row("悬浮钮与字幕", if (!Settings.canDrawOverlays(context)) "待授权"
                 else if (prefs.getBoolean(SessionOverlay.ENABLED, true) || prefs.getBoolean("marks_text", true) ||
                     prefs.getBoolean("marks_shapes", true)) "已开启" else "已关闭") {
                 show(Page.MARKS)
@@ -287,31 +309,27 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
             put(button("清除代理") { save("") }, 12)
         }
         Page.MARKS -> {
-            section("显示权限")
+            val service = OverlayService.instance
+            if (service?.overlayVisible == true) {
+                row(if (service.overlayLocked) "解锁悬浮钮" else "锁定穿透") {
+                    service.setOverlayLocked(!service.overlayLocked)
+                    show(Page.MARKS)
+                }
+            } else if (!OverlayService.status.active && Settings.canDrawOverlays(context)) {
+                row("预览悬浮钮与字幕", "无需共享") { previewDock() }
+            }
             row("悬浮窗", if (Settings.canDrawOverlays(context)) "已允许" else "去开启") {
                 openOverlaySettings()
             }
             section("显示内容")
-            fun toggle(title: String, key: String) {
-                val control = android.widget.Switch(context).apply {
-                    text = title
-                    textSize = 17f
-                    setTextColor(ink)
-                    isChecked = prefs.getBoolean(key, true)
-                    minimumHeight = dp(60)
-                    setOnCheckedChangeListener { _, checked ->
-                        prefs.edit { putBoolean(key, checked) }
-                        if (key != SessionOverlay.ENABLED) MarkWindow.current?.clear()
-                        OverlayService.instance?.refreshOverlay()
-                    }
-                }
-                put(control)
-                put(View(context).apply { setBackgroundColor(edge) }, h = 1)
+            fun markToggle(title: String, key: String) = toggle(title, key) {
+                if (key != SessionOverlay.ENABLED) MarkWindow.current?.clear()
+                OverlayService.instance?.refreshOverlay()
+                if (key == SessionOverlay.ENABLED) show(Page.MARKS)
             }
-            toggle("会话控制条", SessionOverlay.ENABLED)
-            toggle("文字回复", "marks_text")
-            toggle("圈选与高亮", "marks_shapes")
-            section("显示样式")
+            markToggle("会话悬浮钮", SessionOverlay.ENABLED)
+            markToggle("文字回复", "marks_text")
+            markToggle("圈选与高亮", "marks_shapes")
             fun choice(title: String, key: String, values: IntArray, labels: Array<String>, default: Int) {
                 val index = values.indexOf(prefs.getInt(key, default)).coerceAtLeast(0)
                 row(title, labels[index]) {
@@ -324,8 +342,33 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
                         }.show()
                 }
             }
+            row("自定义悬浮菜单", DockStyle.menu(prefs).count + " 项") { editDockMenu() }
+            if (prefs.getBoolean(SessionOverlay.ENABLED, true)) {
+                section("悬浮钮")
+                val ids = DockStyle.names.indices.toList().toIntArray()
+                choice("颜色", DockStyle.THEME, ids, DockStyle.names, 0)
+                choice("外形", DockStyle.SHAPE, intArrayOf(0, 1), arrayOf("圆形", "圆角方形"), 0)
+                choice("浮钮大小", DockStyle.DIAMETER, intArrayOf(30, 36, 42),
+                    arrayOf("迷你", "小巧", "醒目"), 36)
+                put(alphaSlider("浮钮透明度", DockStyle.ALPHA, 15))
+                choice("闲置收起", DockStyle.TIMEOUT, intArrayOf(3, 5, 10), arrayOf("3 秒", "5 秒", "10 秒"), 5)
+                row("重置浮钮和字幕位置") {
+                    DockStyle.reset(prefs)
+                    MarkWindow.current?.redraw()
+                    show(Page.MARKS)
+                }
+                put(label("轻点展开，拖动浮钮或收起区移位。关麦只静音本次会话的输入，关声音只静音助手。锁定穿透后，从首页或通知解锁。", 14, muted)
+                    .apply { gravity = Gravity.START }, 8)
+                section("字幕")
+                choice("字幕位置", SessionOverlay.CAPTION_MODE,
+                    intArrayOf(SessionOverlay.BOTTOM, SessionOverlay.TOP, SessionOverlay.FULL, SessionOverlay.CUSTOM),
+                    arrayOf("底部两行", "顶部两行", "展开时看全文", "自定位置"), SessionOverlay.BOTTOM)
+                choice("字幕配色", DockStyle.CAPTION_THEME, intArrayOf(-1) + ids, arrayOf("跟随浮钮") + DockStyle.names, -1)
+                put(label("字幕默认穿透。展开后点「移字幕」，把示例拖到想要的位置，松手保存。横竖屏分别记忆。", 14, muted)
+                    .apply { gravity = Gravity.START }, 8)
+            }
             choice("文字大小", "marks_size", intArrayOf(14, 16, 19), arrayOf("小", "标准", "大"), 16)
-            put(replyTransparency())
+            put(alphaSlider("字幕透明度", MarkWindow.REPLY_TRANSPARENCY, 0))
             choice("停留时间", "marks_seconds", intArrayOf(0, 5, 15, 30), arrayOf("自动", "5 秒", "15 秒", "30 秒"), 0)
         }
         Page.TOOLS -> {

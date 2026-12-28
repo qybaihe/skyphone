@@ -27,9 +27,11 @@ Richte https://github.com/qybaihe/skyphone ein und starte es (installiere das CL
 ```
 
 > [!IMPORTANT]
-> **Abo-Voraussetzung:** Die Live-Steuerung mit Skydive erfordert ein **aktives kostenpflichtiges ChatGPT-Abo (Plus, Pro oder ProMax)**; direkte MCP-Gerätetools (`screenshot`, `tap`, `swipe`, `launch_app`) funktionieren ohne Skydive.
+> **Endpunkt & Abo-Voraussetzung:** Die Live-Steuerung mit Skydive ist ein **Drittanbieter-Client, der sich direkt mit dem Skydive-Produktendpunkt von ChatGPT verbindet** (nicht mit der öffentlichen Realtime API von OpenAI) und benötigt keinen lokalen Codex-Proxy. In Projekttests ist dafür ein **aktives kostenpflichtiges ChatGPT-Abo (Plus, Pro oder ProMax)** erforderlich; dies ist jedoch keine offizielle Zusage, und Änderungen an Backend-Berechtigungen oder am Protokoll können den Zugriff beeinträchtigen. Direkte MCP-Gerätetools (`screenshot`, `tap`, `swipe`, `launch_app`) funktionieren ohne Skydive-Anmeldung.
 >
-> **Nur für autorisierte Nutzung:** Keine Bestätigungsdialoge, App-Allowlists oder Ratenlimits — was ADB spiegeln kann, kann das Modell bedienen; nutzen Sie es nur auf eigenen oder autorisierten Geräten und Konten und stoppen Sie jederzeit mit `Ctrl+C` / `skyphone stop`.
+> **Zugangsdaten:** Beim Importieren einer lokalen Codex-Anmeldung (`skyphone login --import-codex`) wird eine **separate Kopie** dieser Zugangsdaten gespeichert; wenn keine Anmeldung gefunden wird, kann ein nicht-interaktiver Start erkannte lokale Codex-Zugangsdaten ebenfalls automatisch importieren. Details zur Speicherung der Zugangsdaten und zum Abmeldeverhalten finden Sie in [SECURITY.md](../../SECURITY.md).
+>
+> **Bildschirm, Audio & nur für autorisierte Nutzung:** Im Live-Modus werden Bildschirmframes des Telefons (und bei Aktivierung auch Mikrofon- oder Geräteaudio) an ChatGPT gesendet. Es gibt keine Bestätigungsdialoge, App-Allowlists oder Ratenlimits — was ADB spiegeln kann, kann das Modell bedienen. Testen Sie es zuerst auf einem **Emulator oder einem Zweitgerät**, nutzen Sie es nur auf eigenen oder autorisierten Geräten und Konten und stoppen Sie jederzeit mit `Ctrl+C` / `skyphone stop`.
 
 Du bevorzugst eine App mit Fenster oder manuelle Befehle? Sieh dir die [Desktop-App & Downloads](#desktop-app) an oder folge dem [manuellen CLI-Setup](#quick-start).
 
@@ -56,7 +58,9 @@ In der eigenständigen Android-App können Sie unter **Einstellungen → Gleichz
 
 ### Bildschirmmarkierungen auf Android
 
-Verwenden Sie dieselbe Version der Android-App und der CLI oder Desktop-App. Erlauben Sie Skyphone auf dem Smartphone unter **Einstellungen → Bildschirmmarkierungen** (设置 → 屏幕标注), Inhalte über anderen Apps anzuzeigen. Die Sprachsteuerung funktioniert auch ohne diese Berechtigung. Dieselbe APK unterstützt Sitzungen auf dem Smartphone und über ADB.
+Verwenden Sie dieselbe Version der Android-App und der CLI oder Desktop-App. Erlauben Sie Skyphone auf dem Smartphone unter **Einstellungen → Schwebende Schaltfläche und Untertitel** (设置 → 悬浮钮与字幕), Inhalte über anderen Apps anzuzeigen. Die Sprachsteuerung funktioniert auch ohne diese Berechtigung. Dieselbe APK unterstützt Sitzungen auf dem Smartphone und über ADB.
+
+Tippen Sie bei einer Sitzung auf dem Smartphone auf die schwebende Schaltfläche, um Mikrofon und Assistententon getrennt zu steuern. Aktionen lassen sich umsortieren oder ausblenden. Untertitel lassen Berührungen durch, außer beim Verschieben. Sperren Sie die Schaltfläche, um auch dort Berührungen durchzulassen. Entsperren Sie sie auf der Startseite oder über die Benachrichtigung.
 
 Probieren Sie in der Einheitenumrechnung des Taschenrechners „Kreise das Temperatursymbol ein und hebe die Zeile für Länge hervor. Erkläre den Unterschied auf dem Bildschirm, ohne etwas anzutippen.“ Der Text erscheint nach und nach. Markierungen lassen Berührungen durch und verschwinden automatisch oder auf Zuruf. Android kann sie auf dem Sperrbildschirm und in geschützten Ansichten ausblenden.
 
