@@ -27,9 +27,11 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 ```
 
 > [!IMPORTANT]
-> **Plan requirement:** Live Skydive control requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**; direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without Skydive.
+> **Endpoint & plan requirement:** Live Skydive control is a **third-party client connecting directly to ChatGPT's Skydive product endpoint** (not OpenAI's public Realtime API), and does not require a local Codex proxy. In project testing, it requires an **active paid ChatGPT subscription (Plus, Pro, or ProMax)**, though this is not an official guarantee and backend permissions or protocol changes may break access. Direct MCP device tools (`screenshot`, `tap`, `swipe`, `launch_app`) work without signing in to Skydive.
 >
-> **Authorized use only:** No confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it; run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
+> **Credentials:** Importing a local Codex login (`skyphone login --import-codex`) saves a **separate copy** of those credentials; when no login is found, non-interactive startup may also auto-import detected local Codex credentials. See [SECURITY.md](SECURITY.md) for credential storage and logout behavior.
+>
+> **Screen, audio & authorized use only:** Live mode sends phone screen frames (and microphone or device audio when enabled) to ChatGPT. There are no confirmation prompts, app allowlists, or rate limits — if ADB can mirror the screen, the model can operate it. Try on an **emulator or spare device** first, run only on devices and accounts you own or are authorized to control, and stop anytime with `Ctrl+C` / `skyphone stop`.
 
 Prefer a visual app or manual commands? Get the [Desktop App & downloads](#desktop-app) or follow the [manual CLI setup](#quick-start).
 
