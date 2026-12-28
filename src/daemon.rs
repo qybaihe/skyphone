@@ -436,6 +436,12 @@ pub fn daemon_run_args(
     if args.uiautomator {
         run_args.push("--uiautomator".into());
     }
+    if args.keep_active {
+        run_args.push("--keep-active".into());
+    }
+    if args.leave_screen_on {
+        run_args.push("--leave-screen-on".into());
+    }
     if args.phone_audio {
         run_args.push("--phone-audio".into());
     }
@@ -505,6 +511,8 @@ mod tests {
             no_codec_fallback: false,
             uiautomator: true,
             phone_audio: false,
+            keep_active: true,
+            leave_screen_on: true,
             reasoning: crate::cli::ReasoningEffort::Low,
             speed: crate::cli::SpeedTier::Default,
             model: None,
@@ -529,6 +537,8 @@ mod tests {
                 assert!(r.voice);
                 assert_eq!(r.mic, MicSource::Phone);
                 assert!(r.uiautomator);
+                assert!(r.keep_active);
+                assert!(r.leave_screen_on);
                 assert_eq!(r.device, Some(vec!["device-serial".to_owned()]));
             }
             _ => panic!("expected run"),

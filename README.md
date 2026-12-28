@@ -52,11 +52,15 @@ On Android 13+, the signed APK runs standalone without a computer, USB or ADB. *
 
 During a session, audio and screen content go to the cloud. Muting the microphone keeps screen sharing active. Stop the session to end sharing. During a network interruption, the standalone Android app keeps screen capture active and automatically retries for up to three minutes (six attempts maximum). A new connection may lose the previous conversation context. Tap Stop to cancel recovery.
 
+On standalone Android, **Settings → Media coexistence** (媒体共存) lets you give voice commands during media playback. It’s off by default and takes effect next session. Android controls audio routing. If a call is detected, sharing stops.
+
 ### Android screen annotations
 
 Use the same release of the Android app and the CLI or desktop app. On the phone, open **Settings → Screen annotations** (设置 → 屏幕标注) and allow Skyphone to display over other apps. Voice control also works with this permission off. The same APK can render a standalone session or a computer session over ADB.
 
 Try “Circle the temperature icon and highlight the length row. Explain the difference on screen without tapping.” Text appears as it streams. Marks let touches pass through and fade automatically. Ask to clear them at any time. Android may hide annotations on the lock screen and on protected screens.
+
+**Settings → Read replies aloud** (朗读回复) optionally reads final captions with an installed offline Chinese voice if no cloud speech is detected. It’s off by default. Enable text replies first. Without a suitable voice, captions still work.
 
 For a computer session, connect the phone and start Skyphone as usual. The computer handles sign-in, screen capture and microphone input. The phone receives drawing instructions over a temporary ADB connection. A missing or older APK leaves ordinary control available.
 
@@ -496,7 +500,11 @@ Global flags (before or after any subcommand): `--auth-file <path>` (`SKYPHONE_A
 
 ### Real-Time Sessions & Servers
 
-- **`skyphone run [--device A --device B ...] [--ios] [--wda-url <url>] [--text "<prompt>"] [--voice] [--mic computer|phone] [--phone-audio] [--uiautomator] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--no-codec-fallback] [--once] [--max-duration <secs>] [--reconnect-policy never|scrcpy-only|always] [--max-retries 6] [--no-adaptive-bitrate] [--secure-hint <true|false>] [--no-clipboard-restore] [--dry-run] [--dry-run-secs 3.0]`**
+- **Android display options for `run` and `up`** (including `up --daemon`):
+  - `--keep-active` asks scrcpy to signal activity during the session, including over Wi-Fi. It does not change the system timeout or unlock the device.
+  - `--leave-screen-on` skips the sleep key at exit if Skyphone woke the display. The normal Android timeout still applies. Use both flags to keep an idle session awake and continue on the phone afterward.
+  - Both options are off by default. Keeping the screen on can drain the battery and delay automatic locking.
+- **`skyphone run [--device A --device B ...] [--ios] [--wda-url <url>] [--text "<prompt>"] [--voice] [--mic computer|phone] [--phone-audio] [--uiautomator] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--no-codec-fallback] [--once] [--max-duration <secs>] [--reconnect-policy never|scrcpy-only|always] [--max-retries 6] [--no-adaptive-bitrate] [--secure-hint <true|false>] [--no-clipboard-restore] [--keep-active] [--leave-screen-on] [--dry-run] [--dry-run-secs 3.0]`**
   - Starts one or more concurrent real-time voice/text sessions (defaults: USB `4 Mbps @ 24 fps`, wireless `2 Mbps @ 15 fps`). `--ios` targets an iOS simulator/device via WebDriverAgent (`SKYPHONE_WDA_URL`, default `http://127.0.0.1:8100`). `--mic computer|phone` selects the voice mic (default `computer`; `phone` captures the Android 11+ device mic via scrcpy `audio_source=mic` with fallback to `mic-voice-communication` / `mic-voice-recognition`, conflicts with `--phone-audio`, and is unsupported on `--ios`).
   - **Codec & fallback:** Skydive (`/realtime/sd`) currently negotiates **H.264 only**; `--video-codec h265` is for `--dry-run` or endpoints whose SDP answer negotiates H.265. If H.264 stalls, auto-fallback switches to H.265 only when the remote SDP negotiated H.265 (otherwise H.264 capture is restarted); `--no-codec-fallback` disables this automatic fallback/restart.
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**

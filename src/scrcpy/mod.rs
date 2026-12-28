@@ -112,6 +112,7 @@ pub struct ScrcpyConfig {
     pub video_encoder: Option<String>,
     pub phone_audio: bool,
     pub phone_mic: bool,
+    pub keep_active: bool,
 }
 
 /// Validates an Android MediaCodec encoder name before interpolating it into
@@ -150,6 +151,7 @@ impl Default for ScrcpyConfig {
             video_encoder: None,
             phone_audio: false,
             phone_mic: false,
+            keep_active: false,
         }
     }
 }
@@ -195,6 +197,9 @@ pub fn build_server_command_with_source(
         config.fps.max(1),
         scid_arg(scid),
     );
+    if config.keep_active {
+        cmd.push_str(" keep_active=true");
+    }
     if let Some(id) = config.display_id {
         cmd.push_str(&format!(" display_id={id}"));
     }
@@ -853,6 +858,12 @@ mod tests {
         let cmd = build_server_command(0x1234_abcd, &ScrcpyConfig::default());
         assert!(cmd.contains("com.genymobile.scrcpy.Server 5.1"));
         assert!(cmd.contains("cleanup=false"));
+        assert!(!cmd.contains("keep_active"));
+        let active = ScrcpyConfig {
+            keep_active: true,
+            ..Default::default()
+        };
+        assert!(build_server_command(1, &active).contains(" keep_active=true"));
         assert!(cmd.contains("audio=false"));
         assert!(cmd.contains("video_codec=h264"));
         assert!(cmd.contains("send_dummy_byte=true"));

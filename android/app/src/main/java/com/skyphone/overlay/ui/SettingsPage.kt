@@ -22,7 +22,9 @@ import com.skyphone.overlay.lsposed.LsposedIntegration
 import com.skyphone.overlay.marks.MarkWindow
 import com.skyphone.overlay.net.AuthManager
 import com.skyphone.overlay.net.SkydiveApi
+import com.skyphone.overlay.service.ReplyReader
 import com.skyphone.overlay.service.OverlayService
+import com.skyphone.overlay.service.VoiceAudio
 import java.text.NumberFormat
 
 private fun LinearLayout.section(title: String) {
@@ -121,10 +123,33 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
         Page.SETTINGS -> {
             section("使用偏好")
             row("账号", accountLabel) { show(Page.ACCOUNT) }
+            val readout = prefs.getBoolean(ReplyReader.ENABLED, false)
+            row("朗读回复", if (readout) "已开启" else "已关闭") {
+                AlertDialog.Builder(this@settingsPage).setTitle("朗读回复")
+                    .setMessage("没有收到云端语音时，使用手机已安装的离线中文音色朗读最终字幕。需要开启文字回复。没有合适音色时只显示字幕，不自动下载。听不清时请检查助手音量。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton(if (readout) "关闭朗读" else "开启朗读") { _, _ ->
+                        prefs.edit { putBoolean(ReplyReader.ENABLED, !readout) }
+                        show(page)
+                    }.show()
+            }
             row("语音控制", if (OverlayService.status.active) "返回会话" else "开启") {
                 show(Page.HOME)
                 if (!OverlayService.status.active) beginVoice()
             }
+            put(android.widget.Switch(context).apply {
+                text = "媒体共存"
+                textSize = 17f
+                setTextColor(ink)
+                minimumHeight = dp(60)
+                isChecked = prefs.getBoolean(VoiceAudio.MEDIA_COEXIST, false)
+                setOnCheckedChangeListener { _, enabled ->
+                    prefs.edit { putBoolean(VoiceAudio.MEDIA_COEXIST, enabled) }
+                }
+            })
+            put(label("播放视频或音乐时继续听取指令。检测到通话时停止共享。下次会话生效。", 14, muted)
+                .apply { gravity = Gravity.START; setPadding(0, 0, 0, dp(12)) })
+            put(View(context).apply { setBackgroundColor(edge) }, h = 1)
             row("Root 模式", when {
                 checkingRoot -> "验证中…"
                 rootMode -> "已开启"

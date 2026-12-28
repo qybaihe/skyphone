@@ -52,11 +52,15 @@ En Android 13 o superior, el APK firmado funciona de forma independiente sin ord
 
 Durante la sesión se envían el audio y la pantalla a la nube. Al silenciar el micrófono se sigue compartiendo la pantalla. Finaliza la sesión para dejar de compartirla. Durante un corte de red, la app independiente de Android mantiene activa la captura de pantalla y reintenta la conexión automáticamente durante hasta tres minutos (seis intentos como máximo). La nueva conexión puede perder el contexto de la conversación anterior. Toca Detener para cancelar la recuperación.
 
+En la app autónoma de Android, activa **Ajustes → Reproducción simultánea** (媒体共存) para dar órdenes de voz durante la reproducción. Está desactivada de forma predeterminada y se aplica en la siguiente sesión. Android elige el dispositivo de audio. Si se detecta una llamada, se deja de compartir la pantalla.
+
 ### Anotaciones en la pantalla de Android
 
 Usa la misma versión de la app de Android y de la CLI o la app de escritorio. En el móvil, abre **Ajustes → Anotaciones en pantalla** (设置 → 屏幕标注) y permite que Skyphone se muestre sobre otras apps. El control por voz funciona también sin este permiso. El mismo APK admite sesiones autónomas y sesiones desde el ordenador por ADB.
 
 En el conversor de unidades de la calculadora, prueba a decir «Rodea el icono de temperatura y resalta la fila de longitud. Explica la diferencia en pantalla sin tocar nada». El texto aparece a medida que se genera. Las marcas dejan pasar los toques y se borran solas o cuando lo pidas. Android puede ocultarlas en la pantalla de bloqueo y en las vistas protegidas.
+
+En **Ajustes → Leer respuestas en voz alta** (朗读回复), la app puede leer los subtítulos definitivos con una voz china sin conexión ya instalada si no detecta voz de la nube. Esta opción está desactivada por defecto. Activa primero las respuestas de texto. Si no hay una voz adecuada, se mantienen los subtítulos.
 
 En las sesiones desde el ordenador, este gestiona el inicio de sesión, la captura de pantalla y el micrófono. El móvil recibe las instrucciones de dibujo por una conexión ADB temporal. El control habitual sigue disponible con un APK anterior o sin el APK.
 
