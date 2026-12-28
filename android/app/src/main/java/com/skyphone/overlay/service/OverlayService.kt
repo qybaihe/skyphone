@@ -59,6 +59,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
+internal data class SessionState(
+    val status: SessionStatus,
+    val muted: Boolean = false,
+    val voicePaused: Boolean = false,
+)
+
 class OverlayService : Service() {
 
     companion object {
@@ -89,11 +95,9 @@ class OverlayService : Service() {
         var instance: OverlayService? = null
             private set
 
-        private val session = MutableStateFlow(SessionStatus.DISCONNECTED)
-        val changes = session.asStateFlow()
-        var status: SessionStatus
-            get() = session.value
-            private set(value) { session.value = value }
+        private val session = MutableStateFlow(SessionState(SessionStatus.DISCONNECTED))
+        internal val changes = session.asStateFlow()
+        val status get() = session.value.status
 
         fun accountReplaced() {
             accountRejected = false
@@ -118,9 +122,8 @@ class OverlayService : Service() {
     private var permissions = 0L
     private var recovery = ReconnectPolicy()
     private var watchdog: Job? = null
-    var muted = false
-        private set
-    val voicePaused get() = audio?.paused == true
+    private var muted = false
+    private val voicePaused get() = audio?.paused == true
     private var mediaProjection: MediaProjection? = null
     private var capturer: ProjectionCapturer? = null
     private var rtcClient: SkydiveRtcClient? = null
@@ -193,6 +196,7 @@ class OverlayService : Service() {
                         startForeground(NOTIF_ID, buildNotification("连接中"),
                             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                        muted = false
                         setStatus(SessionStatus.CONNECTING)
                         startSession(code, data, intent.getStringExtra(FastestAccess.RECEIPT))
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -279,11 +283,11 @@ class OverlayService : Service() {
     private fun fail(message: String, reason: String = "interrupted") {
         failure = message
         stopSession(reason)
-        status = SessionStatus.ERROR
+        session.value = SessionState(SessionStatus.ERROR)
     }
 
     private fun setStatus(next: SessionStatus) {
-        status = next
+        session.value = SessionState(next, muted, voicePaused)
         val nm = getSystemService(NotificationManager::class.java)
         val label = when {
             voicePaused -> "音频被占用，语音已暂停"
@@ -298,7 +302,6 @@ class OverlayService : Service() {
         accountRejected = false
         failure = ""
         lastStopReason = ""
-        muted = false
         created = false
         negotiatedMarks = false
         sampled = false
@@ -554,7 +557,6 @@ class OverlayService : Service() {
         when (event) {
             RtcEvent.ChannelOpen -> Unit
             RtcEvent.AudioFailure -> fail("音频不可用，请检查麦克风和耳机")
-            is RtcEvent.Speaking -> rtcClient?.duck(!muted && event.active)
             RtcEvent.FirstSample -> {
                 sampled = true
                 ready()
@@ -728,7 +730,7 @@ class OverlayService : Service() {
         executor = null
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         wakeLock = null
-        status = SessionStatus.DISCONNECTED
+        session.value = SessionState(SessionStatus.DISCONNECTED)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

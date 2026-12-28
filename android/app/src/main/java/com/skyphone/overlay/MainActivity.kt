@@ -69,8 +69,9 @@ class MainActivity : Activity() {
         private set
     private val inputReady get() = rootMode || SkyAccessibilityService.instance != null
     fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    private fun step() = nextStep(status, account, hasMic(),
-        inputReady, OverlayService.instance?.muted == true, cancelled, OverlayService.instance?.voicePaused == true)
+    private fun step() = OverlayService.changes.value.let {
+        nextStep(it.status, account, hasMic(), inputReady, it.muted, cancelled, it.voicePaused)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,11 +99,11 @@ class MainActivity : Activity() {
         refreshAccount()
         show(page)
         if (savedInstanceState == null) handle(intent)
-        // Render readiness immediately. Polling still covers external permission and mute changes.
-        scope.launch {
+        // Let a local mute tap update its labels in place before checking for a redraw.
+        scope.launch(Dispatchers.Main) {
             OverlayService.changes.collect {
                 if (resumed && page == Page.HOME && rendered != step()) show(Page.HOME)
-                if (resumed && page == Page.SETTINGS && !it.active) show(Page.SETTINGS)
+                if (resumed && page == Page.SETTINGS && !it.status.active) show(Page.SETTINGS)
             }
         }
         scope.launch {

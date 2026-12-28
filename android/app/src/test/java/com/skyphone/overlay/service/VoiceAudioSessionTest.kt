@@ -1,6 +1,8 @@
 package com.skyphone.overlay.service
 
 import android.media.AudioManager
+import com.skyphone.overlay.ui.SessionStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -143,6 +145,25 @@ class VoiceAudioSessionTest {
         ops.failOn += "route"
         session.route()
         assertEquals(listOf("route"), ops.calls)
+    }
+
+    @Test fun focusChangesAreObservableWithoutAConnectionChange() {
+        for (status in listOf(SessionStatus.CONNECTED, SessionStatus.EXECUTING)) {
+            val state = MutableStateFlow(SessionState(status))
+            state.value = SessionState(status, muted = true)
+            assertTrue(state.value.muted)
+            lateinit var audio: VoiceAudioSession
+            audio = VoiceAudioSession(FakeOps()) {
+                state.value = SessionState(status, state.value.muted, audio.paused)
+            }
+            audio.start()
+            audio.onFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+            assertTrue(state.value.voicePaused)
+            assertTrue(audio.resume())
+            assertFalse(state.value.voicePaused)
+            assertTrue(state.value.muted)
+            audio.close()
+        }
     }
 
     @Test fun transientLossAndDuckingPauseOnlyVoiceUntilGain() {

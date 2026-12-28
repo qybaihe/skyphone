@@ -50,7 +50,6 @@ import kotlin.coroutines.resumeWithException
 sealed interface RtcEvent {
     data object FirstSample : RtcEvent
     data object AudioFailure : RtcEvent
-    data class Speaking(val active: Boolean) : RtcEvent
     data object ChannelOpen : RtcEvent
     data class SessionCreated(val raw: JSONObject, val atMs: Long) : RtcEvent
     data class InputAccepted(val raw: JSONObject) : RtcEvent
@@ -107,7 +106,7 @@ class SkydiveRtcClient(
         audioDeviceModule?.setMicrophoneMute(value)
         if (!stopping) {
             playbackPaused = pausePlayback
-            duck(false)
+            updateSpeakerMute()
         }
         if (value && !stopping) {
             // ADM already zeroes PCM. Abrupt RTP suspension can leave the receiver's
@@ -121,9 +120,9 @@ class SkydiveRtcClient(
         }
     }
 
-    fun duck(value: Boolean) {
-        // Speaking callbacks and peer replacements must not override a focus pause.
-        audioDeviceModule?.setSpeakerMute(playbackPaused || value)
+    private fun updateSpeakerMute() {
+        // Read the current turn on the main thread, even for queued audio callbacks.
+        audioDeviceModule?.setSpeakerMute(meter.shouldMuteSpeaker(playbackPaused))
     }
 
     fun firstAction() = meter.response(SystemClock.elapsedRealtime(), false)
@@ -279,7 +278,9 @@ class SkydiveRtcClient(
                     onEvent(RtcEvent.FirstSample)
                 }
                 val loud = !muted && TurnMeter.audible(ByteBuffer.wrap(samples.data), 700)
-                meter.input(SystemClock.elapsedRealtime(), loud)?.let { onEvent(RtcEvent.Speaking(it)) }
+                if (meter.input(SystemClock.elapsedRealtime(), loud) != null) {
+                    scope.launch(Dispatchers.Main.immediate) { updateSpeakerMute() }
+                }
             }
             .createAudioDeviceModule().also { audioDeviceModule = it }
         return PeerConnectionFactory.builder()
@@ -635,7 +636,6 @@ class SkydiveRtcClient(
     fun disconnectPeerOnly() {
         generation++
         sessionId = null
-        duck(false)
         statsJob?.cancel()
         isChannelOpen = false
         runCatching { dataChannel?.unregisterObserver() }

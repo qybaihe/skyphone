@@ -25,6 +25,9 @@ class TurnMeter(private val report: (String) -> Unit) {
     }
 
     @Synchronized
+    internal fun shouldMuteSpeaker(playbackPaused: Boolean) = playbackPaused || speaking
+
+    @Synchronized
     fun input(now: Long, loud: Boolean): Boolean? {
         if (muted) return null
         if (loud) {
