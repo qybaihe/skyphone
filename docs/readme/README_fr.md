@@ -27,9 +27,11 @@ Installe et lance https://github.com/qybaihe/skyphone (installe la CLI ainsi que
 ```
 
 > [!IMPORTANT]
-> **Abonnement requis :** Le contrôle Skydive en temps réel nécessite un **abonnement payant ChatGPT actif (Plus, Pro ou ProMax)** ; les outils MCP directs (`screenshot`, `tap`, `swipe`, `launch_app`) fonctionnent sans Skydive.
+> **Point de terminaison et abonnement requis :** Le contrôle Skydive en temps réel est un **client tiers qui se connecte directement au point de terminaison du produit Skydive de ChatGPT** (et non à l'API Realtime publique d'OpenAI), sans nécessiter de proxy Codex local. Lors des tests du projet, il nécessite un **abonnement payant ChatGPT actif (Plus, Pro ou ProMax)**, sans garantie officielle : des changements d'autorisations côté serveur ou de protocole peuvent interrompre l'accès. Les outils MCP directs (`screenshot`, `tap`, `swipe`, `launch_app`) fonctionnent sans connexion à Skydive.
 >
-> **Usage autorisé uniquement :** Aucune confirmation, liste blanche d'applications ni limite de débit — tout écran qu'ADB peut afficher peut être contrôlé par le modèle ; utilisez-le uniquement sur vos propres appareils et comptes ou ceux autorisés, et arrêtez à tout moment avec `Ctrl+C` / `skyphone stop`.
+> **Identifiants :** L'importation d'une session Codex locale (`skyphone login --import-codex`) enregistre une **copie distincte** de ces identifiants ; en l'absence de session, un démarrage non interactif peut aussi importer automatiquement les identifiants Codex locaux détectés. Consultez [SECURITY.md](../../SECURITY.md) pour le stockage des identifiants et le comportement à la déconnexion.
+>
+> **Écran, audio et usage autorisé uniquement :** Le mode temps réel envoie les images de l'écran du téléphone (ainsi que l'audio du microphone ou de l'appareil s'il est activé) à ChatGPT. Aucune confirmation, liste blanche d'applications ni limite de débit — tout écran qu'ADB peut afficher peut être contrôlé par le modèle. Essayez d'abord sur un **émulateur ou un appareil de rechange**, utilisez-le uniquement sur vos propres appareils et comptes ou ceux autorisés, et arrêtez à tout moment avec `Ctrl+C` / `skyphone stop`.
 
 Vous préférez une interface graphique ou saisir les commandes vous-même ? Consultez l’[application de bureau et les téléchargements](#desktop-app) ou suivez l’[installation manuelle de la CLI](#quick-start).
 

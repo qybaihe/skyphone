@@ -27,9 +27,11 @@ Richte https://github.com/qybaihe/skyphone ein und starte es (installiere das CL
 ```
 
 > [!IMPORTANT]
-> **Abo-Voraussetzung:** Die Live-Steuerung mit Skydive erfordert ein **aktives kostenpflichtiges ChatGPT-Abo (Plus, Pro oder ProMax)**; direkte MCP-Gerätetools (`screenshot`, `tap`, `swipe`, `launch_app`) funktionieren ohne Skydive.
+> **Endpunkt & Abo-Voraussetzung:** Die Live-Steuerung mit Skydive ist ein **Drittanbieter-Client, der sich direkt mit dem Skydive-Produktendpunkt von ChatGPT verbindet** (nicht mit der öffentlichen Realtime API von OpenAI) und benötigt keinen lokalen Codex-Proxy. In Projekttests ist dafür ein **aktives kostenpflichtiges ChatGPT-Abo (Plus, Pro oder ProMax)** erforderlich; dies ist jedoch keine offizielle Zusage, und Änderungen an Backend-Berechtigungen oder am Protokoll können den Zugriff beeinträchtigen. Direkte MCP-Gerätetools (`screenshot`, `tap`, `swipe`, `launch_app`) funktionieren ohne Skydive-Anmeldung.
 >
-> **Nur für autorisierte Nutzung:** Keine Bestätigungsdialoge, App-Allowlists oder Ratenlimits — was ADB spiegeln kann, kann das Modell bedienen; nutzen Sie es nur auf eigenen oder autorisierten Geräten und Konten und stoppen Sie jederzeit mit `Ctrl+C` / `skyphone stop`.
+> **Zugangsdaten:** Beim Importieren einer lokalen Codex-Anmeldung (`skyphone login --import-codex`) wird eine **separate Kopie** dieser Zugangsdaten gespeichert; wenn keine Anmeldung gefunden wird, kann ein nicht-interaktiver Start erkannte lokale Codex-Zugangsdaten ebenfalls automatisch importieren. Details zur Speicherung der Zugangsdaten und zum Abmeldeverhalten finden Sie in [SECURITY.md](../../SECURITY.md).
+>
+> **Bildschirm, Audio & nur für autorisierte Nutzung:** Im Live-Modus werden Bildschirmframes des Telefons (und bei Aktivierung auch Mikrofon- oder Geräteaudio) an ChatGPT gesendet. Es gibt keine Bestätigungsdialoge, App-Allowlists oder Ratenlimits — was ADB spiegeln kann, kann das Modell bedienen. Testen Sie es zuerst auf einem **Emulator oder einem Zweitgerät**, nutzen Sie es nur auf eigenen oder autorisierten Geräten und Konten und stoppen Sie jederzeit mit `Ctrl+C` / `skyphone stop`.
 
 Du bevorzugst eine App mit Fenster oder manuelle Befehle? Sieh dir die [Desktop-App & Downloads](#desktop-app) an oder folge dem [manuellen CLI-Setup](#quick-start).
 

@@ -27,9 +27,11 @@ Configura e inicia https://github.com/qybaihe/skyphone (instala el CLI junto con
 ```
 
 > [!IMPORTANT]
-> **Requisito de suscripción:** El control de Skydive en tiempo real requiere una **suscripción de pago activa de ChatGPT (Plus, Pro o ProMax)**; las herramientas MCP directas (`screenshot`, `tap`, `swipe`, `launch_app`) funcionan sin Skydive.
+> **Requisitos de endpoint y suscripción:** El control de Skydive en tiempo real es un **cliente de terceros que se conecta directamente al endpoint del producto Skydive de ChatGPT** (no a la API pública de Realtime de OpenAI) y no requiere un proxy local de Codex. En las pruebas del proyecto requiere una **suscripción de pago activa de ChatGPT (Plus, Pro o ProMax)**, aunque no es una garantía oficial y los cambios en los permisos del backend o en el protocolo pueden interrumpir el acceso. Las herramientas MCP directas (`screenshot`, `tap`, `swipe`, `launch_app`) funcionan sin iniciar sesión en Skydive.
 >
-> **Solo para uso autorizado:** Sin confirmaciones, listas blancas de apps ni límites de frecuencia: si ADB puede reflejar la pantalla, el modelo puede manejarla; ejecútalo solo en dispositivos y cuentas propios o autorizados y detenlo en cualquier momento con `Ctrl+C` / `skyphone stop`.
+> **Credenciales:** Importar una sesión local de Codex (`skyphone login --import-codex`) guarda una **copia independiente** de esas credenciales; cuando no se encuentra ninguna sesión, el inicio no interactivo también puede importar automáticamente las credenciales locales de Codex que detecte. Consulta [SECURITY.md](../../SECURITY.md) para conocer cómo se almacenan las credenciales y cómo funciona el cierre de sesión.
+>
+> **Pantalla, audio y solo para uso autorizado:** El modo en tiempo real envía fotogramas de la pantalla del teléfono (y audio del micrófono o del dispositivo cuando está activado) a ChatGPT. No hay confirmaciones, listas blancas de apps ni límites de frecuencia: si ADB puede reflejar la pantalla, el modelo puede manejarla. Pruébalo primero en un **emulador o un dispositivo de repuesto**, ejecútalo solo en dispositivos y cuentas propios o autorizados y detenlo en cualquier momento con `Ctrl+C` / `skyphone stop`.
 
 ¿Prefieres una aplicación visual o introducir los comandos manualmente? Consulta la [aplicación de escritorio y las descargas](#desktop-app) o sigue la [configuración manual del CLI](#quick-start).
 
