@@ -26,15 +26,11 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 
 Android signing certificate SHA-256: `{cert}`
 
-**New in v0.3.3:**
-- **Android 11 & 12 support (#61, closes #60, thanks @zgx949):** The standalone APK now installs and runs on Android 11 (API 30) and 12, no longer limited to Android 13+; newer APIs are guarded, API 30–32 use accessibility node actions for text input, and `targetSdk` stays 36.
-- **Configurable session floating button (#66, thanks @BinTaoMa):** Customize the session floating button and control the microphone and assistant sound independently, with reorderable or hideable actions and a lock mode for full touch-through.
-- **Keep sessions during media playback & optional Media coexistence (#64, #67, closes #58, thanks @TFboy1 & @BinTaoMa):** When media playback takes audio focus, the session and screen sharing stay alive and voice can resume anytime; opt-in **Settings → Media coexistence** lets you give voice commands while a video keeps playing.
-- **Offline Chinese readout for text-only replies (#68, thanks @BinTaoMa):** When the cloud returns only text, opt-in **Settings → Read replies aloud** speaks final captions with an installed offline Chinese voice on the phone.
-- **Touch pass-through fixes for marks & overlay (#65, #69, closes #53, thanks @GWDx):** Fixed the whole screen becoming untouchable after enabling screen annotations or the overlay; touches outside session controls pass through reliably.
-- **Text input keeps existing content (#59, thanks @GWDx):** Fixed standalone text input overwriting text already present in the input field.
+**New in v0.3.4:**
+- **English UI & system language (#73):** The standalone Android app now has a full English interface and follows your system language (Simplified Chinese on Chinese systems, English elsewhere). On Android 13+, you can also switch the app language anytime under system **Settings → Apps → Skyphone → Language**.
+- **Fix false accessibility-revoked disconnects in the release APK (#74, refs #71):** Android stores enabled accessibility services in short component form; release builds (`com.skyphone.overlay`) previously failed to match it, so a brief accessibility service rebind was misread as permission revocation and immediately ended the session. Transient rebinds now correctly wait through the grace period instead of tearing down the session.
 
-Android updates in v0.3.3 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
+Android updates in v0.3.4 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
 
 **Fastest on Android and desktop** requires ChatGPT Pro Max and may use up to about 10 times as much of your usage allowance as the default speed.
 
@@ -46,15 +42,11 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 安卓签名证书 SHA-256：`{cert}`
 
-**v0.3.3 更新亮点：**
-- **支持 Android 11 和 12（#61，关闭 #60，感谢 @zgx949）：** 独立版 APK 现可在 Android 11（API 30）和 12 上安装使用，不再仅限 Android 13+；对高版本 API 做了兼容保护，API 30–32 使用无障碍节点操作输入文字，`targetSdk` 仍为 36。
-- **自定义会话悬浮钮（#66，感谢 @BinTaoMa）：** 可自定义会话悬浮钮，分开控制麦克风与助手声音，支持调整顺序或隐藏操作项，锁定后完全透传触控。
-- **媒体播放不中断会话与可选「媒体共存」（#64、#67，关闭 #58，感谢 @TFboy1 与 @BinTaoMa）：** 播放媒体占用音频焦点时保留会话与屏幕共享，可随时恢复语音；另可在「设置 → 媒体共存」中开启可选共存模式，边播视频边说指令。
-- **离线中文音色朗读纯文字回复（#68，感谢 @BinTaoMa）：** 云端只回文字时，可在「设置 → 朗读回复」中开启用手机本地已安装的离线中文音色朗读最终字幕。
-- **修复屏幕标记与悬浮层遮挡触控（#65、#69，关闭 #53，感谢 @GWDx）：** 修复开启屏幕标记或悬浮层后整块屏幕无法触摸的问题，控制区以外的触控可正常透传。
-- **修复输入文字覆盖原有内容（#59，感谢 @GWDx）：** 修复独立版输入文字时覆盖输入框原有内容的问题。
+**v0.3.4 更新亮点：**
+- **新增英文界面并跟随系统语言（#73）：** 安卓独立版现已提供完整英文界面，默认跟随系统语言（中文系统显示简体中文，其他语言显示英文）；Android 13 及以上还可在系统「设置 → 应用 → Skyphone → 语言」中单独切换应用语言。
+- **修复正式版无障碍重连误判导致会话中断（#74，关联 #71）：** 系统以缩写形式保存已启用的无障碍服务组件名，此前正式版（`com.skyphone.overlay`）匹配失败，导致无障碍服务短暂重连时被误判为权限撤销并立即中断会话；现在短暂重连会正常等待宽限期恢复，不再误断会话。
 
-安卓端 v0.3.3 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
+安卓端 v0.3.4 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
 
 **安卓和桌面 App 的 Fastest 模式**仅限 ChatGPT Pro Max 用户，用量最高可能约为默认速度的 10 倍。
 
@@ -66,21 +58,28 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 {downloads}
 
-**What's new for Desktop & CLI in v0.3.3:**
-- **Keep sessions awake & leave the screen on (#63, thanks @BoYanZh):** Adds `--keep-active` and `--leave-screen-on` to `skyphone run` / `skyphone up`, so idle wireless sessions do not hit the screen timeout and exiting does not force the phone back to sleep.
-- **Choose the hardware video encoder (#55, closes #54, thanks @Echolonius):** Adds `--video-encoder` and `SCRCPY_VIDEO_ENCODER` to pin a specific hardware encoder, avoiding crashes from broken default encoders (such as on Android 9 devices).
-- **Accurate `skyphone serve` session lifecycle (#51, closes #47):** Finished sessions are recorded and evicted instead of showing as running forever, and `wait_ms` timeouts return a distinct `504` with `timed_out: true`.
-- **Recognize ChatGPT Pro Lite (#62, thanks @BoYanZh):** CLI plan checks and `skyphone doctor` now recognize ChatGPT Pro Lite as a paid plan.
-- **Stabilized `doctor` & CI tests (#50):** Fixed intermittent false "no device" reports in `skyphone doctor` and flaky Ubuntu CI tests.
-- **Docs: endpoint, credential & risk notes (#56, closes #20, thanks @Echolonius):** Clarified the Skydive endpoint, local credential copies, and device-control risks in the documentation.
+> [!IMPORTANT]
+> **Security fix & breaking change for `skyphone serve` callers (#72)**
+>
+> **English:** `skyphone serve` now requires `Authorization: Bearer <token>` on every route except `GET /healthz` (`/v1/sessions`, `/v1/notifications`, `/v1/tasks`, `/stop`), and returns `401 Unauthorized` without a valid token. If you call the local HTTP API directly, pass the token as follows:
+> - **Set your own token (recommended):** start with `skyphone serve --token <your-secret>` or `SKYPHONE_SERVE_TOKEN=<your-secret> skyphone serve` (non-empty printable ASCII, no whitespace).
+> - **Auto-generated token:** if you omit both, `skyphone serve` generates a new random one-time token on each startup and prints it to stdout (`skyphone serve API token for this run (send as 'Authorization: Bearer <token>'): <token>`); it is not saved to any file.
+> - **Send it on every request:** add `-H "Authorization: Bearer <token>"`, e.g. `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/v1/sessions`.
+> - **Host / Origin checks:** every request (including `/healthz`) must use a `localhost` or IP-literal `Host` (loopback IPs only when bound to loopback), and any browser `Origin` must be `http(s)://localhost` or an allowed IP literal — domain names and `Origin: null` are rejected to block DNS rebinding and cross-site browser requests.
+>
+> **中文：** `skyphone serve` 本地 HTTP API 现在除 `GET /healthz` 外的所有接口（`/v1/sessions`、`/v1/notifications`、`/v1/tasks`、`/stop`）都必须携带 `Authorization: Bearer <token>` 请求头，否则返回 `401 Unauthorized`。如果你直接调用该 HTTP 接口，升级后请按以下方式获取并传递 token：
+> - **自行指定 token（推荐）：** 启动时加上 `skyphone serve --token <你的密钥>`，或设置环境变量 `SKYPHONE_SERVE_TOKEN=<你的密钥> skyphone serve`（需为非空可见 ASCII 字符、不含空白）。
+> - **自动生成一次性 token：** 若未指定，`skyphone serve` 每次启动都会生成随机 token 并打印到标准输出（`skyphone serve API token for this run (send as 'Authorization: Bearer <token>'): <token>`），不会写入任何文件。
+> - **每次请求携带请求头：** 例如 `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/v1/sessions`。
+> - **Host / Origin 校验：** 所有请求（含 `/healthz`）的 `Host` 必须为 `localhost` 或 IP 字面量（绑定回环地址时仅允许回环 IP），浏览器请求的 `Origin`（如有）也须为 `http(s)://localhost` 或允许的 IP 字面量；域名与 `Origin: null` 会被拒绝，以防御 DNS 重绑定与跨站请求。
 
-**桌面版与命令行 v0.3.3 更新：**
-- **保持会话唤醒与退出不熄屏（#63，感谢 @BoYanZh）：** `skyphone run` / `skyphone up` 新增 `--keep-active` 与 `--leave-screen-on`，避免无线空闲会话触发系统息屏超时，退出时也不强制手机重新息屏。
-- **指定硬编编码器（#55，关闭 #54，感谢 @Echolonius）：** 新增 `--video-encoder` 与 `SCRCPY_VIDEO_ENCODER` 指定硬编编码器，规避部分设备（如 Android 9）默认编码器崩溃导致的画面中断。
-- **修复 `skyphone serve` 会话状态（#51，关闭 #47）：** 已结束会话会正确记录并清理，不再永远显示运行中；`wait_ms` 超时返回明确的 `504` 与 `timed_out: true`，便于区分。
-- **识别 ChatGPT Pro Lite 套餐（#62，感谢 @BoYanZh）：** CLI 套餐检查与 `skyphone doctor` 现已识别 ChatGPT Pro Lite 付费套餐。
-- **修复 `doctor` 误报与 CI 偶发失败（#50）：** 修复 `skyphone doctor` 偶发误报无设备的问题，并稳定 Ubuntu CI 偶发失败的测试。
-- **文档：接口、凭据与风险说明（#56，关闭 #20，感谢 @Echolonius）：** 补充 Skydive 接口、本机凭据副本与设备控制风险的说明。
+**What's new for Desktop & CLI in v0.3.4:**
+- **Security: Bearer token & Host/Origin validation on `skyphone serve` (#72):** Protects the local HTTP API against unauthorized local processes, DNS rebinding and cross-site browser requests; see the upgrade notice above for how to pass the token.
+- **Experimental Windows x64 USB iPhone preview & HID control (#33, thanks @tgeat):** Stream an iPhone screen over USB and send touch/keyboard HID input on Windows without a Mac or WebDriverAgent. This is **opt-in**: the published Windows desktop installers and CLI archives keep it disabled by default. To try it, build from source on Windows x64 (`--features ios` for the CLI, `--features windows-iphone-usb` for the desktop app) and set up the Python worker via `scripts/windows-ios/build.ps1` as documented in `docs/windows-iphone-usb.md` (requires Apple Mobile Device Service, an unlocked trusted iPhone in portrait with Developer Mode enabled).
+
+**桌面版与命令行 v0.3.4 更新：**
+- **安全修复：`skyphone serve` 新增 Bearer Token 鉴权与 Host/Origin 校验（#72）：** 防止本机未授权进程、DNS 重绑定与跨站网页请求调用本地 HTTP API；升级后的 token 获取与传递方式见上方提示。
+- **实验性 Windows x64 USB 连接 iPhone 投屏与 HID 控制（#33，感谢 @tgeat）：** 在 Windows 上无需 Mac 或 WebDriverAgent，即可通过 USB 预览 iPhone 画面并进行触控/键盘 HID 控制。该功能为**可选开启（opt-in）**，本次发布的 Windows 桌面安装包与 CLI 压缩包默认均未开启；如需体验，请在 Windows x64 上从源码构建（CLI 加 `--features ios`，桌面端加 `--features windows-iphone-usb`），并按 `docs/windows-iphone-usb.md` 运行 `scripts/windows-ios/build.ps1` 配置 Python worker（需 Apple Mobile Device Service、已解锁并信任电脑的竖屏 iPhone 且开启开发者模式）。
 
 **Desktop preview & control:** Discover devices and preview locally before ChatGPT sign-in (no account quota used); sign in with a paid ChatGPT account with Skydive access for voice or text control. Only computer-based Android control requires ADB.
 
