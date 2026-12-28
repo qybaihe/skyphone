@@ -21,7 +21,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
-import androidx.core.content.IntentCompat
 import com.skyphone.overlay.marks.MarkWindow
 import com.skyphone.overlay.MainActivity
 import com.skyphone.overlay.OverlayLog
@@ -184,7 +183,9 @@ class OverlayService : Service() {
                 permissions = intent.getLongExtra("permissions", 0)
                 startupJob = scope.launch {
                     try {
-                        val data = requireNotNull(IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java))
+                        val data = requireNotNull(
+                            androidx.core.content.IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java)
+                        )
                         val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                         require(code == Activity.RESULT_OK)
                         startForeground(NOTIF_ID, buildNotification("连接中"),
