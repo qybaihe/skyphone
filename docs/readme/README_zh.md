@@ -10,7 +10,7 @@
 
 **[🤖 电脑端一句话配置](#one-sentence-setup)** · **[下载安卓版 (APK)](#android)** · v0.3.2
 
-安卓 13 及以上可独立运行，无需电脑、USB 或 ADB。
+安卓 11 及以上可独立运行，无需电脑、USB 或 ADB。
 
 [🌐 官方网站](https://skyphone.dev) · [💬 社区讨论](https://github.com/qybaihe/skyphone/discussions) · [一句话配置](#one-sentence-setup) · [安卓应用](#android) · [桌面应用](#desktop-app) · [下载](#downloads) · [CLI · 快速上手](#quick-start) · [接入 AI Agent](#use-with-ai-agents) · [📖 命令参考](#command-reference) · [常见问题](#faq)
 
@@ -37,9 +37,9 @@
 
 ## 只用手机
 
-**Android 13+** · [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk)
+**Android 11+** · [构建说明](../../android/README.md)
 
-在 Android 13 及以上版本中，已签名的 APK 可独立运行，无需电脑、USB 或 ADB。**v0.3.1 起支持直接调起手机浏览器登录 ChatGPT，无需电脑**；已有有效会话的设备可继续正常使用。请开启无障碍服务、授权麦克风，并在每次会话时同意屏幕共享。默认使用语音，无需悬浮窗权限。
+Android 11 和 12 请使用当前源码构建。已发布的 [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) 需要 API 33 及以上。**v0.3.1 起支持直接调起手机浏览器登录 ChatGPT，无需电脑**；已有有效会话的设备可继续正常使用。请开启无障碍服务、授权麦克风，并在每次会话时同意屏幕共享。默认使用语音，无需悬浮窗权限。
 
 > 试着说「打开设置，看看还剩多少电」。
 

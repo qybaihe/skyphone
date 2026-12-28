@@ -10,7 +10,7 @@
 
 **[🤖 One-Sentence Setup for Computers](#one-sentence-setup)** · **[Android download (APK)](#android)** · v0.3.2
 
-On Android 13+, the standalone app runs with no computer, USB or ADB required.
+On Android 11+, the standalone app runs without a computer, USB or ADB.
 
 [🌐 Official Website](https://skyphone.dev) · [💬 Discussions](https://github.com/qybaihe/skyphone/discussions) · [One-Sentence Setup](#one-sentence-setup) · [Android App](#android) · [Desktop App](#desktop-app) · [Downloads](#downloads) · [CLI · Quick Start](#quick-start) · [AI Agents](#use-with-ai-agents) · [📖 Command Reference](#command-reference) · [FAQ](#faq)
 
@@ -37,9 +37,9 @@ Prefer a visual app or manual commands? Get the [Desktop App & downloads](#deskt
 
 ## On your phone
 
-**Android 13+** · [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk)
+**Android 11+** · [Build from source](android/README.md)
 
-On Android 13+, the signed APK runs standalone without a computer, USB or ADB. **Starting in v0.3.1, you can sign in to ChatGPT directly in your phone's browser — no computer needed**; devices with an existing valid session can continue using it. Enable the accessibility service, allow microphone access for voice, and approve screen sharing for each session. Voice is the default and no overlay permission is needed.
+On Android 11 and 12, build the app from the current source. The published [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) requires API 33 or later. **Starting in v0.3.1, you can sign in to ChatGPT directly in your phone's browser — no computer needed**; devices with an existing valid session can continue using it. Enable the accessibility service, allow microphone access for voice, and approve screen sharing for each session. Voice is the default and no overlay permission is needed.
 
 > Try saying “Open Settings and check the battery level.”
 

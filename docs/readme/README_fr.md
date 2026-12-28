@@ -10,7 +10,7 @@
 
 **[🤖 Configuration en une phrase sur ordinateur](#one-sentence-setup)** · **[Télécharger pour Android (APK)](#android)** · v0.3.2
 
-Sous Android 13 ou version ultérieure, l’application fonctionne seule, sans ordinateur, USB ni ADB.
+À partir d’Android 11, l’application fonctionne sans ordinateur, USB ni ADB.
 
 [🌐 Site officiel](https://skyphone.dev) · [💬 Discussions](https://github.com/qybaihe/skyphone/discussions) · [Configuration en une phrase](#one-sentence-setup) · [Application Android](#android) · [Application de bureau](#desktop-app) · [Téléchargements](#downloads) · [CLI · Démarrage rapide](#quick-start) · [Agents IA](#use-with-ai-agents) · [📖 Référence des commandes](#command-reference) · [FAQ](#faq)
 
@@ -37,9 +37,9 @@ Vous préférez une interface graphique ou saisir les commandes vous-même ? Con
 
 ## Sur le téléphone seul
 
-**Android 13+** · [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk)
+**Android 11+** · [Guide de compilation](../../android/README.md)
 
-Sous Android 13 ou version ultérieure, l’APK signé fonctionne de façon autonome, sans ordinateur, USB ni ADB. **À partir de v0.3.1, vous pouvez vous connecter à ChatGPT directement dans le navigateur de votre téléphone, sans ordinateur** ; les appareils disposant déjà d’une session valide peuvent continuer à l’utiliser. Activez le service d’accessibilité, autorisez le micro et approuvez le partage d’écran à chaque session. La voix est activée par défaut et aucune autorisation de superposition n’est nécessaire.
+Sous Android 11 et 12, compilez l’application à partir du code source actuel. Le fichier [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) nécessite le niveau d’API 33 ou supérieur. **À partir de v0.3.1, vous pouvez vous connecter à ChatGPT directement dans le navigateur de votre téléphone, sans ordinateur** ; les appareils disposant déjà d’une session valide peuvent continuer à l’utiliser. Activez le service d’accessibilité, autorisez le micro et approuvez le partage d’écran à chaque session. La voix est activée par défaut et aucune autorisation de superposition n’est nécessaire.
 
 > Essayez de dire « Ouvre les paramètres et vérifie le niveau de la batterie ».
 

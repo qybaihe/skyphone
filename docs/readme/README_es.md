@@ -10,7 +10,7 @@
 
 **[🤖 Configuración en una frase para ordenador](#one-sentence-setup)** · **[Descargar para Android (APK)](#android)** · v0.3.2
 
-En Android 13 o superior, la app funciona sola sin ordenador, USB ni ADB.
+En Android 11 o superior, la app funciona sin ordenador, USB ni ADB.
 
 [🌐 Sitio web oficial](https://skyphone.dev) · [💬 Discusiones](https://github.com/qybaihe/skyphone/discussions) · [Configuración en una frase](#one-sentence-setup) · [Aplicación Android](#android) · [Aplicación de escritorio](#desktop-app) · [Descargas](#downloads) · [CLI · Inicio rápido](#quick-start) · [Agentes de IA](#use-with-ai-agents) · [📖 Referencia de comandos](#command-reference) · [FAQ](#faq)
 
@@ -37,9 +37,9 @@ Configura e inicia https://github.com/qybaihe/skyphone (instala el CLI junto con
 
 ## Solo con el móvil
 
-**Android 13+** · [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk)
+**Android 11+** · [Instrucciones de compilación](../../android/README.md)
 
-En Android 13 o superior, el APK firmado funciona de forma independiente sin ordenador, USB ni ADB. **A partir de v0.3.1 puedes iniciar sesión en ChatGPT directamente desde el navegador de tu móvil, sin ordenador**; los dispositivos con una sesión válida existente pueden seguir usándola. Activa el servicio de accesibilidad, autoriza el micrófono y permite compartir la pantalla en cada sesión. La voz es la opción predeterminada y no hace falta permiso de superposición.
+En Android 11 y 12, compila la app a partir del código fuente actual. El archivo publicado [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) requiere el nivel de API 33 o superior. **A partir de v0.3.1 puedes iniciar sesión en ChatGPT directamente desde el navegador de tu móvil, sin ordenador**; los dispositivos con una sesión válida existente pueden seguir usándola. Activa el servicio de accesibilidad, autoriza el micrófono y permite compartir la pantalla en cada sesión. La voz es la opción predeterminada y no hace falta permiso de superposición.
 
 > Prueba a decir «Abre Ajustes y comprueba la batería».
 

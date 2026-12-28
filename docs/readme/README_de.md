@@ -10,7 +10,7 @@
 
 **[🤖 Ein-Satz-Setup für den Computer](#one-sentence-setup)** · **[Android-Download (APK)](#android)** · v0.3.2
 
-Unter Android 13+ läuft die eigenständige App ganz ohne Computer, USB oder ADB.
+Ab Android 11 läuft die App eigenständig ohne Computer, USB oder ADB.
 
 [🌐 Offizielle Website](https://skyphone.dev) · [💬 Diskussionen](https://github.com/qybaihe/skyphone/discussions) · [Ein-Satz-Setup](#one-sentence-setup) · [Android-App](#android) · [Desktop-App](#desktop-app) · [Downloads](#downloads) · [CLI · Schnellstart](#quick-start) · [KI-Agenten](#use-with-ai-agents) · [📖 Befehlsreferenz](#command-reference) · [FAQ](#faq)
 
@@ -37,9 +37,9 @@ Du bevorzugst eine App mit Fenster oder manuelle Befehle? Sieh dir die [Desktop-
 
 ## Direkt auf dem Smartphone
 
-**Android 13+** · [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk)
+**Android 11+** · [Build-Anleitung](../../android/README.md)
 
-Ab Android 13 läuft die signierte APK eigenständig ohne Computer, USB oder ADB. **Ab v0.3.1 kannst du dich direkt im Browser deines Smartphones bei ChatGPT anmelden – ganz ohne Computer**; Geräte mit einer bereits gültigen Sitzung können sie weiterhin nutzen. Aktiviere den Bedienungshilfedienst, gib das Mikrofon für Sprache frei und bestätige die Bildschirmfreigabe für jede Sitzung. Sprache ist voreingestellt; eine Overlay-Berechtigung ist unnötig.
+Unter Android 11 und 12 musst du die App aus dem aktuellen Quellcode bauen. Die veröffentlichte Datei [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) setzt mindestens API-Level 33 voraus. **Ab v0.3.1 kannst du dich direkt im Browser deines Smartphones bei ChatGPT anmelden – ganz ohne Computer**; Geräte mit einer bereits gültigen Sitzung können sie weiterhin nutzen. Aktiviere den Bedienungshilfedienst, gib das Mikrofon für Sprache frei und bestätige die Bildschirmfreigabe für jede Sitzung. Sprache ist voreingestellt; eine Overlay-Berechtigung ist unnötig.
 
 > Sag „Öffne die Einstellungen und prüfe den Akkustand.“
 

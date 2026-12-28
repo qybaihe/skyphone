@@ -10,7 +10,7 @@
 
 **[🤖 컴퓨터용 한 문장 설정](#one-sentence-setup)** · **[Android 다운로드 (APK)](#android)** · v0.3.2
 
-Android 13 이상에서는 단독으로 실행되며 컴퓨터, USB, ADB가 필요 없습니다.
+Android 11 이상에서는 컴퓨터, USB, ADB 없이 앱을 단독으로 실행할 수 있습니다.
 
 [🌐 공식 웹사이트](https://skyphone.dev) · [💬 토론](https://github.com/qybaihe/skyphone/discussions) · [한 문장 설정](#one-sentence-setup) · [Android 앱](#android) · [데스크톱 앱](#desktop-app) · [다운로드](#downloads) · [CLI · 빠른 시작](#quick-start) · [AI 에이전트 연동](#use-with-ai-agents) · [📖 명령어 레퍼런스](#command-reference) · [FAQ](#faq)
 
@@ -37,9 +37,9 @@ https://github.com/qybaihe/skyphone 을 설치하고 시작해 줘(CLI와 Agent 
 
 ## 휴대폰만 사용하기
 
-**Android 13+** · [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk)
+**Android 11+** · [빌드 방법](../../android/README.md)
 
-Android 13 이상에서는 서명된 APK가 컴퓨터, USB 또는 ADB 없이 독립 실행됩니다. **v0.3.1부터 스마트폰 브라우저에서 바로 ChatGPT에 로그인할 수 있으며 컴퓨터가 필요 없습니다**. 유효한 세션이 이미 있는 기기에서는 계속 사용할 수 있습니다. 접근성 서비스와 마이크 권한을 허용하고 매 세션마다 화면 공유를 승인하세요. 기본 입력 방식은 음성이며 다른 앱 위에 표시 권한은 필요 없습니다.
+Android 11과 12에서는 현재 소스 코드로 앱을 빌드하세요. 배포된 [skyphone-v0.3.2-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.2/skyphone-v0.3.2-android.apk) 파일은 API 수준 33 이상에서 설치할 수 있습니다. **v0.3.1부터 스마트폰 브라우저에서 바로 ChatGPT에 로그인할 수 있으며 컴퓨터가 필요 없습니다**. 유효한 세션이 이미 있는 기기에서는 계속 사용할 수 있습니다. 접근성 서비스와 마이크 권한을 허용하고 매 세션마다 화면 공유를 승인하세요. 기본 입력 방식은 음성이며 다른 앱 위에 표시 권한은 필요 없습니다.
 
 > “설정을 열고 배터리 잔량을 확인해 줘”라고 말해 보세요.
 
