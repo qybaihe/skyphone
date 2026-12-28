@@ -502,8 +502,9 @@ cargo build --release --features ios
   - **コーデックとフォールバック：** Skydive（`/realtime/sd`）は現在 **H.264 のみ**をネゴシエートします。`--video-codec h265` は `--dry-run` または SDP アンサーで H.265 をネゴシエートするエンドポイント向けです。H.264 が停滞した場合、自動フォールバックはリモート SDP が H.265 をネゴシエートした時のみ H.265 に切り替わります（それ以外は H.264 キャプチャを再起動）。`--no-codec-fallback` でこの自動フォールバック/再起動を無効にできます。
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Claude Code、Codex、Cursor などの MCP クライアント向けに stdio JSON-RPC 2.0 MCP サーバーを実行します。`start_session` は `"mic": "computer|phone"` を受け付けます（不正な値はエラーになります）。
-- **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
+- **`skyphone serve [--addr 127.0.0.1:8787] [--token <token>] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
   - ローカル HTTP API：`GET /healthz`、`GET /v1/sessions`、`GET /v1/notifications`（`?serial=...&include_ongoing=true&package=...`）、`POST /v1/tasks`（`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` または全停止用の `{}`）。
+  - **認証とローカルオリジン検証：** `GET /healthz` 以外のすべてのエンドポイントで `Authorization: Bearer <token>` が必要です（`--token` または `SKYPHONE_SERVE_TOKEN` で指定。省略時は起動時に使い捨てのランダムトークンが生成・表示されます）。DNS リバインディングやブラウザからのクロスサイトリクエストを防ぐため、すべてのリクエストで `Host`（および存在する場合は `Origin`）が `localhost` または IP リテラルであることを検証します。
 
 ---
 

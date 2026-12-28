@@ -502,8 +502,9 @@ cargo build --release --features ios
   - **코덱 및 자동 대체:** Skydive(`/realtime/sd`)는 현재 **H.264만** 협상합니다. `--video-codec h265`는 `--dry-run`이나 SDP 응답에서 H.265를 협상하는 엔드포인트용입니다. H.264가 멈추면 원격 SDP가 H.265를 협상한 경우에만 H.265로 자동 전환하고(그렇지 않으면 H.264 캡처를 재시작), `--no-codec-fallback`은 이 자동 자동 대체/재시작을 끕니다.
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - Claude Code, Codex, Cursor 등 MCP 클라이언트를 위한 stdio JSON-RPC 2.0 MCP 서버를 실행합니다.`start_session`은 `"mic": "computer|phone"`을 지원합니다(잘못된 값은 오류를 반환).
-- **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
+- **`skyphone serve [--addr 127.0.0.1:8787] [--token <token>] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
   - 로컬 HTTP API: `GET /healthz`, `GET /v1/sessions`, `GET /v1/notifications`(`?serial=...&include_ongoing=true&package=...`), `POST /v1/tasks`(`{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`), `POST /stop`(`{"serial": "..."}` 또는 전체 중지용 `{}`).
+  - **인증 및 로컬 출처 검증:** `GET /healthz`를 제외한 모든 엔드포인트는 `Authorization: Bearer <token>`이 필요합니다(`--token` 또는 `SKYPHONE_SERVE_TOKEN`으로 설정; 생략 시 시작 시 일회용 무작위 토큰이 생성되어 출력됩니다). DNS 리바인딩 및 브라우저 교차 사이트 요청을 차단하기 위해 모든 요청의 `Host`(및 있는 경우 `Origin`)가 `localhost` 또는 IP 리터럴인지 검증합니다.
 
 ---
 

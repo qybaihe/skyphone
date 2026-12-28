@@ -521,6 +521,17 @@ pub fn parse_video_encoder(raw: &str) -> Result<String, String> {
     }
 }
 
+pub fn parse_serve_token(raw: &str) -> Result<String, String> {
+    if crate::serve::is_valid_serve_token(raw) {
+        Ok(raw.to_owned())
+    } else {
+        Err(
+            "invalid serve API token: must be non-empty printable ASCII without whitespace"
+                .to_owned(),
+        )
+    }
+}
+
 pub fn resolve_model(speed: SpeedTier, model_override: Option<&str>) -> String {
     model_override
         .map(str::trim)
@@ -676,6 +687,10 @@ pub struct ServeArgs {
     /// Address to bind the local HTTP API
     #[arg(long, default_value = "127.0.0.1:8787")]
     pub addr: SocketAddr,
+
+    /// Bearer token required on API requests (env: SKYPHONE_SERVE_TOKEN); generates and prints a one-time token at startup when omitted
+    #[arg(long, env = "SKYPHONE_SERVE_TOKEN", value_parser = parse_serve_token)]
+    pub token: Option<String>,
 
     /// Device serial (auto-selected when exactly one device is online)
     #[arg(long, short = 'd', visible_short_alias = 's')]
@@ -843,7 +858,32 @@ mod tests {
         assert!(ReasoningEffort::from_str("ultra", false).is_err());
 
         let cli = Cli::try_parse_from(["skyphone", "serve", "--addr", "127.0.0.1:8787"]).unwrap();
-        assert!(matches!(cli.command, Command::Serve(_)));
+        match cli.command {
+            Command::Serve(s) => assert_eq!(s.token, None),
+            _ => panic!("expected serve"),
+        }
+
+        let cli =
+            Cli::try_parse_from(["skyphone", "serve", "--token", "test-token_123.abc+/="]).unwrap();
+        match cli.command {
+            Command::Serve(s) => assert_eq!(s.token.as_deref(), Some("test-token_123.abc+/=")),
+            _ => panic!("expected serve"),
+        }
+
+        for bad in [
+            "",
+            " ",
+            " leading",
+            "trailing ",
+            "has space",
+            "tab\tchar",
+            "line\nfeed",
+        ] {
+            assert!(
+                Cli::try_parse_from(["skyphone", "serve", "--token", bad]).is_err(),
+                "expected invalid --token {bad:?} to be rejected"
+            );
+        }
 
         let cli = Cli::try_parse_from([
             "skyphone",

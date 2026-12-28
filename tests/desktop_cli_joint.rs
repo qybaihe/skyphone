@@ -522,7 +522,15 @@ async fn desktop_preview_and_cli_signal_shutdown_isolate_devices_and_leave_no_re
     let serve_file = std::fs::File::create(&serve_log).unwrap();
     let mut serve_cmd = tokio::process::Command::from(h.cli_command("/slow"));
     let mut serve_child = serve_cmd
-        .args(["serve", "-s", "emu-cli", "--addr", &addr])
+        .args([
+            "serve",
+            "-s",
+            "emu-cli",
+            "--addr",
+            &addr,
+            "--token",
+            "joint-serve-test-token",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::from(serve_file.try_clone().unwrap()))
         .stderr(Stdio::from(serve_file))
@@ -548,6 +556,7 @@ async fn desktop_preview_and_cli_signal_shutdown_isolate_devices_and_leave_no_re
     let b1 = base.clone();
     let active = tokio::spawn(async move {
         c1.post(format!("{b1}/v1/tasks"))
+            .bearer_auth("joint-serve-test-token")
             .json(&json!({"text":"hold","wait_ms":30000}))
             .send()
             .await
@@ -564,6 +573,7 @@ async fn desktop_preview_and_cli_signal_shutdown_isolate_devices_and_leave_no_re
     let b2 = base.clone();
     let queued = tokio::spawn(async move {
         c2.post(format!("{b2}/v1/tasks"))
+            .bearer_auth("joint-serve-test-token")
             .json(&json!({"text":"queued","wait_ms":30000}))
             .send()
             .await

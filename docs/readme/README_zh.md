@@ -502,8 +502,9 @@ cargo build --release --features ios
   - **编码格式与回退：** Skydive（`/realtime/sd`）目前仅协商 **H.264**；`--video-codec h265` 用于 `--dry-run` 或 SDP 应答协商为 H.265 的端点。若 H.264 卡顿，自动回退仅在远端 SDP 支持 H.265 时切换至 H.265（否则重启 H.264 采集）；`--no-codec-fallback` 可关闭该自动回退/重启行为。
 - **`skyphone mcp [--uiautomator] [--phone-audio] [--mic computer|phone]`**
   - 启动基于 stdio 的 JSON-RPC 2.0 MCP 服务，供 Claude Code、Codex、Cursor 及其他 MCP 客户端调用。`start_session` 支持 `"mic": "computer|phone"` 参数（非法值会明确报错）。
-- **`skyphone serve [--addr 127.0.0.1:8787] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
+- **`skyphone serve [--addr 127.0.0.1:8787] [--token <token>] [--device <serial>] [--max-long-edge 1056] [--fps <n>] [--bitrate <bps>] [--display <id>] [--video-codec h264|h265] [--speed default|ultrafast] [--model <slug>] [--reasoning low|medium|high|xhigh] [--uiautomator] [--phone-audio] [--mic computer|phone] [--secure-hint <true|false>] [--no-clipboard-restore]`**
   - 本地 HTTP API：`GET /healthz`、`GET /v1/sessions`、`GET /v1/notifications`（`?serial=...&include_ongoing=true&package=...`）、`POST /v1/tasks`（请求体 `{"serial": "...", "text": "...", "wait_ms": 30000, "speed": "default|ultrafast", "model": "<slug>", "mic": "computer|phone"}`）、`POST /stop`（`{"serial": "..."}` 或 `{}` 停止全部）。
+  - **鉴权与本地来源校验：** 除 `GET /healthz` 外，所有接口均要求携带 `Authorization: Bearer <token>`（通过 `--token` 或 `SKYPHONE_SERVE_TOKEN` 设置；未指定时启动时会生成并打印一次性随机 token）。所有请求的 `Host`（以及存在时的 `Origin`）必须是 `localhost` 或 IP 字面量，以防 DNS rebinding 与浏览器跨站请求。
 
 ---
 

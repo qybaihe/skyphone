@@ -92,6 +92,8 @@ elif args and args[0] == "shell" and "scid=" in args[1] and "app_process" in arg
     time.sleep(30)
 "#;
 
+const TEST_SERVE_TOKEN: &str = "serve-shutdown-test-token";
+
 struct ServeHarness {
     _tmp: tempfile::TempDir,
     home: PathBuf,
@@ -309,7 +311,15 @@ impl ServeHarness {
             .env("PATH", "/usr/bin:/bin")
             .env("RUST_LOG", "skyphone=info")
             .current_dir(&self.home)
-            .args(["serve", "-s", "emu-target", "--addr", &addr]);
+            .args([
+                "serve",
+                "-s",
+                "emu-target",
+                "--addr",
+                &addr,
+                "--token",
+                TEST_SERVE_TOKEN,
+            ]);
         let child = tokio::process::Command::from(cmd)
             .stdin(Stdio::null())
             .stdout(Stdio::from(log_file))
@@ -418,6 +428,23 @@ async fn wait_until(mut cond: impl FnMut() -> bool, timeout: Duration) -> bool {
     cond()
 }
 
+fn probe_client() -> reqwest::Client {
+    reqwest::Client::builder().no_proxy().build().unwrap()
+}
+
+fn authed_client() -> reqwest::Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::AUTHORIZATION,
+        format!("Bearer {TEST_SERVE_TOKEN}").parse().unwrap(),
+    );
+    reqwest::Client::builder()
+        .no_proxy()
+        .default_headers(headers)
+        .build()
+        .unwrap()
+}
+
 async fn wait_healthz(client: &reqwest::Client, base: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     let url = format!("{base}/healthz");
@@ -467,11 +494,37 @@ async fn wait_exit_ok(child: &mut tokio::process::Child, timeout: Duration, log_
 #[tokio::test]
 async fn serve_idle_after_task_exits_cleanly_on_sigterm_and_ctrl_c() {
     let Some(h) = ServeHarness::new() else { return };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = authed_client();
 
     for sig in [libc::SIGTERM, libc::SIGINT] {
         let (mut child, pid, base, log_path) = h.spawn_serve("/forbidden");
-        wait_healthz(&client, &base).await;
+        wait_healthz(&probe_client(), &base).await;
+
+        if sig == libc::SIGTERM {
+            let unauth = probe_client()
+                .get(format!("{base}/v1/sessions"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+            let bad_host = client
+                .get(format!("{base}/v1/sessions"))
+                .header(reqwest::header::HOST, "evil.example:8787")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(bad_host.status(), reqwest::StatusCode::FORBIDDEN);
+
+            let bad_origin = client
+                .post(format!("{base}/stop"))
+                .header(reqwest::header::ORIGIN, "https://evil.example")
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(bad_origin.status(), reqwest::StatusCode::FORBIDDEN);
+        }
 
         // Complete one task so `run_session` has installed tokio signal handlers, then go idle.
         let resp = client
@@ -493,9 +546,9 @@ async fn serve_idle_after_task_exits_cleanly_on_sigterm_and_ctrl_c() {
 #[tokio::test]
 async fn serve_sigterm_during_stalled_task_cancels_and_cleans_up() {
     let Some(h) = ServeHarness::new() else { return };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = authed_client();
     let (mut child, pid, base, log_path) = h.spawn_serve("/slow");
-    wait_healthz(&client, &base).await;
+    wait_healthz(&probe_client(), &base).await;
 
     let task_client = client.clone();
     let task_base = base.clone();
@@ -535,9 +588,9 @@ async fn serve_sigterm_during_stalled_task_cancels_and_cleans_up() {
 #[tokio::test]
 async fn serve_http_stop_and_ctrl_c_during_established_webrtc_session() {
     let Some(h) = ServeHarness::new() else { return };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = authed_client();
     let (mut child, pid, base, log_path) = h.spawn_serve("/webrtc");
-    wait_healthz(&client, &base).await;
+    wait_healthz(&probe_client(), &base).await;
 
     // 1. HTTP /stop cancels only the target session and keeps `serve` running.
     let c1 = client.clone();
@@ -660,11 +713,11 @@ async fn post_stop(client: &reqwest::Client, base: &str, body: Value) -> u64 {
 #[tokio::test]
 async fn serve_sessions_lists_only_running_tasks_and_stop_ignores_finished_ones() {
     let Some(h) = ServeHarness::new() else { return };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = authed_client();
 
     // 1. Live WebRTC task appears as running; after /stop it is evicted and never re-counted.
     let (mut child, pid, base, log_path) = h.spawn_serve("/webrtc");
-    wait_healthz(&client, &base).await;
+    wait_healthz(&probe_client(), &base).await;
     assert!(get_sessions(&client, &base).await.is_empty());
     assert_eq!(post_stop(&client, &base, json!({})).await, 0);
 
@@ -714,7 +767,7 @@ async fn serve_sessions_lists_only_running_tasks_and_stop_ignores_finished_ones(
 
     // 2. Repeated failing tasks never accumulate registry entries and surface their error.
     let (mut child, pid, base, log_path) = h.spawn_serve("/forbidden");
-    wait_healthz(&client, &base).await;
+    wait_healthz(&probe_client(), &base).await;
     for _ in 0..3 {
         let resp = client
             .post(format!("{base}/v1/tasks"))
@@ -739,9 +792,9 @@ async fn serve_sessions_lists_only_running_tasks_and_stop_ignores_finished_ones(
 #[tokio::test]
 async fn serve_wait_ms_timeout_returns_504_and_cleans_up_session() {
     let Some(h) = ServeHarness::new() else { return };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = authed_client();
     let (mut child, pid, base, log_path) = h.spawn_serve("/slow");
-    wait_healthz(&client, &base).await;
+    wait_healthz(&probe_client(), &base).await;
 
     let started = Instant::now();
     let resp = client

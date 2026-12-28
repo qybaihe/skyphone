@@ -1,15 +1,21 @@
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use anyhow::{bail, Result};
+use axum::extract::{Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderName, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::sync::{watch, Mutex};
 
 use crate::adb::Adb;
@@ -135,7 +141,260 @@ fn terminal_summary(stop_reason: &str) -> SessionSummary {
     }
 }
 
+/// Tokens must round-trip unambiguously inside an `Authorization: Bearer <token>` header:
+/// non-empty visible ASCII (`0x21..=0x7E`), no whitespace, control bytes, or non-ASCII.
+pub fn is_valid_serve_token(raw: &str) -> bool {
+    !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn generate_ephemeral_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn token_digest(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+
+fn constant_time_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(*x ^ *y);
+    }
+    std::hint::black_box(diff) == 0
+}
+
+/// Parses an RFC 7235 `Authorization` header value carrying a Bearer credential.
+/// The scheme is case-insensitive and separated by `1*SP`; the credential must be a
+/// valid token with no leading tab, embedded space, or trailing whitespace.
+fn bearer_credential(raw: &str) -> Option<&str> {
+    let (scheme, rest) = raw.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let credential = rest.trim_start_matches(' ');
+    is_valid_serve_token(credential).then_some(credential)
+}
+
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+/// Which IP-literal `Host` / `Origin` authorities are accepted for this listener.
+/// Domain names (other than literal `localhost`) are never accepted, defeating DNS
+/// rebinding regardless of bind address; Bearer auth still gates every stateful route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostPolicy {
+    /// Bound to loopback: only `localhost` and loopback IP literals (`127.0.0.0/8`, `::1`,
+    /// IPv4-mapped loopback).
+    LoopbackOnly,
+    /// Bound to a non-loopback or unspecified address (`0.0.0.0`, `[::]`, LAN IP): also
+    /// allow syntactically valid non-loopback IP literals so LAN clients can connect by IP.
+    AnyIpLiteral,
+}
+
+impl HostPolicy {
+    fn for_bind_addr(addr: SocketAddr) -> Self {
+        if is_loopback_ip(addr.ip()) {
+            Self::LoopbackOnly
+        } else {
+            Self::AnyIpLiteral
+        }
+    }
+
+    fn allows_ip(self, ip: IpAddr) -> bool {
+        match self {
+            Self::LoopbackOnly => is_loopback_ip(ip),
+            Self::AnyIpLiteral => true,
+        }
+    }
+}
+
+fn valid_port(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 5
+        && raw.bytes().all(|b| b.is_ascii_digit())
+        && raw.parse::<u16>().is_ok()
+}
+
+/// Validates a `Host`-style authority (`host [ ":" port ]`). Accepts only `localhost`
+/// (case-insensitive, with an optional single trailing DNS root dot) and strict IP
+/// literals permitted by `policy`. Rejects domain names, userinfo (`@`), whitespace,
+/// IPv6 zone IDs, unbracketed IPv6, malformed brackets, non-decimal/short IPv4 forms
+/// (integer, hex, octal, `127.1`), and invalid ports.
+fn host_authority_allowed(raw: &str, policy: HostPolicy) -> bool {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_graphic()) || raw.contains('@') {
+        return false;
+    }
+    if let Some(rest) = raw.strip_prefix('[') {
+        let Some((inside, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if inside.is_empty() || inside.contains(['%', '[']) {
+            return false;
+        }
+        let Ok(v6) = inside.parse::<Ipv6Addr>() else {
+            return false;
+        };
+        let port_ok = after.is_empty() || after.strip_prefix(':').is_some_and(valid_port);
+        return port_ok && policy.allows_ip(IpAddr::V6(v6));
+    }
+    if raw.contains(['[', ']']) {
+        return false;
+    }
+    let (host, port_ok) = match raw.split_once(':') {
+        Some((h, p)) => (h, valid_port(p)),
+        None => (raw, true),
+    };
+    if !port_ok || host.is_empty() {
+        return false;
+    }
+    let normalized = host.strip_suffix('.').unwrap_or(host);
+    if normalized.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    match host.parse::<Ipv4Addr>() {
+        Ok(v4) => policy.allows_ip(IpAddr::V4(v4)),
+        Err(_) => false,
+    }
+}
+
+/// Validates a browser `Origin` header (`http://` or `https://` plus an allowed authority).
+/// `Origin: null`, opaque schemes, paths, queries, and multi-origin lists are rejected.
+fn origin_allowed(raw: &str, policy: HostPolicy) -> bool {
+    let Some((scheme, authority)) = raw.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    host_authority_allowed(authority, policy)
+}
+
+enum SingleHeader<'a> {
+    Missing,
+    Value(&'a str),
+    Invalid,
+}
+
+fn single_header(headers: &HeaderMap, name: HeaderName) -> SingleHeader<'_> {
+    let mut values = headers.get_all(name).iter();
+    let Some(first) = values.next() else {
+        return SingleHeader::Missing;
+    };
+    if values.next().is_some() {
+        return SingleHeader::Invalid;
+    }
+    match first.to_str() {
+        Ok(s) => SingleHeader::Value(s),
+        Err(_) => SingleHeader::Invalid,
+    }
+}
+
+#[derive(Clone)]
+struct ServeGuard {
+    token_sha256: [u8; 32],
+    host_policy: HostPolicy,
+}
+
+impl ServeGuard {
+    fn new(token: &str, bind_addr: SocketAddr) -> Self {
+        Self {
+            token_sha256: token_digest(token),
+            host_policy: HostPolicy::for_bind_addr(bind_addr),
+        }
+    }
+}
+
+/// Applied to every route (including `/healthz` and unknown paths) so DNS-rebound or
+/// cross-site browser requests are refused before routing.
+async fn guard_host_and_origin(
+    State(guard): State<ServeGuard>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let headers = req.headers();
+    let host_ok = match single_header(headers, header::HOST) {
+        SingleHeader::Value(host) => host_authority_allowed(host, guard.host_policy),
+        SingleHeader::Missing | SingleHeader::Invalid => false,
+    };
+    if !host_ok {
+        return (StatusCode::FORBIDDEN, "Host header not allowed").into_response();
+    }
+    let origin_ok = match single_header(headers, header::ORIGIN) {
+        SingleHeader::Missing => true,
+        SingleHeader::Value(origin) => origin_allowed(origin, guard.host_policy),
+        SingleHeader::Invalid => false,
+    };
+    if !origin_ok {
+        return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+    }
+    next.run(req).await
+}
+
+async fn require_bearer_token(
+    State(guard): State<ServeGuard>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let authorized = match single_header(req.headers(), header::AUTHORIZATION) {
+        SingleHeader::Value(value) => bearer_credential(value)
+            .is_some_and(|given| constant_time_eq_32(&token_digest(given), &guard.token_sha256)),
+        SingleHeader::Missing | SingleHeader::Invalid => false,
+    };
+    if !authorized {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Bearer realm=\"skyphone\"")],
+            "valid Bearer token required",
+        )
+            .into_response();
+    }
+    next.run(req).await
+}
+
+fn build_router(state: AppState, guard: ServeGuard) -> Router {
+    let protected = Router::new()
+        .route("/v1/sessions", get(list_sessions))
+        .route("/v1/notifications", get(handle_notifications))
+        .route("/v1/tasks", post(handle_task))
+        .route("/stop", post(handle_stop))
+        .route_layer(middleware::from_fn_with_state(
+            guard.clone(),
+            require_bearer_token,
+        ));
+    Router::new()
+        .route(
+            "/healthz",
+            get(|| async { Json(serde_json::json!({"ok": true})) }),
+        )
+        .merge(protected)
+        .layer(middleware::from_fn_with_state(guard, guard_host_and_origin))
+        .with_state(state)
+}
+
 pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String) -> Result<()> {
+    let (token, token_generated) = match args.token.as_deref() {
+        Some(t) => {
+            if !is_valid_serve_token(t) {
+                bail!(
+                    "invalid serve API token: must be non-empty printable ASCII without whitespace"
+                );
+            }
+            (t.to_owned(), false)
+        }
+        None => (generate_ephemeral_token(), true),
+    };
     let tier = StreamTier::default_for(
         args.device
             .as_deref()
@@ -171,21 +430,21 @@ pub async fn serve(adb: Adb, args: ServeArgs, auth_file: PathBuf, sd_url: String
         device_locks: Arc::new(Mutex::new(HashMap::new())),
         shutdown_rx,
     };
-    let app = Router::new()
-        .route(
-            "/healthz",
-            get(|| async { Json(serde_json::json!({"ok": true})) }),
-        )
-        .route("/v1/sessions", get(list_sessions))
-        .route("/v1/notifications", get(handle_notifications))
-        .route("/v1/tasks", post(handle_task))
-        .route("/stop", post(handle_stop))
-        .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind(args.addr).await?;
-    println!(
-        "skyphone serve listening on http://{}",
-        listener.local_addr()?
-    );
+    let local_addr = listener.local_addr()?;
+    let app = build_router(state.clone(), ServeGuard::new(&token, local_addr));
+    if !is_loopback_ip(local_addr.ip()) {
+        eprintln!(
+            "warning: skyphone serve is bound to non-loopback address {local_addr}; \
+             keep the Bearer token secret and restrict network access with a firewall"
+        );
+    }
+    println!("skyphone serve listening on http://{local_addr}");
+    if token_generated {
+        println!(
+            "skyphone serve API token for this run (send as 'Authorization: Bearer <token>'): {token}"
+        );
+    }
     let shutdown = crate::signal::shutdown_future().await?;
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
@@ -598,5 +857,576 @@ exit 1
         assert_eq!(arr[0]["app_name"], "美团 (Meituan)");
         assert_eq!(arr[0]["title"], "外卖已送达");
         assert_eq!(arr[0]["text"], "请凭取餐码 42 取餐");
+    }
+
+    fn test_state() -> AppState {
+        let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        AppState {
+            adb: Adb::new(PathBuf::from("adb")),
+            default_serial: None,
+            scrcpy: ScrcpyConfig::default(),
+            reasoning: "low".to_owned(),
+            speed: SpeedTier::Default,
+            model: None,
+            sd_url: "http://127.0.0.1:1".to_owned(),
+            auth_file: PathBuf::from("auth.json"),
+            secure_hint: false,
+            restore_clipboard: true,
+            uiautomator: false,
+            phone_audio: false,
+            mic: MicSource::Computer,
+            registry: SessionRegistry::new(),
+            device_locks: Arc::new(Mutex::new(HashMap::new())),
+            shutdown_rx,
+        }
+    }
+
+    #[test]
+    fn host_policy_tracks_bind_address() {
+        let cases = [
+            ("127.0.0.1:8787", HostPolicy::LoopbackOnly),
+            ("127.42.0.9:8787", HostPolicy::LoopbackOnly),
+            ("[::1]:8787", HostPolicy::LoopbackOnly),
+            ("[::ffff:127.0.0.1]:8787", HostPolicy::LoopbackOnly),
+            ("0.0.0.0:8787", HostPolicy::AnyIpLiteral),
+            ("[::]:8787", HostPolicy::AnyIpLiteral),
+            ("192.168.1.50:8787", HostPolicy::AnyIpLiteral),
+        ];
+        for (raw, expected) in cases {
+            let addr: SocketAddr = raw.parse().unwrap();
+            assert_eq!(HostPolicy::for_bind_addr(addr), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn host_authority_accepts_localhost_and_permitted_ip_literals() {
+        let loopback = HostPolicy::LoopbackOnly;
+        for host in [
+            "localhost",
+            "LOCALHOST",
+            "LocalHost:8787",
+            "localhost.",
+            "LOCALHOST.:8787",
+            "127.0.0.1",
+            "127.0.0.1:8787",
+            "127.1.2.3:8787",
+            "127.0.0.1:0",
+            "127.0.0.1:65535",
+            "[::1]",
+            "[::1]:8787",
+            "[0:0:0:0:0:0:0:1]:8787",
+            "[::ffff:127.0.0.1]:8787",
+        ] {
+            assert!(
+                host_authority_allowed(host, loopback),
+                "expected {host:?} to be allowed on loopback bind"
+            );
+        }
+
+        let any_ip = HostPolicy::AnyIpLiteral;
+        for host in [
+            "localhost:8787",
+            "127.0.0.1:8787",
+            "[::1]:8787",
+            "192.168.1.10:8787",
+            "10.0.0.5",
+            "[2001:db8::1]:8787",
+            "[fe80::1]:8787",
+        ] {
+            assert!(
+                host_authority_allowed(host, any_ip),
+                "expected {host:?} to be allowed on non-loopback bind"
+            );
+        }
+    }
+
+    #[test]
+    fn host_authority_rejects_rebinding_domains_and_malformed_inputs() {
+        let loopback = HostPolicy::LoopbackOnly;
+        for host in [
+            "",
+            ":8787",
+            "127.0.0.1:",
+            "[::1]:",
+            "evil.example",
+            "evil.example:8787",
+            "localhost.evil.example",
+            "localhost.evil.example:8787",
+            "localhost.localdomain",
+            "127.0.0.1.nip.io",
+            "127.0.0.1.nip.io:8787",
+            "localhost..",
+            "127.0.0.1.",
+            "2130706433",
+            "2130706433:8787",
+            "0x7f000001",
+            "0x7f.0.0.1",
+            "0177.0.0.1",
+            "127.1",
+            "127.0.1",
+            "127.0.0.1:65536",
+            "127.0.0.1:+8787",
+            "::1",
+            "::1:8787",
+            "[::1",
+            "[::1:8787",
+            "[::1]extra",
+            "[::1]:abc",
+            "[::1]:+80",
+            "[::1]:99999",
+            "[::1]:8787:90",
+            "[[::1]]",
+            "[::1]]",
+            "[]",
+            "[localhost]",
+            "[127.0.0.1]",
+            "[fe80::1%25lo0]",
+            "[fe80::1%lo0]:8787",
+            "user@127.0.0.1",
+            "127.0.0.1@evil.example",
+            "evil.example@127.0.0.1:8787",
+            " 127.0.0.1",
+            "127.0.0.1 ",
+            "127.0.0.1 :8787",
+            "127.0.0.1:8787\t",
+            "127.0.0.1]",
+            "0.0.0.0:8787",
+            "[::]:8787",
+            "192.168.1.10:8787",
+            "10.0.0.1",
+            "[2001:db8::1]:8787",
+            "[::ffff:192.168.1.10]:8787",
+        ] {
+            assert!(
+                !host_authority_allowed(host, loopback),
+                "expected {host:?} to be rejected on loopback bind"
+            );
+        }
+
+        let any_ip = HostPolicy::AnyIpLiteral;
+        for host in [
+            "evil.example:8787",
+            "localhost.evil.example",
+            "192.168.1.10.nip.io:8787",
+            "[fe80::1%25eth0]:8787",
+            "user@192.168.1.10",
+            "3232235522:8787",
+            "192.168.1",
+        ] {
+            assert!(
+                !host_authority_allowed(host, any_ip),
+                "expected {host:?} to be rejected even on non-loopback bind"
+            );
+        }
+    }
+
+    #[test]
+    fn origin_validation_blocks_cross_site_opaque_and_malformed_origins() {
+        let loopback = HostPolicy::LoopbackOnly;
+        for origin in [
+            "http://localhost",
+            "https://localhost:3000",
+            "HTTP://LOCALHOST.:5173",
+            "http://127.0.0.1:5173",
+            "https://[::1]:8443",
+            "http://[::ffff:127.0.0.1]:3000",
+        ] {
+            assert!(
+                origin_allowed(origin, loopback),
+                "expected origin {origin:?} to be allowed"
+            );
+        }
+
+        for origin in [
+            "",
+            "null",
+            "https://evil.example",
+            "http://localhost.evil.example:3000",
+            "http://127.0.0.1.nip.io:3000",
+            "http://192.168.1.10:3000",
+            "http://2130706433:3000",
+            "http://127.0.0.1:3000/",
+            "http://127.0.0.1:3000/path",
+            "http://127.0.0.1?a=b",
+            "http://user@127.0.0.1:3000",
+            "ftp://127.0.0.1:3000",
+            "chrome-extension://abcdef",
+            "http://localhost:3000 https://evil.example",
+            "http://127.0.0.1:3000 ",
+        ] {
+            assert!(
+                !origin_allowed(origin, loopback),
+                "expected origin {origin:?} to be rejected"
+            );
+        }
+
+        assert!(origin_allowed(
+            "http://192.168.1.10:3000",
+            HostPolicy::AnyIpLiteral
+        ));
+        assert!(!origin_allowed(
+            "https://evil.example",
+            HostPolicy::AnyIpLiteral
+        ));
+    }
+
+    #[test]
+    fn bearer_token_parsing_and_constant_time_digest_match() {
+        for valid in ["abc123", "tok_-.~+/=", "A"] {
+            assert!(is_valid_serve_token(valid), "{valid:?}");
+        }
+        for invalid in ["", " ", " a", "a ", "a b", "a\tb", "a\r\nb", "café"] {
+            assert!(!is_valid_serve_token(invalid), "{invalid:?}");
+        }
+
+        assert_eq!(
+            bearer_credential("Bearer secret-token"),
+            Some("secret-token")
+        );
+        assert_eq!(
+            bearer_credential("bearer secret-token"),
+            Some("secret-token")
+        );
+        assert_eq!(
+            bearer_credential("BEARER secret-token"),
+            Some("secret-token")
+        );
+        assert_eq!(
+            bearer_credential("BeArEr   secret-token"),
+            Some("secret-token")
+        );
+        for bad in [
+            "",
+            "Bearer",
+            "Bearer ",
+            "Bearer   ",
+            "Bearer secret-token ",
+            "Bearer\tsecret-token",
+            "Bearer \tsecret-token",
+            "Bearer secret-token extra",
+            "Basic secret-token",
+            "secret-token",
+        ] {
+            assert_eq!(bearer_credential(bad), None, "expected {bad:?} rejected");
+        }
+
+        let expected = token_digest("correct-token-value");
+        assert!(constant_time_eq_32(
+            &token_digest("correct-token-value"),
+            &expected
+        ));
+        for wrong in [
+            "",
+            "correct-token-valu",
+            "correct-token-value-extra",
+            "Correct-token-value",
+            "wrong-token",
+        ] {
+            assert!(!constant_time_eq_32(&token_digest(wrong), &expected));
+        }
+    }
+
+    #[test]
+    fn ephemeral_token_has_expected_length_charset_and_uniqueness() {
+        let a = generate_ephemeral_token();
+        let b = generate_ephemeral_token();
+        assert_eq!(a.len(), 64);
+        assert!(a
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(is_valid_serve_token(&a));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn single_header_rejects_duplicates_and_non_utf8() {
+        let mut headers = HeaderMap::new();
+        assert!(matches!(
+            single_header(&headers, header::HOST),
+            SingleHeader::Missing
+        ));
+        headers.append(header::HOST, "127.0.0.1:8787".parse().unwrap());
+        assert!(matches!(
+            single_header(&headers, header::HOST),
+            SingleHeader::Value("127.0.0.1:8787")
+        ));
+        headers.append(header::HOST, "evil.example:8787".parse().unwrap());
+        assert!(matches!(
+            single_header(&headers, header::HOST),
+            SingleHeader::Invalid
+        ));
+
+        let mut non_utf8 = HeaderMap::new();
+        non_utf8.insert(
+            header::HOST,
+            axum::http::HeaderValue::from_bytes(b"127.0.0.1\xff").unwrap(),
+        );
+        assert!(matches!(
+            single_header(&non_utf8, header::HOST),
+            SingleHeader::Invalid
+        ));
+    }
+
+    async fn spawn_guarded_test_server(token: &str) -> (SocketAddr, watch::Sender<bool>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = build_router(test_state(), ServeGuard::new(token, addr));
+        let (stop_tx, mut stop_rx) = watch::channel(false);
+        tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = stop_rx.wait_for(|stop| *stop).await;
+                })
+                .await
+                .unwrap();
+        });
+        (addr, stop_tx)
+    }
+
+    async fn raw_http_request(addr: SocketAddr, request: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[tokio::test]
+    async fn router_healthz_allows_local_probe_without_token_but_guards_host_and_origin() {
+        let (addr, stop) = spawn_guarded_test_server("test-secret-token").await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/healthz");
+
+        let resp = client.get(&url).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["ok"], true);
+
+        let resp = client
+            .get(&url)
+            .header(header::HOST, "evil.example:8787")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        let resp = client
+            .get(&url)
+            .header(header::ORIGIN, "https://evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        let _ = stop.send(true);
+    }
+
+    #[tokio::test]
+    async fn router_protected_routes_reject_missing_or_invalid_bearer_token() {
+        let (addr, stop) = spawn_guarded_test_server("test-secret-token").await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{addr}");
+
+        let requests = [
+            client.get(format!("{base}/v1/sessions")),
+            client.get(format!("{base}/v1/notifications")),
+            client
+                .post(format!("{base}/v1/tasks"))
+                .json(&serde_json::json!({"text": "hi"})),
+            client
+                .post(format!("{base}/stop"))
+                .json(&serde_json::json!({})),
+        ];
+        for req in requests {
+            let resp = req.send().await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            assert_eq!(
+                resp.headers()
+                    .get(header::WWW_AUTHENTICATE)
+                    .and_then(|v| v.to_str().ok()),
+                Some("Bearer realm=\"skyphone\"")
+            );
+        }
+
+        for bad_auth in [
+            "Bearer wrong-token",
+            "Bearer test-secret-token-extra",
+            "bearer test-secret-toke",
+            "Basic test-secret-token",
+            "Bearer ",
+        ] {
+            let resp = client
+                .get(format!("{base}/v1/sessions"))
+                .header(header::AUTHORIZATION, bad_auth)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED,
+                "expected 401 for {bad_auth:?}"
+            );
+        }
+
+        let _ = stop.send(true);
+    }
+
+    #[tokio::test]
+    async fn router_rejects_malicious_or_malformed_host_even_with_valid_token() {
+        let (addr, stop) = spawn_guarded_test_server("test-secret-token").await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/v1/sessions");
+
+        for bad_host in [
+            "evil.example:8787",
+            "localhost.evil.example:8787",
+            "127.0.0.1.nip.io:8787",
+            "[::1:8787",
+            "[::1]extra",
+            "2130706433:8787",
+            "0x7f000001:8787",
+            "0177.0.0.1:8787",
+            "127.1:8787",
+            "user@127.0.0.1:8787",
+            "192.168.1.10:8787",
+            "[fe80::1%25lo0]:8787",
+        ] {
+            let resp = client
+                .get(&url)
+                .bearer_auth("test-secret-token")
+                .header(header::HOST, bad_host)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::FORBIDDEN,
+                "expected 403 for Host {bad_host:?}"
+            );
+        }
+
+        // HTTP/1.0 request with no Host header reaches the middleware and is refused.
+        let raw = raw_http_request(
+            addr,
+            "GET /v1/sessions HTTP/1.0\r\nAuthorization: Bearer test-secret-token\r\n\r\n",
+        )
+        .await;
+        assert!(raw.starts_with("HTTP/1.0 403 Forbidden"), "{raw}");
+
+        // Duplicate Host headers are rejected (either by hyper's HTTP/1.1 parser with 400
+        // or by the middleware with 403); the handler is never reached.
+        let raw = raw_http_request(
+            addr,
+            &format!(
+                "GET /v1/sessions HTTP/1.1\r\nHost: {addr}\r\nHost: evil.example:8787\r\n\
+                 Authorization: Bearer test-secret-token\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(
+            raw.starts_with("HTTP/1.1 400 Bad Request")
+                || raw.starts_with("HTTP/1.1 403 Forbidden"),
+            "{raw}"
+        );
+
+        let _ = stop.send(true);
+    }
+
+    #[tokio::test]
+    async fn router_rejects_cross_site_origin_and_preflight_even_with_valid_token() {
+        let (addr, stop) = spawn_guarded_test_server("test-secret-token").await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{addr}");
+
+        for bad_origin in [
+            "https://evil.example",
+            "http://127.0.0.1.nip.io:3000",
+            "null",
+            "http://192.168.1.10:3000",
+        ] {
+            let resp = client
+                .post(format!("{base}/stop"))
+                .bearer_auth("test-secret-token")
+                .header(header::ORIGIN, bad_origin)
+                .json(&serde_json::json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::FORBIDDEN,
+                "expected 403 for Origin {bad_origin:?}"
+            );
+        }
+
+        let preflight = client
+            .request(reqwest::Method::OPTIONS, format!("{base}/v1/tasks"))
+            .header(header::ORIGIN, "https://evil.example")
+            .header("access-control-request-method", "POST")
+            .header(
+                "access-control-request-headers",
+                "authorization,content-type",
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(preflight.status(), StatusCode::FORBIDDEN);
+        assert!(preflight
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none());
+
+        let _ = stop.send(true);
+    }
+
+    #[tokio::test]
+    async fn router_allows_valid_host_and_token_to_reach_handlers() {
+        let (addr, stop) = spawn_guarded_test_server("test-secret-token").await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{addr}");
+
+        let resp = client
+            .get(format!("{base}/v1/sessions"))
+            .bearer_auth("test-secret-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["sessions"], serde_json::json!([]));
+
+        // Case-insensitive Bearer scheme (RFC 7235) and allowed local Origin both pass.
+        let resp = client
+            .get(format!("{base}/v1/sessions"))
+            .header(header::AUTHORIZATION, "bearer test-secret-token")
+            .header(header::ORIGIN, "http://localhost:3000")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let resp = client
+            .post(format!("{base}/stop"))
+            .header(header::AUTHORIZATION, "BEARER test-secret-token")
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["stopped"], 0);
+
+        // Reaching `handle_task` input validation (400) proves auth middleware passed.
+        let resp = client
+            .post(format!("{base}/v1/tasks"))
+            .bearer_auth("test-secret-token")
+            .json(&serde_json::json!({"text": "   "}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        let _ = stop.send(true);
     }
 }
