@@ -17,6 +17,7 @@ import android.widget.SeekBar
 import com.skyphone.overlay.MainActivity
 import com.skyphone.overlay.OverlayLog
 import com.skyphone.overlay.Page
+import com.skyphone.overlay.R
 import com.skyphone.overlay.input.SkyAccessibilityService
 import com.skyphone.overlay.lsposed.LsposedIntegration
 import com.skyphone.overlay.marks.MarkWindow
@@ -101,24 +102,24 @@ private fun LinearLayout.field(title: String, placeholder: String, initial: Stri
 
 fun MainActivity.settingsPage(page: Page) = stack().apply {
     gravity = Gravity.TOP
-    val title = when (page) {
-        Page.MARKS -> "悬浮钮与字幕"
-        Page.ACCOUNT -> "账号"
-        Page.NETWORK -> "网络"
-        Page.TOOLS -> "诊断与测试"
-        Page.LOG -> "最近日志"
-        else -> "设置"
-    }
+    val title = getString(when (page) {
+        Page.MARKS -> R.string.settings_title_marks
+        Page.ACCOUNT -> R.string.settings_title_account
+        Page.NETWORK -> R.string.settings_title_network
+        Page.TOOLS -> R.string.settings_title_tools
+        Page.LOG -> R.string.settings_title_log
+        else -> R.string.settings_title
+    })
     put(stack(false).apply {
-        put(icon(Glyph.BACK, "返回") { back() }, w = dp(48), h = dp(48))
+        put(icon(Glyph.BACK, getString(R.string.action_back)) { back() }, w = dp(48), h = dp(48))
         put(label(title, 20, bold = true).apply { isAccessibilityHeading = true }, w = 0, weight = 1f)
         put(View(context), w = dp(48), h = dp(48))
     })
-    val accountLabel = when (account) {
-        Account.MISSING -> "未登录"
-        Account.EXPIRED -> "已过期"
-        Account.READY -> "已登录"
-    }
+    val accountLabel = getString(when (account) {
+        Account.MISSING -> R.string.account_state_missing
+        Account.EXPIRED -> R.string.account_state_expired
+        Account.READY -> R.string.account_state_ready
+    })
     fun toggle(title: String, key: String, hint: String? = null, default: Boolean = true, onChange: () -> Unit = {}) {
         put(android.widget.Switch(context).apply {
             text = title
@@ -139,24 +140,28 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
     }
     when (page) {
         Page.SETTINGS -> {
-            section("使用偏好")
-            row("账号", accountLabel) { show(Page.ACCOUNT) }
+            section(getString(R.string.settings_section_preferences))
+            row(getString(R.string.settings_title_account), accountLabel) { show(Page.ACCOUNT) }
             val readout = prefs.getBoolean(ReplyReader.ENABLED, false)
-            row("朗读回复", if (readout) "已开启" else "已关闭") {
-                AlertDialog.Builder(this@settingsPage).setTitle("朗读回复")
-                    .setMessage("没有收到云端语音时，使用手机已安装的离线中文音色朗读最终字幕。需要开启文字回复。没有合适音色时只显示字幕，不自动下载。听不清时请检查助手音量。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton(if (readout) "关闭朗读" else "开启朗读") { _, _ ->
+            row(getString(R.string.settings_read_replies),
+                getString(if (readout) R.string.state_on else R.string.state_off)) {
+                AlertDialog.Builder(this@settingsPage).setTitle(R.string.settings_read_replies)
+                    .setMessage(R.string.settings_read_replies_message)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(if (readout) R.string.settings_read_replies_disable
+                        else R.string.settings_read_replies_enable) { _, _ ->
                         prefs.edit { putBoolean(ReplyReader.ENABLED, !readout) }
                         show(page)
                     }.show()
             }
-            row("语音控制", if (OverlayService.status.active) "返回会话" else "开启") {
+            row(getString(R.string.settings_voice_control),
+                getString(if (OverlayService.status.active) R.string.settings_return_to_session
+                    else R.string.settings_start)) {
                 show(Page.HOME)
                 if (!OverlayService.status.active) beginVoice()
             }
             put(android.widget.Switch(context).apply {
-                text = "媒体共存"
+                text = getString(R.string.settings_media_coexist)
                 textSize = 17f
                 setTextColor(ink)
                 minimumHeight = dp(60)
@@ -165,171 +170,182 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
                     prefs.edit { putBoolean(VoiceAudio.MEDIA_COEXIST, enabled) }
                 }
             })
-            put(label("播放视频或音乐时继续听取指令。检测到通话时停止共享。下次会话生效。", 14, muted)
+            put(label(getString(R.string.settings_media_coexist_hint), 14, muted)
                 .apply { gravity = Gravity.START; setPadding(0, 0, 0, dp(12)) })
             put(View(context).apply { setBackgroundColor(edge) }, h = 1)
-            row("Root 模式", when {
-                checkingRoot -> "验证中…"
-                rootMode -> "已开启"
-                else -> "已关闭"
-            }) { toggleRootMode() }
+            row(getString(R.string.settings_root_mode), getString(when {
+                checkingRoot -> R.string.settings_root_checking
+                rootMode -> R.string.state_on
+                else -> R.string.state_off
+            })) { toggleRootMode() }
             if (rootMode) {
-                row("LSPosed 增强", if (LsposedIntegration.service.value != null) "已连接" else "可选") {
+                row(getString(R.string.settings_lsposed),
+                    getString(if (LsposedIntegration.service.value != null) R.string.state_connected
+                        else R.string.settings_lsposed_optional)) {
                     showLsposedOptions()
                 }
             }
             if (Build.VERSION.SDK_INT >= 34) {
                 val single = prefs.getBoolean("single_app", false)
-                row("共享范围", if (single) "每次询问" else "整个屏幕") {
+                row(getString(R.string.settings_share_scope),
+                    getString(if (single) R.string.settings_share_scope_ask else R.string.settings_share_scope_full)) {
                     prefs.edit().putBoolean("single_app", !single).apply()
                     show(page)
                 }
             }
-            toggle("助手静音", DockStyle.SILENT,
-                "关闭助手声音，保留麦克风、字幕及其他应用声音。", default = false) {
+            toggle(getString(R.string.settings_assistant_silent), DockStyle.SILENT,
+                getString(R.string.settings_assistant_silent_hint), default = false) {
                 OverlayService.instance?.setSpeakerSilent(prefs.getBoolean(DockStyle.SILENT, false))
             }
-            row("悬浮钮与字幕", if (!Settings.canDrawOverlays(context)) "待授权"
-                else if (prefs.getBoolean(SessionOverlay.ENABLED, true) || prefs.getBoolean("marks_text", true) ||
-                    prefs.getBoolean("marks_shapes", true)) "已开启" else "已关闭") {
+            row(getString(R.string.settings_title_marks), getString(when {
+                !Settings.canDrawOverlays(context) -> R.string.settings_marks_pending
+                prefs.getBoolean(SessionOverlay.ENABLED, true) || prefs.getBoolean("marks_text", true) ||
+                    prefs.getBoolean("marks_shapes", true) -> R.string.state_on
+                else -> R.string.state_off
+            })) {
                 show(Page.MARKS)
             }
-            row("重看新手引导") { startGuide() }
-            section("系统权限")
-            row("麦克风", if (hasMic()) "已允许" else "未允许") {
+            row(getString(R.string.settings_replay_guide)) { startGuide() }
+            section(getString(R.string.settings_section_permissions))
+            row(getString(R.string.settings_mic),
+                getString(if (hasMic()) R.string.state_allowed else R.string.state_not_allowed)) {
                 open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             }
-            row("无障碍服务", when {
-                SkyAccessibilityService.instance != null -> "已连接"
-                rootMode -> "无需开启"
-                else -> "未连接"
-            }) {
+            row(getString(R.string.settings_accessibility), getString(when {
+                SkyAccessibilityService.instance != null -> R.string.state_connected
+                rootMode -> R.string.settings_accessibility_not_needed
+                else -> R.string.state_disconnected
+            })) {
                 open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
-            row("通知", if (OverlayService.notificationsVisible(context)) "已开启" else "已关闭") {
+            row(getString(R.string.settings_notifications),
+                getString(if (OverlayService.notificationsVisible(context)) R.string.state_on else R.string.state_off)) {
                 open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
             }
-            section("高级")
-            row("网络") { show(Page.NETWORK) }
-            row("诊断与测试") { show(Page.TOOLS) }
+            section(getString(R.string.settings_section_advanced))
+            row(getString(R.string.settings_title_network)) { show(Page.NETWORK) }
+            row(getString(R.string.settings_title_tools)) { show(Page.TOOLS) }
         }
         Page.ACCOUNT -> {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             put(Brand(context), 44, dp(72), dp(72))
             val inProgress = signIn.waiting || signIn.exchanging
             val creds = AuthManager.load(this@settingsPage)
-            val title = when {
-                inProgress -> "使用 ChatGPT 登录"
-                account == Account.READY -> "已登录 ChatGPT"
-                account == Account.EXPIRED -> "登录已失效"
-                else -> "使用 ChatGPT 登录"
-            }
+            val title = getString(when {
+                inProgress -> R.string.action_sign_in_chatgpt
+                account == Account.READY -> R.string.account_signed_in_title
+                account == Account.EXPIRED -> R.string.step_expired_title
+                else -> R.string.action_sign_in_chatgpt
+            })
             put(label(title, 25, bold = true), 22)
             if (account == Account.READY && creds != null) {
+                val email = creds.email?.takeIf { it.isNotBlank() } ?: getString(R.string.account_email_hidden)
                 val summary = listOf(
-                    "邮箱：${creds.email?.takeIf { it.isNotBlank() } ?: "未公开"}",
-                    "套餐：${displayPlan(creds.planType)}",
-                    "有效期：${formatAccountExpiry(creds)}",
+                    getString(R.string.account_email, email),
+                    getString(R.string.account_plan, displayPlan(this@settingsPage, creds.planType)),
+                    getString(R.string.account_expiry, formatAccountExpiry(this@settingsPage, creds)),
                 ).joinToString("\n")
                 put(label(summary, 16), 18)
             }
             val description = when {
-                signIn.exchanging -> "正在完成登录…"
+                signIn.exchanging -> getString(R.string.account_exchanging)
                 signIn.message.isNotEmpty() -> signIn.message
-                signIn.refreshing -> "正在刷新登录状态…"
-                signIn.waiting && signIn.loopbackActive ->
-                    "请在浏览器中完成 ChatGPT 授权，完成后会自动返回。若浏览器未跳回，可复制地址栏完整链接在下方手动粘贴。"
-                signIn.waiting ->
-                    "请在浏览器中完成授权，然后复制地址栏完整链接（或 code=...&state=... 参数）粘贴到下方。"
-                account == Account.READY -> "凭据已使用系统密钥加密保存在本机，可直接用于实时语音会话。"
-                account == Account.EXPIRED -> "登录凭据已过期或失效，请重新登录。"
-                else -> "直接调用手机浏览器登录 ChatGPT，无需电脑。授权完成后即可开始实时语音会话。"
+                signIn.refreshing -> getString(R.string.home_refreshing_signin)
+                signIn.waiting && signIn.loopbackActive -> getString(R.string.account_waiting_loopback)
+                signIn.waiting -> getString(R.string.account_waiting_manual)
+                account == Account.READY -> getString(R.string.account_ready_description)
+                account == Account.EXPIRED -> getString(R.string.account_expired_description)
+                else -> getString(R.string.account_signin_description)
             }
             put(label(description, 16, muted), 18)
             if (inProgress) {
                 if (signIn.waiting && !signIn.exchanging) {
-                    put(button("重新打开授权页", true) {
+                    put(button(getString(R.string.account_reopen_auth), true) {
                         signIn.start(this@settingsPage, selectAccount = account == Account.READY)
                         show(Page.ACCOUNT)
                     }, 24)
                     val callbackInput = field(
-                        "手动粘贴回调链接（可选）",
+                        getString(R.string.account_manual_field),
                         "http://localhost:1455/auth/callback?code=...&state=...",
                     )
-                    put(button("提交回调链接") {
+                    put(button(getString(R.string.account_submit_callback)) {
                         val pasted = callbackInput.text.toString()
                         callbackInput.text.clear()
                         signIn.submitManual(pasted)
                     }, 12)
                 }
-                put(button("取消登录") {
+                put(button(getString(R.string.account_cancel_signin)) {
                     signIn.cancel()
                     show(Page.ACCOUNT)
                 }, 12)
             } else if (account == Account.READY) {
-                put(button(if (OverlayService.status.active) "返回会话" else "开始语音控制", true) {
+                put(button(getString(if (OverlayService.status.active) R.string.settings_return_to_session
+                    else R.string.account_start_voice), true) {
                     show(Page.HOME)
                     if (!OverlayService.status.active) beginVoice()
                 }, 24)
-                put(button("切换账号") {
+                put(button(getString(R.string.account_switch)) {
                     signIn.start(this@settingsPage, selectAccount = true)
                     show(Page.ACCOUNT)
                 }, 12)
-                put(button("退出登录") { confirmLogout() }, 12)
+                put(button(getString(R.string.account_sign_out)) { confirmLogout() }, 12)
             } else {
-                put(button("使用 ChatGPT 登录", true) {
+                put(button(getString(R.string.action_sign_in_chatgpt), true) {
                     signIn.start(this@settingsPage)
                     show(Page.ACCOUNT)
                 }, 24)
-                put(button("切换账号") {
+                put(button(getString(R.string.account_switch)) {
                     signIn.start(this@settingsPage, selectAccount = true)
                     show(Page.ACCOUNT)
                 }, 12)
                 if (account == Account.EXPIRED) {
-                    put(button("退出登录") { confirmLogout() }, 12)
+                    put(button(getString(R.string.account_sign_out)) { confirmLogout() }, 12)
                 }
             }
         }
         Page.NETWORK -> {
-            val proxy = field("HTTP 代理（可选）", "留空使用系统网络", prefs.getString("http_proxy", "").orEmpty())
-            put(label("仅用于 HTTPS 连接，不代理音视频流量。", 16, muted), 18)
+            val proxy = field(getString(R.string.network_proxy_field), getString(R.string.network_proxy_hint),
+                prefs.getString("http_proxy", "").orEmpty())
+            put(label(getString(R.string.network_proxy_description), 16, muted), 18)
             fun save(value: String) {
                 prefs.edit().putString("http_proxy", value).apply()
-                toast(if (value.isEmpty()) "已恢复系统网络" else "已保存，下次连接生效")
+                toast(getString(if (value.isEmpty()) R.string.toast_network_restored else R.string.toast_network_saved))
                 back()
             }
-            put(button("保存", true) {
+            put(button(getString(R.string.action_save), true) {
                 val value = proxy.text.toString().trim()
                 if (SkydiveApi.validProxy(value)) save(value)
                 else {
-                    proxy.error = "请输入有效的 HTTP 代理地址，如 127.0.0.1:7890"
+                    proxy.error = getString(R.string.network_proxy_invalid)
                     proxy.requestFocus()
                 }
             }, 30)
-            put(button("清除代理") { save("") }, 12)
+            put(button(getString(R.string.network_proxy_clear)) { save("") }, 12)
         }
         Page.MARKS -> {
             val service = OverlayService.instance
             if (service?.overlayVisible == true) {
-                row(if (service.overlayLocked) "解锁悬浮钮" else "锁定穿透") {
+                row(getString(if (service.overlayLocked) R.string.action_unlock_dock else R.string.action_lock_dock)) {
                     service.setOverlayLocked(!service.overlayLocked)
                     show(Page.MARKS)
                 }
             } else if (!OverlayService.status.active && Settings.canDrawOverlays(context)) {
-                row("预览悬浮钮与字幕", "无需共享") { previewDock() }
+                row(getString(R.string.marks_preview), getString(R.string.marks_preview_badge)) { previewDock() }
             }
-            row("悬浮窗", if (Settings.canDrawOverlays(context)) "已允许" else "去开启") {
+            row(getString(R.string.marks_overlay_permission),
+                getString(if (Settings.canDrawOverlays(context)) R.string.state_allowed
+                    else R.string.marks_overlay_enable)) {
                 openOverlaySettings()
             }
-            section("显示内容")
+            section(getString(R.string.marks_section_content))
             fun markToggle(title: String, key: String) = toggle(title, key) {
                 if (key != SessionOverlay.ENABLED) MarkWindow.current?.clear()
                 OverlayService.instance?.refreshOverlay()
                 if (key == SessionOverlay.ENABLED) show(Page.MARKS)
             }
-            markToggle("会话悬浮钮", SessionOverlay.ENABLED)
-            markToggle("文字回复", "marks_text")
-            markToggle("圈选与高亮", "marks_shapes")
+            markToggle(getString(R.string.marks_toggle_dock), SessionOverlay.ENABLED)
+            markToggle(getString(R.string.marks_toggle_text), "marks_text")
+            markToggle(getString(R.string.marks_toggle_shapes), "marks_shapes")
             fun choice(title: String, key: String, values: IntArray, labels: Array<String>, default: Int) {
                 val index = values.indexOf(prefs.getInt(key, default)).coerceAtLeast(0)
                 row(title, labels[index]) {
@@ -342,73 +358,88 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
                         }.show()
                 }
             }
-            row("自定义悬浮菜单", DockStyle.menu(prefs).count + " 项") { editDockMenu() }
+            fun seconds(values: IntArray) = values.map {
+                resources.getQuantityString(R.plurals.duration_seconds, it, it)
+            }.toTypedArray()
+            row(getString(R.string.marks_customize_menu),
+                getString(R.string.dock_menu_count, DockStyle.menu(prefs).count)) { editDockMenu() }
             if (prefs.getBoolean(SessionOverlay.ENABLED, true)) {
-                section("悬浮钮")
-                val ids = DockStyle.names.indices.toList().toIntArray()
-                choice("颜色", DockStyle.THEME, ids, DockStyle.names, 0)
-                choice("外形", DockStyle.SHAPE, intArrayOf(0, 1), arrayOf("圆形", "圆角方形"), 0)
-                choice("浮钮大小", DockStyle.DIAMETER, intArrayOf(30, 36, 42),
-                    arrayOf("迷你", "小巧", "醒目"), 36)
-                put(alphaSlider("浮钮透明度", DockStyle.ALPHA, 15))
-                choice("闲置收起", DockStyle.TIMEOUT, intArrayOf(3, 5, 10), arrayOf("3 秒", "5 秒", "10 秒"), 5)
-                row("重置浮钮和字幕位置") {
+                section(getString(R.string.marks_section_dock))
+                val ids = DockStyle.themeNameRes.indices.toList().toIntArray()
+                val themeNames = DockStyle.names(this@settingsPage)
+                choice(getString(R.string.marks_color), DockStyle.THEME, ids, themeNames, 0)
+                choice(getString(R.string.marks_shape), DockStyle.SHAPE, intArrayOf(0, 1),
+                    arrayOf(getString(R.string.marks_shape_circle), getString(R.string.marks_shape_square)), 0)
+                choice(getString(R.string.marks_size), DockStyle.DIAMETER, intArrayOf(30, 36, 42),
+                    arrayOf(getString(R.string.marks_size_mini), getString(R.string.marks_size_small),
+                        getString(R.string.marks_size_large)), 36)
+                put(alphaSlider(getString(R.string.marks_alpha), DockStyle.ALPHA, 15))
+                choice(getString(R.string.marks_idle_collapse), DockStyle.TIMEOUT, intArrayOf(3, 5, 10),
+                    seconds(intArrayOf(3, 5, 10)), 5)
+                row(getString(R.string.marks_reset_positions)) {
                     DockStyle.reset(prefs)
                     MarkWindow.current?.redraw()
                     show(Page.MARKS)
                 }
-                put(label("轻点展开，拖动浮钮或收起区移位。关麦只静音本次会话的输入，关声音只静音助手。锁定穿透后，从首页或通知解锁。", 14, muted)
-                    .apply { gravity = Gravity.START }, 8)
-                section("字幕")
-                choice("字幕位置", SessionOverlay.CAPTION_MODE,
+                put(label(getString(R.string.marks_dock_hint), 14, muted).apply { gravity = Gravity.START }, 8)
+                section(getString(R.string.marks_section_captions))
+                choice(getString(R.string.marks_caption_position), SessionOverlay.CAPTION_MODE,
                     intArrayOf(SessionOverlay.BOTTOM, SessionOverlay.TOP, SessionOverlay.FULL, SessionOverlay.CUSTOM),
-                    arrayOf("底部两行", "顶部两行", "展开时看全文", "自定位置"), SessionOverlay.BOTTOM)
-                choice("字幕配色", DockStyle.CAPTION_THEME, intArrayOf(-1) + ids, arrayOf("跟随浮钮") + DockStyle.names, -1)
-                put(label("字幕默认穿透。展开后点「移字幕」，把示例拖到想要的位置，松手保存。横竖屏分别记忆。", 14, muted)
-                    .apply { gravity = Gravity.START }, 8)
+                    arrayOf(getString(R.string.marks_caption_bottom), getString(R.string.marks_caption_top),
+                        getString(R.string.marks_caption_full), getString(R.string.marks_caption_custom)),
+                    SessionOverlay.BOTTOM)
+                choice(getString(R.string.marks_caption_color), DockStyle.CAPTION_THEME, intArrayOf(-1) + ids,
+                    arrayOf(getString(R.string.marks_caption_follow_dock)) + themeNames, -1)
+                put(label(getString(R.string.marks_caption_hint), 14, muted).apply { gravity = Gravity.START }, 8)
             }
-            choice("文字大小", "marks_size", intArrayOf(14, 16, 19), arrayOf("小", "标准", "大"), 16)
-            put(alphaSlider("字幕透明度", MarkWindow.REPLY_TRANSPARENCY, 0))
-            choice("停留时间", "marks_seconds", intArrayOf(0, 5, 15, 30), arrayOf("自动", "5 秒", "15 秒", "30 秒"), 0)
+            choice(getString(R.string.marks_text_size), "marks_size", intArrayOf(14, 16, 19),
+                arrayOf(getString(R.string.marks_text_small), getString(R.string.marks_text_standard),
+                    getString(R.string.marks_text_large)), 16)
+            put(alphaSlider(getString(R.string.marks_caption_alpha), MarkWindow.REPLY_TRANSPARENCY, 0))
+            choice(getString(R.string.marks_dwell_time), "marks_seconds", intArrayOf(0, 5, 15, 30),
+                arrayOf(getString(R.string.marks_dwell_auto)) + seconds(intArrayOf(5, 15, 30)), 0)
         }
         Page.TOOLS -> {
-            section("屏幕共享")
-            row("保存当前画面") { confirmSnapshot() }
-            row("防截屏测试") { open(Intent(context, SecureTestActivity::class.java)) }
-            section(if (rootMode) "Root 输入" else "无障碍")
-            val input = field("中文输入测试", "测试文字会出现在这里")
+            section(getString(R.string.tools_section_capture))
+            row(getString(R.string.tools_save_frame)) { confirmSnapshot() }
+            row(getString(R.string.tools_secure_test)) { open(Intent(context, SecureTestActivity::class.java)) }
+            section(getString(if (rootMode) R.string.tools_section_root else R.string.tools_section_accessibility))
+            val sample = getString(R.string.diagnostic_sample_text)
+            val input = field(getString(R.string.tools_text_test_field), getString(R.string.tools_text_test_hint))
             input.inputType = InputType.TYPE_CLASS_TEXT
-            if (rootMode) row("测试长按、滑动和双指缩放") { testInput(input, gestures = true) }
-            row(if (rootMode) "点按并输入「你好，Skyphone」" else "输入「你好，Skyphone」") { testInput(input) }
-            row("最近日志") { show(Page.LOG) }
+            if (rootMode) row(getString(R.string.tools_test_gestures)) { testInput(input, gestures = true) }
+            row(getString(if (rootMode) R.string.tools_test_tap_type else R.string.tools_test_type, sample)) {
+                testInput(input)
+            }
+            row(getString(R.string.settings_title_log)) { show(Page.LOG) }
         }
         Page.LOG -> put(label(OverlayLog.snapshot().takeLast(40).reversed().joinToString("\n\n")
-            .ifBlank { "暂无记录" }, 15, muted).apply { gravity = Gravity.START }, 22)
+            .ifBlank { getString(R.string.log_empty) }, 15, muted).apply { gravity = Gravity.START }, 22)
         else -> error("Unexpected settings page")
     }
 }
 
 private fun MainActivity.confirmLogout() {
-    AlertDialog.Builder(this).setTitle("退出登录？")
-        .setMessage("将结束当前会话并清除本机保存的登录凭据与加密密钥。再次使用需重新登录。")
-        .setNegativeButton("取消", null)
-        .setPositiveButton("退出登录") { _, _ ->
+    AlertDialog.Builder(this).setTitle(R.string.account_sign_out_title)
+        .setMessage(R.string.account_sign_out_message)
+        .setNegativeButton(R.string.action_cancel, null)
+        .setPositiveButton(R.string.account_sign_out) { _, _ ->
             OverlayService.instance?.stopSession("logout")
             val cleared = signIn.logout()
             OverlayService.accountReplaced()
             refreshAccount()
             show(Page.ACCOUNT)
-            toast(if (cleared) "已退出登录" else "退出失败，请重试")
+            toast(getString(if (cleared) R.string.toast_signed_out else R.string.toast_sign_out_failed))
         }.show()
 }
 
 fun android.app.Activity.confirmSnapshot() {
     if (!OverlayService.status.active) {
-        android.widget.Toast.makeText(this, "请先开始共享屏幕", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(this, R.string.toast_start_sharing_first, android.widget.Toast.LENGTH_SHORT).show()
         return
     }
-    AlertDialog.Builder(this).setTitle("将画面保存到本机？")
-        .setMessage("请先确认画面中没有敏感信息。")
-        .setPositiveButton("保存") { _, _ -> OverlayService.instance?.saveCaptureSnapshot("manual") }
-        .setNegativeButton("取消", null).show()
+    AlertDialog.Builder(this).setTitle(R.string.snapshot_title)
+        .setMessage(R.string.snapshot_message)
+        .setPositiveButton(R.string.action_save) { _, _ -> OverlayService.instance?.saveCaptureSnapshot("manual") }
+        .setNegativeButton(R.string.action_cancel, null).show()
 }

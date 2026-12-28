@@ -1,8 +1,447 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Skyphone</string>
-    <string name="dock_selection">已选 %1$s 项  ·  %2$s</string>
-    <string name="lsposed_module_description">为 Skyphone Root 模式提供系统框架层的屏幕共享增强。</string>
-    <string name="accessibility_service_label">Skyphone 操作助手</string>
-    <string name="accessibility_service_description">用于在本机执行 Skydive 模型返回的点按、长按、滑动、返回/Home 与文字输入动作。</string>
+    <!-- App identity and system-declared descriptions -->
+    <string name="app_name" translatable="false">Skyphone</string>
+    <string name="lsposed_module_description">Enhances screen sharing in the system framework for Skyphone Root mode.</string>
+    <string name="accessibility_service_label">Skyphone Control Assistant</string>
+    <string name="accessibility_service_description">Performs taps, long presses, swipes, Back/Home, and text input on this device as requested by the Skydive model.</string>
+
+    <!-- Shared actions, states, and separators -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_back">Back</string>
+    <string name="action_later">Later</string>
+    <string name="action_open_settings">Open Settings</string>
+    <string name="action_sign_in_chatgpt">Sign in with ChatGPT</string>
+    <string name="action_sign_in_again">Sign in again</string>
+    <string name="action_start_voice">Start voice control</string>
+    <string name="action_stop_session">Stop session</string>
+    <string name="action_resume_voice">Resume voice</string>
+    <string name="action_mute_mic">Mute microphone</string>
+    <string name="action_unmute_mic">Unmute microphone</string>
+    <string name="action_sound_on">Turn on assistant audio</string>
+    <string name="action_sound_off">Turn off assistant audio</string>
+    <string name="action_unlock_dock">Unlock floating button</string>
+    <string name="action_lock_dock">Lock touch-through</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_collapse">Collapse</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
+    <string name="state_allowed">Allowed</string>
+    <string name="state_not_allowed">Not allowed</string>
+    <string name="state_connected">Connected</string>
+    <string name="state_disconnected">Not connected</string>
+    <string name="state_assistant_silent">Assistant muted</string>
+    <string name="status_separator">" · "</string>
+    <string name="a11y_list_separator">", "</string>
+    <string name="diagnostic_sample_text" translatable="false">你好，Skyphone</string>
+    <plurals name="duration_seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+
+    <!-- Onboarding guide -->
+    <string name="guide_title">Open and just speak</string>
+    <string name="guide_body">Each time you open the app from its icon, approve screen sharing and keep talking. During a session, your voice and screen are sent to the cloud in real time, and Skyphone operates your phone through the accessibility service or Root.</string>
+    <string name="guide_overlay_hint">Tap the floating button to mute the mic, mute the assistant, or stop sharing. Customize the menu under “Floating button and captions”. After locking for touch-through, unlock from Home or the notification.</string>
+
+    <!-- Session status and home steps -->
+    <string name="status_disconnected">Not connected</string>
+    <string name="status_connecting">Connecting</string>
+    <string name="status_listening">Listening</string>
+    <string name="status_executing">Working</string>
+    <string name="status_error">Interrupted</string>
+    <string name="step_account_title">Sign in to your account</string>
+    <string name="step_expired_title">Sign-in expired</string>
+    <string name="step_mic_title">Allow microphone access</string>
+    <string name="step_access_title">Enable Control Assistant</string>
+    <string name="step_ready_title">Ready when you are</string>
+    <string name="step_connecting_title">Connecting…</string>
+    <string name="step_live_title">You can speak now</string>
+    <string name="step_running_title">Working on it</string>
+    <string name="step_muted_title">Microphone muted</string>
+    <string name="step_voice_paused_title">Voice paused — audio in use</string>
+    <string name="step_retry_title">Session interrupted</string>
+    <string name="step_cancelled_title">Screen sharing cancelled</string>
+    <string name="step_mic_action">Allow microphone</string>
+    <string name="step_access_action">Choose control method</string>
+    <string name="step_connecting_action">Cancel connection</string>
+    <string name="step_retry_action">Reconnect</string>
+    <string name="step_cancelled_action">Share screen again</string>
+
+    <!-- Home screen -->
+    <string name="home_detail_connecting">Wait until connected before speaking</string>
+    <string name="home_detail_sharing_locked">Sharing · Floating button and captions pass touches through</string>
+    <string name="home_detail_sharing_overlay">Sharing · Tap the floating button for controls</string>
+    <string name="home_detail_notifications_off">Notifications are off. Return here to stop sharing.</string>
+    <string name="home_detail_sharing">Sharing screen · Stop from the notification</string>
+    <string name="home_detail_mic">Used only during a session. Mute anytime.</string>
+    <string name="home_detail_ready">Approve screen sharing to keep talking</string>
+    <string name="home_speed_next_session">Speed changes apply to the next session</string>
+    <string name="home_checking_root">Checking Root…</string>
+    <string name="home_checking_fastest">Checking Fastest eligibility…</string>
+    <string name="home_refreshing_signin">Refreshing sign-in…</string>
+    <string name="home_waiting_consent">Waiting for approval…</string>
+    <string name="toast_signed_in">Signed in to ChatGPT</string>
+    <string name="toast_overlay_not_enabled">Display over other apps is off. You can enable it later in Settings.</string>
+    <string name="toast_cannot_start_session">Couldn\'t start the session. Check microphone and screen-sharing permissions.</string>
+    <string name="toast_stop_before_switch">Stop the session before changing the control method.</string>
+    <string name="toast_allow_mic_permission">Allow microphone access in Permissions.</string>
+    <string name="toast_mic_not_granted">Microphone is off. You can grant it again from Home.</string>
+    <string name="toast_cannot_open_settings">Couldn\'t open it. Please go to system Settings.</string>
+    <string name="toast_overlay_permission_needed">Allow Skyphone to display over other apps in system Settings.</string>
+
+    <!-- Permission and Root dialogs -->
+    <string name="root_enable_title">Enable Root mode?</string>
+    <string name="root_enable_message">Once granted, Skyphone uses Root to perform touches and key presses without the accessibility service. Text that can\'t be typed directly, such as Chinese, replaces the clipboard and is pasted.</string>
+    <string name="root_enable_confirm">Verify and enable</string>
+    <string name="toast_root_enabled">Root mode enabled</string>
+    <string name="access_dialog_message">Turn on Skyphone in Accessibility settings so it can tap, swipe, and type on your behalf. Rooted phones can use Root mode instead.</string>
+    <string name="access_dialog_root">Use Root</string>
+    <string name="access_dialog_open_settings">Accessibility settings</string>
+    <string name="overlay_dialog_title">Display over other apps?</string>
+    <string name="overlay_dialog_message">See text replies, screen annotations, and session time after switching apps, and stop anytime. When sharing the entire screen, these also appear in the shared image.\n\nSelect Skyphone in system Settings and allow it to display over other apps.</string>
+    <string name="overlay_dialog_skip">Not now</string>
+
+    <!-- Settings pages -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_title_marks">Floating button and captions</string>
+    <string name="settings_title_account">Account</string>
+    <string name="settings_title_network">Network</string>
+    <string name="settings_title_tools">Diagnostics and tests</string>
+    <string name="settings_title_log">Recent logs</string>
+    <string name="settings_section_preferences">Preferences</string>
+    <string name="settings_section_permissions">System permissions</string>
+    <string name="settings_section_advanced">Advanced</string>
+    <string name="settings_read_replies">Read replies aloud</string>
+    <string name="settings_read_replies_message">When no cloud speech arrives, an offline Chinese voice installed on your phone reads the final captions. Requires text replies. Without a suitable voice, only captions are shown and nothing is downloaded. If it\'s hard to hear, check the assistant volume.</string>
+    <string name="settings_read_replies_disable">Turn off readout</string>
+    <string name="settings_read_replies_enable">Turn on readout</string>
+    <string name="settings_voice_control">Voice control</string>
+    <string name="settings_return_to_session">Return to session</string>
+    <string name="settings_start">Start</string>
+    <string name="settings_media_coexist">Media coexistence</string>
+    <string name="settings_media_coexist_hint">Keep listening for commands while videos or music play. Stops sharing if a call is detected. Takes effect next session.</string>
+    <string name="settings_root_mode">Root mode</string>
+    <string name="settings_root_checking">Checking…</string>
+    <string name="settings_lsposed">LSPosed enhancement</string>
+    <string name="settings_lsposed_optional">Optional</string>
+    <string name="settings_share_scope">Sharing scope</string>
+    <string name="settings_share_scope_ask">Ask every time</string>
+    <string name="settings_share_scope_full">Entire screen</string>
+    <string name="settings_assistant_silent">Mute assistant</string>
+    <string name="settings_assistant_silent_hint">Turns off assistant audio while keeping the microphone, captions, and other apps\' audio.</string>
+    <string name="settings_marks_pending">Permission needed</string>
+    <string name="settings_replay_guide">Replay intro guide</string>
+    <string name="settings_mic">Microphone</string>
+    <string name="settings_accessibility">Accessibility service</string>
+    <string name="settings_accessibility_not_needed">Not needed</string>
+    <string name="settings_notifications">Notifications</string>
+
+    <!-- Account page and sign-out -->
+    <string name="account_state_missing">Not signed in</string>
+    <string name="account_state_expired">Expired</string>
+    <string name="account_state_ready">Signed in</string>
+    <string name="account_signed_in_title">Signed in to ChatGPT</string>
+    <string name="account_email">Email: %1$s</string>
+    <string name="account_email_hidden">Not shared</string>
+    <string name="account_plan">Plan: %1$s</string>
+    <string name="account_expiry">Expires: %1$s</string>
+    <string name="plan_unknown">Unknown plan</string>
+    <string name="account_expiry_unknown">Expiry unknown</string>
+    <string name="account_expiry_auto_renew">%1$s · Renews automatically before a session</string>
+    <string name="account_expiry_expired">%1$s · Expired</string>
+    <string name="account_exchanging">Finishing sign-in…</string>
+    <string name="account_waiting_loopback">Finish authorizing ChatGPT in your browser and you\'ll return automatically. If the browser doesn\'t redirect back, copy the full address bar URL and paste it below.</string>
+    <string name="account_waiting_manual">Finish authorizing in your browser, then copy the full address bar URL (or the code=...&amp;state=... parameters) and paste it below.</string>
+    <string name="account_ready_description">Credentials are encrypted with the system keystore and stored on this device, ready for live voice sessions.</string>
+    <string name="account_expired_description">Your credentials have expired or are no longer valid. Please sign in again.</string>
+    <string name="account_signin_description">Sign in to ChatGPT in your phone\'s browser — no computer needed. Once authorized, you can start a live voice session.</string>
+    <string name="account_reopen_auth">Reopen authorization page</string>
+    <string name="account_manual_field">Paste callback URL manually (optional)</string>
+    <string name="account_submit_callback">Submit callback URL</string>
+    <string name="account_cancel_signin">Cancel sign-in</string>
+    <string name="account_start_voice">Start voice control</string>
+    <string name="account_switch">Switch account</string>
+    <string name="account_sign_out">Sign out</string>
+    <string name="account_sign_out_title">Sign out?</string>
+    <string name="account_sign_out_message">This ends the current session and clears the credentials and encryption key stored on this device. You\'ll need to sign in again.</string>
+    <string name="toast_signed_out">Signed out</string>
+    <string name="toast_sign_out_failed">Sign-out failed. Please try again.</string>
+
+    <!-- Network page -->
+    <string name="network_proxy_field">HTTP proxy (optional)</string>
+    <string name="network_proxy_hint">Leave blank to use the system network</string>
+    <string name="network_proxy_description">Used only for HTTPS connections. Audio and video traffic is not proxied.</string>
+    <string name="network_proxy_invalid">Enter a valid HTTP proxy address, such as 127.0.0.1:7890</string>
+    <string name="network_proxy_clear">Clear proxy</string>
+    <string name="toast_network_restored">Restored system network</string>
+    <string name="toast_network_saved">Saved. Applies to the next connection.</string>
+
+    <!-- Floating button and captions settings -->
+    <string name="marks_preview">Preview floating button and captions</string>
+    <string name="marks_preview_badge">No sharing needed</string>
+    <string name="marks_overlay_permission">Display over other apps</string>
+    <string name="marks_overlay_enable">Enable</string>
+    <string name="marks_section_content">What to show</string>
+    <string name="marks_toggle_dock">Session floating button</string>
+    <string name="marks_toggle_text">Text replies</string>
+    <string name="marks_toggle_shapes">Circles and highlights</string>
+    <string name="marks_customize_menu">Customize floating menu</string>
+    <string name="dock_menu_count">%1$s shown</string>
+    <string name="marks_section_dock">Floating button</string>
+    <string name="marks_color">Color</string>
+    <string name="marks_shape">Shape</string>
+    <string name="marks_shape_circle">Circle</string>
+    <string name="marks_shape_square">Rounded square</string>
+    <string name="marks_size">Button size</string>
+    <string name="marks_size_mini">Mini</string>
+    <string name="marks_size_small">Compact</string>
+    <string name="marks_size_large">Prominent</string>
+    <string name="marks_alpha">Button transparency</string>
+    <string name="marks_idle_collapse">Collapse when idle</string>
+    <string name="marks_reset_positions">Reset button and caption positions</string>
+    <string name="marks_dock_hint">Tap to expand; drag the button or collapse area to move it. Mic mute silences only this session\'s input; sound mute silences only the assistant. After locking for touch-through, unlock from Home or the notification.</string>
+    <string name="marks_section_captions">Captions</string>
+    <string name="marks_caption_position">Caption position</string>
+    <string name="marks_caption_bottom">Bottom, two lines</string>
+    <string name="marks_caption_top">Top, two lines</string>
+    <string name="marks_caption_full">Full text when expanded</string>
+    <string name="marks_caption_custom">Custom position</string>
+    <string name="marks_caption_color">Caption color</string>
+    <string name="marks_caption_follow_dock">Match floating button</string>
+    <string name="marks_caption_hint">Captions pass touches through by default. Expand the menu, tap “Move”, and drag the sample into place; release to save. Portrait and landscape positions are saved separately.</string>
+    <string name="marks_text_size">Text size</string>
+    <string name="marks_text_small">Small</string>
+    <string name="marks_text_standard">Standard</string>
+    <string name="marks_text_large">Large</string>
+    <string name="marks_caption_alpha">Caption transparency</string>
+    <string name="marks_dwell_time">Display duration</string>
+    <string name="marks_dwell_auto">Auto</string>
+    <string name="dock_theme_midnight">Midnight</string>
+    <string name="dock_theme_frost">Frost</string>
+    <string name="dock_theme_ocean">Deep sea</string>
+    <string name="dock_theme_teal">Teal</string>
+    <string name="dock_theme_grape">Grape</string>
+
+    <!-- Diagnostics, screenshot test, and LSPosed -->
+    <string name="tools_section_capture">Screen sharing</string>
+    <string name="tools_save_frame">Save current frame</string>
+    <string name="tools_secure_test">Screenshot-blocking test</string>
+    <string name="tools_section_root">Root input</string>
+    <string name="tools_section_accessibility">Accessibility</string>
+    <string name="tools_text_test_field">Chinese text input test</string>
+    <string name="tools_text_test_hint">Test text appears here</string>
+    <string name="tools_test_gestures">Test long press, swipe, and pinch</string>
+    <string name="tools_test_tap_type">Tap and type “%1$s”</string>
+    <string name="tools_test_type">Type “%1$s”</string>
+    <string name="log_empty">No entries yet</string>
+    <string name="toast_start_sharing_first">Start sharing your screen first.</string>
+    <string name="snapshot_title">Save frame to this device?</string>
+    <string name="snapshot_message">Make sure the screen contains no sensitive information first.</string>
+    <string name="secure_test_body">FLAG_SECURE is enabled. Check whether saved frames hide this page.</string>
+    <string name="lsposed_message">In an LSPosed manager supporting the modern Xposed API (101 or higher), enable Skyphone, keep the recommended “System Framework” scope, and reboot your phone. With Root mode on, you can try sharing protected screens and tapping them.\n\nWhile sharing your screen, content that is normally protected may also be sent to ChatGPT.\n\nIf you already have a module with the same capability, you can ignore Skyphone\'s built-in LSPosed enhancement.</string>
+    <string name="lsposed_ok">Got it</string>
+    <string name="toast_enable_accessibility_first">Turn on the accessibility service first.</string>
+    <string name="diag_root_tap_failed">Root tap failed</string>
+    <string name="diag_root_type_failed">Root text input failed</string>
+    <string name="diag_root_long_press_failed">Root long press failed</string>
+    <string name="diag_root_long_press_missed">Root long press not received</string>
+    <string name="diag_root_swipe_failed">Root swipe failed</string>
+    <string name="diag_root_swipe_missed">Root swipe not received</string>
+    <string name="diag_root_pinch_failed">Root pinch failed</string>
+    <string name="diag_root_gestures_passed">Root long press, swipe, and pinch passed</string>
+    <string name="diag_root_pinch_missed">Root pinch not received</string>
+
+    <!-- Floating dock menu, editor, preview, and overlay -->
+    <string name="dock_action_mic">Microphone</string>
+    <string name="dock_action_speaker">Assistant audio</string>
+    <string name="dock_action_move">Move captions</string>
+    <string name="dock_action_captions">Show or hide captions</string>
+    <string name="dock_action_clear">Clear annotations</string>
+    <string name="dock_selection">%1$s selected  ·  %2$s</string>
+    <string name="dock_move_up">Move %1$s up</string>
+    <string name="dock_move_down">Move %1$s down</string>
+    <string name="dock_editor_show_timer">Show session timer</string>
+    <string name="dock_editor_show_labels">Show labels under icons</string>
+    <string name="dock_preset_minimal">Minimal</string>
+    <string name="dock_preset_default">Default</string>
+    <string name="dock_preset_all">All</string>
+    <string name="dock_editor_hint">Use the arrows to reorder. Collapse and Stop are always shown. Hiding a button doesn\'t change microphone or assistant audio state.</string>
+    <string name="dock_editor_apply">Apply</string>
+    <plurals name="dock_preview_taps">
+        <item quantity="one">%1$d tap reached the layer below</item>
+        <item quantity="other">%1$d taps reached the layer below</item>
+    </plurals>
+    <string name="dock_preview_locked">Touch-through</string>
+    <string name="dock_preview_unlocked">Button tappable</string>
+    <string name="dock_preview_mic_off">Simulated mic off</string>
+    <string name="dock_preview_mic_on">Simulated mic on</string>
+    <string name="dock_preview_audible">Assistant audible</string>
+    <string name="dock_preview_discard">Discard position and exit</string>
+    <string name="dock_preview_title">Floating button preview</string>
+    <string name="dock_preview_save">Save position</string>
+    <string name="dock_preview_subtitle">Preview only — no sharing, recording, or playback</string>
+    <string name="dock_preview_hint">Try tapping behind the captions, or lock and tap behind the button.</string>
+    <string name="toast_overlay_required_preview">Allow display over other apps and try again.</string>
+    <string name="dock_preview_caption">Two lines of captions that don\'t block the buttons below\nTap the floating button to try your custom menu</string>
+    <string name="dock_collapse_desc">Collapse menu; hold to drag</string>
+    <string name="dock_mic_off">Mic off</string>
+    <string name="dock_mic_mute">Mute mic</string>
+    <string name="dock_mic_unmute">Unmute mic</string>
+    <string name="dock_mic_desc_paused">Another app is using audio. Tap to resume voice.</string>
+    <string name="dock_mic_desc_muted_connecting">Microphone is muted. You can turn it on once connected.</string>
+    <string name="dock_mic_desc_muted">Turn on the microphone for this session</string>
+    <string name="dock_mic_desc_active">Mute this session\'s microphone without muting the assistant</string>
+    <string name="dock_sound_off">Mute audio</string>
+    <string name="dock_sound_on">Unmute audio</string>
+    <string name="dock_sound_off_desc_full">Turn off assistant audio without muting the microphone</string>
+    <string name="toast_enable_text_replies">Turn on text replies in Settings first.</string>
+    <string name="dock_move_short">Move</string>
+    <string name="dock_move_desc">Drag to reposition captions</string>
+    <string name="dock_captions_hide">Hide</string>
+    <string name="dock_captions_show">Show</string>
+    <string name="dock_captions_hide_desc">Hide captions temporarily</string>
+    <string name="dock_captions_hide_desc_full">Hide captions temporarily without muting the assistant</string>
+    <string name="dock_captions_show_desc">Show captions again</string>
+    <string name="dock_clear_short">Clear</string>
+    <string name="dock_clear_desc">Clear current captions and annotations</string>
+    <string name="dock_lock_short">Lock</string>
+    <string name="dock_lock_desc">Lock for touch-through; unlock from Home or the notification</string>
+    <string name="dock_stop_desc">Stop voice and screen sharing</string>
+    <string name="toast_dock_locked">Touch-through is on. Unlock from Home or the notification.</string>
+    <string name="dock_cancel_move">Cancel moving captions</string>
+    <string name="dock_button_desc">Expand session controls; drag to move</string>
+    <string name="dock_button_desc_silent">assistant audio off</string>
+    <string name="dock_button_desc_paused">audio in use, voice paused</string>
+    <string name="dock_button_desc_muted">microphone muted</string>
+    <string name="dock_hint_paused">Paused</string>
+    <string name="dock_edit_hint_preview">Hold and drag to move captions\nRelease to preview · Tap to cancel</string>
+    <string name="dock_edit_hint">Hold and drag to move captions\nRelease to save · Tap to cancel</string>
+    <string name="dock_edit_caption_desc">Drag captions, release to save, tap to cancel</string>
+    <string name="toast_caption_position_saved">Caption position saved. Touches pass through.</string>
+
+    <!-- Fastest tier -->
+    <string name="fastest_notice">Requires ChatGPT Pro Max and may use up to about 10× quota</string>
+    <string name="fastest_unknown">Couldn\'t confirm Fastest eligibility. Check your network or sign in again, then retry.</string>
+    <string name="fastest_other">This account isn\'t ChatGPT Pro Max, so Fastest is unavailable. You can check again after upgrading.</string>
+    <string name="fastest_switch_default">Switch to Default</string>
+    <string name="fastest_ack_check">Got it, check eligibility</string>
+    <string name="fastest_unavailable_title">Fastest unavailable</string>
+    <string name="fastest_unavailable_message">%1$s.\n\n%2$s</string>
+    <string name="fastest_recheck">Check again</string>
+    <string name="toast_fastest_confirmed">ChatGPT Pro Max eligibility confirmed</string>
+    <string name="auth_rejected_message">Your credentials were rejected. Please sign in with ChatGPT again.</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_voice">Voice and screen sharing</string>
+    <string name="notif_title">Skyphone · %1$s</string>
+    <string name="notif_sharing_screen">Sharing screen</string>
+    <string name="notif_dock_locked">Floating button locked</string>
+    <string name="notif_reconnecting">Reconnecting</string>
+    <string name="notif_reconnecting_muted">Reconnecting · Muted</string>
+    <string name="notif_action_sound_on">Assistant audio on</string>
+    <string name="notif_channel_signin">Account sign-in</string>
+    <string name="signin_notif_title">Skyphone · Waiting for browser authorization</string>
+    <string name="signin_notif_text">Returns automatically after ChatGPT sign-in. Tap to go back.</string>
+    <string name="notif_channel_desktop_marks">Computer annotations</string>
+    <string name="desktop_marks_notif_title">Showing computer annotations</string>
+
+    <!-- Session errors -->
+    <string name="error_check_permissions">Check microphone, audio use, and sharing permissions.</string>
+    <string name="error_audio_still_busy">Audio is still in use. Try again shortly.</string>
+    <string name="error_call_stopped">Call detected. Sharing stopped.</string>
+    <string name="error_desktop_marks_active">End the computer annotation session first.</string>
+    <string name="error_reconnect_account">Reconnect your account.</string>
+    <string name="error_fastest_expired">Fastest eligibility expired. Check again or switch to Default.</string>
+    <string name="error_tier_changed">Speed tier changed. Please start again.</string>
+    <string name="error_enable_accessibility">Turn on the accessibility service.</string>
+    <string name="error_in_call">You\'re in a call. Try again after it ends.</string>
+    <string name="error_projection_failed">Screen sharing failed. Please try again.</string>
+    <string name="error_projection_stopped">Screen sharing ended.</string>
+    <string name="error_signin_expired">Sign-in expired. Please sign in again.</string>
+    <string name="error_rate_limited">Quota or rate limit reached. Try again later.</string>
+    <string name="error_connect_failed">Connection failed. Check your network and account.</string>
+    <string name="error_mic_system_muted">The system turned off the microphone. Turn it back on and retry.</string>
+    <string name="error_root_disconnected">Root input disconnected. Check authorization and retry.</string>
+    <string name="error_reconnect_timeout">Reconnect timed out. Check your network and share again.</string>
+    <string name="error_reconnect_failed">Reconnect failed several times. Try again later.</string>
+    <string name="error_accessibility_revoked">Control Assistant permission was turned off. Turn it back on.</string>
+    <string name="error_accessibility_timeout">Control Assistant connection timed out. Turn it back on.</string>
+    <string name="error_audio_unavailable">Audio unavailable. Check your microphone and headset.</string>
+    <string name="error_quota_exceeded">Out of quota. Try again later.</string>
+    <string name="error_service_error">Service error. Please try again.</string>
+    <string name="error_session_ended">Session ended.</string>
+    <string name="error_action_interrupted">Action interrupted. Please try again.</string>
+    <string name="toast_no_offline_voice">No offline Chinese voice available. Captions are still shown.</string>
+
+    <!-- Root input errors -->
+    <string name="root_error_timeout">Root timed out. Check authorization and retry.</string>
+    <string name="root_error_unsupported">This system doesn\'t support Root input.</string>
+    <string name="root_error_denied">Root permission not granted. Check authorization and retry.</string>
+    <string name="root_error_no_su">Couldn\'t start su. Check that your phone is rooted.</string>
+
+    <!-- Sign-in and OAuth callback errors -->
+    <string name="callback_error_query_too_long">Callback query is too long</string>
+    <string name="callback_error_bad_encoding">Invalid encoding in callback parameters</string>
+    <string name="callback_error_duplicate_param">Callback contains duplicate parameters</string>
+    <string name="callback_error_issuer">Callback issuer doesn\'t match</string>
+    <string name="callback_error_code_and_error">Callback contains both a code and an error</string>
+    <string name="callback_error_state_not_ours">State mismatch: this callback doesn\'t belong to the current sign-in request</string>
+    <string name="callback_error_missing_code">Callback is missing the code parameter</string>
+    <string name="callback_error_bad_code">Callback code has an invalid format</string>
+    <string name="callback_error_missing_state">Callback is missing the state parameter</string>
+    <string name="callback_error_state_mismatch">State mismatch. Use the authorization link opened this time.</string>
+    <string name="callback_error_paste_empty">Paste the full callback URL or the code=...&amp;state=... parameters</string>
+    <string name="callback_error_too_long">Callback content is too long</string>
+    <string name="callback_error_has_whitespace">The callback URL can\'t contain spaces or line breaks. Copy it in one piece.</string>
+    <string name="callback_error_unrecognized_url">Unrecognized callback URL. Paste %1$s?code=...&amp;state=... or code=...&amp;state=...</string>
+    <string name="callback_error_wrong_path">Callback path must be %1$s. Copy the full address after the browser redirects.</string>
+    <string name="oauth_error_missing_refresh_token">Missing refresh token. Please sign in again.</string>
+    <string name="oauth_error_missing_access_token">Token response is missing access_token</string>
+    <string name="oauth_error_missing_account_id">Token response is missing chatgpt_account_id</string>
+    <string name="oauth_error_empty_response">Empty response from token endpoint (HTTP %1$d)</string>
+    <string name="oauth_error_response_too_large">Token endpoint response is too large</string>
+    <string name="oauth_error_request_rejected">Token request rejected (HTTP %1$d)</string>
+    <string name="oauth_error_unreachable">Can\'t reach the authorization server. Check your network or proxy settings.</string>
+    <string name="oauth_error_bad_proxy">Invalid network or proxy configuration</string>
+    <string name="oauth_error_bad_format">Invalid response format from token endpoint</string>
+    <string name="auth_error_sign_in">Please sign in again.</string>
+    <string name="auth_error_expired">Sign-in expired. Please sign in again.</string>
+    <string name="auth_error_proxy">Invalid proxy address. Check network settings.</string>
+    <string name="auth_error_refresh_state_failed">Couldn\'t refresh sign-in state. Try again later.</string>
+    <string name="signin_error_keystore">Can\'t access secure storage. Check your screen lock settings and retry.</string>
+    <string name="signin_error_port_busy">Local port %1$d is in use, so Skyphone switched to manual paste: after authorizing in the browser, copy the full address bar URL and submit it below.</string>
+    <string name="signin_error_no_browser">Couldn\'t open a browser. Make sure one is installed and retry.</string>
+    <string name="signin_error_start_first">Tap “Sign in with ChatGPT” first to start authorization.</string>
+    <string name="signin_error_state_check">Callback check failed: %1$s</string>
+    <string name="signin_error_save_failed">Couldn\'t encrypt and save your credentials. Check your screen lock settings and retry.</string>
+    <string name="signin_error_auth_expired">Authorization expired. Please sign in again.</string>
+    <string name="signin_error_failed">Sign-in failed. Check your network and retry.</string>
+    <string name="signin_error_denied">Authorization cancelled.</string>
+    <string name="signin_error_auth_failed">Authorization failed: %1$s</string>
+    <string name="signin_error_auth_failed_detail">Authorization failed: %1$s (%2$s)</string>
+    <string name="signin_cancelled">Sign-in cancelled.</string>
+    <string name="signin_error_request_expired">Sign-in request expired. Tap “Sign in with ChatGPT” again.</string>
+    <string name="signin_error_listener_stopped">Background callback listener stopped. If you already authorized, copy the full browser address bar URL and paste it below.</string>
+
+    <!-- Browser loopback callback pages -->
+    <string name="loopback_bad_request_title">Invalid request</string>
+    <string name="loopback_bad_request_body">Return to Skyphone and start sign-in again.</string>
+    <string name="loopback_method_title">Method not allowed</string>
+    <string name="loopback_method_body">Use a browser to finish authorization.</string>
+    <string name="loopback_host_title">Invalid request origin</string>
+    <string name="loopback_not_found_title">Page not found</string>
+    <string name="loopback_not_found_body">Return to Skyphone to check your sign-in status.</string>
+    <string name="loopback_success_title">Authorized</string>
+    <string name="loopback_success_body">Browser authorization received. Returning to Skyphone to finish sign-in.</string>
+    <string name="loopback_denied_body">You cancelled authorization in the browser.</string>
+    <string name="loopback_error_body">Authorization failed (%1$s).</string>
+    <string name="loopback_incomplete_title">Authorization incomplete</string>
+    <string name="loopback_state_title">Sign-in state check failed</string>
+    <string name="loopback_state_body">This link doesn\'t belong to the current sign-in request. Return to Skyphone and reopen the authorization page, or copy the latest address to paste manually.</string>
+    <string name="loopback_invalid_title">Invalid callback URL</string>
+    <string name="loopback_invalid_body">%1$s. Return to Skyphone and try again.</string>
+    <string name="loopback_footer_hint">If the browser doesn\'t return automatically, copy the full address bar URL and paste it in Skyphone to finish signing in.</string>
+    <string name="loopback_return_button">Return to Skyphone</string>
 </resources>

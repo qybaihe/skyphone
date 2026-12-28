@@ -41,7 +41,7 @@ Prefer a visual app or manual commands? Get the [Desktop App & downloads](#deskt
 
 **Android 11+** · [skyphone-v0.3.3-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-android.apk)
 
-On Android 11+, the signed APK runs standalone without a computer, USB or ADB. **Starting in v0.3.1, you can sign in to ChatGPT directly in your phone's browser — no computer needed**; devices with an existing valid session can continue using it. Enable the accessibility service, allow microphone access for voice, and approve screen sharing for each session. Voice is the default and no overlay permission is needed.
+On Android 11+, the signed APK runs standalone without a computer, USB or ADB. **Starting in v0.3.1, you can sign in to ChatGPT directly in your phone's browser — no computer needed**; devices with an existing valid session can continue using it. Enable the accessibility service, allow microphone access for voice, and approve screen sharing for each session. Voice is the default and no overlay permission is needed. The app interface is available in English and Simplified Chinese and follows your system language; on Android 13+, you can also switch it under system Settings → Apps → Skyphone → Language.
 
 > Try saying “Open Settings and check the battery level.”
 

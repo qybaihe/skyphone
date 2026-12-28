@@ -41,7 +41,7 @@ Du bevorzugst eine App mit Fenster oder manuelle Befehle? Sieh dir die [Desktop-
 
 **Android 11+** · [skyphone-v0.3.3-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-android.apk)
 
-Ab Android 11 läuft die signierte APK eigenständig ohne Computer, USB oder ADB. **Ab v0.3.1 kannst du dich direkt im Browser deines Smartphones bei ChatGPT anmelden – ganz ohne Computer**; Geräte mit einer bereits gültigen Sitzung können sie weiterhin nutzen. Aktiviere den Bedienungshilfedienst, gib das Mikrofon für Sprache frei und bestätige die Bildschirmfreigabe für jede Sitzung. Sprache ist voreingestellt; eine Overlay-Berechtigung ist unnötig.
+Ab Android 11 läuft die signierte APK eigenständig ohne Computer, USB oder ADB. **Ab v0.3.1 kannst du dich direkt im Browser deines Smartphones bei ChatGPT anmelden – ganz ohne Computer**; Geräte mit einer bereits gültigen Sitzung können sie weiterhin nutzen. Aktiviere den Bedienungshilfedienst, gib das Mikrofon für Sprache frei und bestätige die Bildschirmfreigabe für jede Sitzung. Sprache ist voreingestellt; eine Overlay-Berechtigung ist unnötig. Die App-Oberfläche ist auf Englisch und vereinfachtem Chinesisch verfügbar und folgt der Systemsprache; ab Android 13 lässt sie sich auch unter „Einstellungen → Apps → Skyphone → Sprache“ separat umstellen.
 
 > Sag „Öffne die Einstellungen und prüfe den Akkustand.“
 

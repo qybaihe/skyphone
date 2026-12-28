@@ -75,7 +75,7 @@ object SkydiveApi {
     fun parseProxy(proxyUrl: String?): Proxy? {
         val raw = proxyUrl?.trim().orEmpty()
         if (raw.isEmpty()) return null
-        val uri = requireNotNull(proxyUri(raw)) { "代理地址无效" }
+        val uri = requireNotNull(proxyUri(raw)) { "Invalid proxy address" }
         val port = if (uri.port == -1) 7890 else uri.port
         return Proxy(Proxy.Type.HTTP, InetSocketAddress(uri.host, port))
     }

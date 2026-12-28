@@ -41,7 +41,7 @@ Vous préférez une interface graphique ou saisir les commandes vous-même ? Con
 
 **Android 11+** · [skyphone-v0.3.3-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-android.apk)
 
-Sous Android 11 ou version ultérieure, l’APK signé fonctionne de façon autonome, sans ordinateur, USB ni ADB. **À partir de v0.3.1, vous pouvez vous connecter à ChatGPT directement dans le navigateur de votre téléphone, sans ordinateur** ; les appareils disposant déjà d’une session valide peuvent continuer à l’utiliser. Activez le service d’accessibilité, autorisez le micro et approuvez le partage d’écran à chaque session. La voix est activée par défaut et aucune autorisation de superposition n’est nécessaire.
+Sous Android 11 ou version ultérieure, l’APK signé fonctionne de façon autonome, sans ordinateur, USB ni ADB. **À partir de v0.3.1, vous pouvez vous connecter à ChatGPT directement dans le navigateur de votre téléphone, sans ordinateur** ; les appareils disposant déjà d’une session valide peuvent continuer à l’utiliser. Activez le service d’accessibilité, autorisez le micro et approuvez le partage d’écran à chaque session. La voix est activée par défaut et aucune autorisation de superposition n’est nécessaire. L’interface de l’application est disponible en anglais et en chinois simplifié et suit la langue du système ; sous Android 13 ou version ultérieure, vous pouvez aussi la changer dans Paramètres → Applications → Skyphone → Langue.
 
 > Essayez de dire « Ouvre les paramètres et vérifie le niveau de la batterie ».
 

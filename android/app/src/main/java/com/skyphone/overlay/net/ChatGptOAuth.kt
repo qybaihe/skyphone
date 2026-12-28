@@ -1,5 +1,7 @@
 package com.skyphone.overlay.net
 
+import com.skyphone.overlay.LocalizedText
+import com.skyphone.overlay.R
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -67,48 +69,48 @@ object ChatGptOAuth {
         .toString()
 
     fun parseCallbackQuery(query: String, expectedState: String): CallbackResult {
-        if (query.length > 8192) return CallbackResult.Invalid("回调参数过长")
+        if (query.length > 8192) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_query_too_long))
         val values = mutableMapOf<String, MutableList<String>>()
         for (pair in query.split('&').filter { it.isNotEmpty() }) {
             val idx = pair.indexOf('=')
             val rawKey = if (idx >= 0) pair.substring(0, idx) else pair
             val rawValue = if (idx >= 0) pair.substring(idx + 1) else ""
-            val key = formDecode(rawKey) ?: return CallbackResult.Invalid("回调参数编码无效")
-            val value = formDecode(rawValue) ?: return CallbackResult.Invalid("回调参数编码无效")
+            val key = formDecode(rawKey) ?: return CallbackResult.Invalid(LocalizedText(R.string.callback_error_bad_encoding))
+            val value = formDecode(rawValue) ?: return CallbackResult.Invalid(LocalizedText(R.string.callback_error_bad_encoding))
             values.getOrPut(key) { mutableListOf() }.add(value)
         }
         for (name in listOf("code", "state", "error", "error_description", "iss")) {
-            if ((values[name]?.size ?: 0) > 1) return CallbackResult.Invalid("回调包含重复参数")
+            if ((values[name]?.size ?: 0) > 1) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_duplicate_param))
         }
         fun single(name: String) = values[name]?.firstOrNull()
         val iss = single("iss")
-        if (iss != null && iss.removeSuffix("/") != ISSUER) return CallbackResult.Invalid("回调签发方不匹配")
+        if (iss != null && iss.removeSuffix("/") != ISSUER) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_issuer))
         val error = single("error")?.takeIf { it.isNotEmpty() }
         val code = single("code")
         if (error != null) {
-            if (code != null) return CallbackResult.Invalid("回调同时包含授权码与错误")
+            if (code != null) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_code_and_error))
             val state = single("state")
             if (state != null && state != expectedState) {
-                return CallbackResult.StateMismatch("state 不匹配，该回调不属于本次登录请求")
+                return CallbackResult.StateMismatch(LocalizedText(R.string.callback_error_state_not_ours))
             }
             return CallbackResult.Error(error, single("error_description")?.takeIf { it.isNotBlank() })
         }
-        if (code.isNullOrEmpty()) return CallbackResult.Invalid("回调缺少 code 参数")
-        if (code.any { it.code !in 33..126 }) return CallbackResult.Invalid("回调 code 格式无效")
+        if (code.isNullOrEmpty()) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_missing_code))
+        if (code.any { it.code !in 33..126 }) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_bad_code))
         val state = single("state")
-        if (state.isNullOrEmpty()) return CallbackResult.Invalid("回调缺少 state 参数")
-        if (state != expectedState) return CallbackResult.StateMismatch("state 不匹配，请使用本次打开的授权链接")
+        if (state.isNullOrEmpty()) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_missing_state))
+        if (state != expectedState) return CallbackResult.StateMismatch(LocalizedText(R.string.callback_error_state_mismatch))
         return CallbackResult.Code(code)
     }
 
     fun parseManualCallback(input: String, expectedState: String): CallbackResult {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) {
-            return CallbackResult.Invalid("请粘贴完整的回调链接或 code=...&state=... 参数")
+            return CallbackResult.Invalid(LocalizedText(R.string.callback_error_paste_empty))
         }
-        if (trimmed.length > 8192) return CallbackResult.Invalid("回调内容过长")
+        if (trimmed.length > 8192) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_too_long))
         if (trimmed.any { it.isWhitespace() }) {
-            return CallbackResult.Invalid("回调链接不能包含空格或换行，请一次性完整复制")
+            return CallbackResult.Invalid(LocalizedText(R.string.callback_error_has_whitespace))
         }
         val withoutFragment = trimmed.substringBefore('#')
         val question = withoutFragment.indexOf('?')
@@ -127,11 +129,11 @@ object ChatGptOAuth {
                     if (slash >= 0) prefix.substring(slash) else "/"
                 }
                 else -> return CallbackResult.Invalid(
-                    "无法识别的回调地址，请粘贴 $DEFAULT_REDIRECT_URI?code=...&state=... 或 code=...&state=...",
+                    LocalizedText(R.string.callback_error_unrecognized_url, DEFAULT_REDIRECT_URI),
                 )
             }
             if (path != CALLBACK_PATH) {
-                return CallbackResult.Invalid("回调路径应为 $CALLBACK_PATH，请复制浏览器跳转后的完整地址")
+                return CallbackResult.Invalid(LocalizedText(R.string.callback_error_wrong_path, CALLBACK_PATH))
             }
         }
         return parseCallbackQuery(query, expectedState)
@@ -164,7 +166,7 @@ object ChatGptOAuth {
         nowSec: Long = System.currentTimeMillis() / 1000,
     ): Credentials {
         val refreshToken = current.refreshToken?.takeIf { it.isNotBlank() }
-            ?: throw OAuthException(OAuthFailure.REAUTH_REQUIRED, "缺少刷新令牌，请重新登录")
+            ?: throw OAuthException(OAuthFailure.REAUTH_REQUIRED, LocalizedText(R.string.oauth_error_missing_refresh_token))
         val form = FormBody.Builder()
             .add("grant_type", "refresh_token")
             .add("client_id", clientId)
@@ -177,7 +179,7 @@ object ChatGptOAuth {
     internal fun credentialsFromResponse(json: JSONObject, previous: Credentials?, nowSec: Long): Credentials {
         val accessToken = json.optString("access_token").trim()
         if (accessToken.isEmpty() || json.isNull("access_token")) {
-            throw OAuthException(OAuthFailure.TRANSIENT, "令牌响应缺少 access_token")
+            throw OAuthException(OAuthFailure.TRANSIENT, LocalizedText(R.string.oauth_error_missing_access_token))
         }
         val idToken = json.optString("id_token").trim().takeIf { it.isNotEmpty() && !json.isNull("id_token") }
             ?: previous?.idToken
@@ -186,7 +188,7 @@ object ChatGptOAuth {
         val accountId = accessProfile?.accountId
             ?: idProfile?.accountId
             ?: previous?.accountId
-            ?: throw OAuthException(OAuthFailure.TRANSIENT, "令牌响应缺少 chatgpt_account_id")
+            ?: throw OAuthException(OAuthFailure.TRANSIENT, LocalizedText(R.string.oauth_error_missing_account_id))
         val planType = accessProfile?.planType ?: idProfile?.planType ?: previous?.planType
         val expiresIn = if (json.has("expires_in") && !json.isNull("expires_in")) json.optLong("expires_in", 0L) else 0L
         val expiresAt = when {
@@ -220,9 +222,9 @@ object ChatGptOAuth {
         val body = try {
             http.newCall(request).execute().use { response ->
                 val source = response.body?.source()
-                    ?: throw OAuthException(OAuthFailure.TRANSIENT, "令牌接口返回为空（HTTP ${response.code}）")
+                    ?: throw OAuthException(OAuthFailure.TRANSIENT, LocalizedText(R.string.oauth_error_empty_response, response.code))
                 if (source.request(MAX_BODY_BYTES + 1)) {
-                    throw OAuthException(OAuthFailure.TRANSIENT, "令牌接口响应过大")
+                    throw OAuthException(OAuthFailure.TRANSIENT, LocalizedText(R.string.oauth_error_response_too_large))
                 }
                 val text = source.readUtf8()
                 if (response.code !in 200..299) {
@@ -230,21 +232,21 @@ object ChatGptOAuth {
                     val failure = if (response.code == 400 || response.code == 401 ||
                         oauthError == "invalid_grant" || oauthError == "invalid_token"
                     ) OAuthFailure.REAUTH_REQUIRED else OAuthFailure.TRANSIENT
-                    throw OAuthException(failure, "令牌请求被拒绝（HTTP ${response.code}）")
+                    throw OAuthException(failure, LocalizedText(R.string.oauth_error_request_rejected, response.code))
                 }
                 text
             }
         } catch (e: OAuthException) {
             throw e
         } catch (e: IOException) {
-            throw OAuthException(OAuthFailure.NETWORK, "无法连接授权服务器，请检查网络或代理设置")
+            throw OAuthException(OAuthFailure.NETWORK, LocalizedText(R.string.oauth_error_unreachable))
         } catch (e: IllegalArgumentException) {
-            throw OAuthException(OAuthFailure.NETWORK, "网络或代理配置无效")
+            throw OAuthException(OAuthFailure.NETWORK, LocalizedText(R.string.oauth_error_bad_proxy))
         }
         return try {
             JSONObject(body)
         } catch (e: Exception) {
-            throw OAuthException(OAuthFailure.TRANSIENT, "令牌接口返回格式无效")
+            throw OAuthException(OAuthFailure.TRANSIENT, LocalizedText(R.string.oauth_error_bad_format))
         }
     }
 
@@ -295,10 +297,10 @@ sealed interface CallbackResult {
     }
 
     data class Error(val error: String, val description: String?) : CallbackResult
-    data class StateMismatch(val reason: String) : CallbackResult
-    data class Invalid(val reason: String) : CallbackResult
+    data class StateMismatch(val reason: LocalizedText) : CallbackResult
+    data class Invalid(val reason: LocalizedText) : CallbackResult
 }
 
 enum class OAuthFailure { REAUTH_REQUIRED, NETWORK, TRANSIENT }
 
-class OAuthException(val failure: OAuthFailure, message: String) : Exception(message)
+class OAuthException(val failure: OAuthFailure, val text: LocalizedText) : Exception("$failure:${text.resId}")

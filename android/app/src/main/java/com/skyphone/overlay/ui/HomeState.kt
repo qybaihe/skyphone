@@ -1,5 +1,8 @@
 package com.skyphone.overlay.ui
 
+import android.content.Context
+import androidx.annotation.StringRes
+import com.skyphone.overlay.R
 import com.skyphone.overlay.net.Credentials
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -7,24 +10,24 @@ import java.util.Locale
 
 enum class Account { MISSING, EXPIRED, READY }
 
-enum class SessionStatus(val label: String) {
-    DISCONNECTED("未连接"), CONNECTING("连接中"), CONNECTED("聆听中"),
-    EXECUTING("执行中"), ERROR("已中断"),
+enum class SessionStatus(@get:StringRes val labelRes: Int) {
+    DISCONNECTED(R.string.status_disconnected), CONNECTING(R.string.status_connecting),
+    CONNECTED(R.string.status_listening), EXECUTING(R.string.status_executing), ERROR(R.string.status_error),
 }
 
-enum class Step(val title: String, val action: String) {
-    ACCOUNT("登录你的账号", "使用 ChatGPT 登录"),
-    EXPIRED("登录已失效", "使用 ChatGPT 登录"),
-    MIC("允许使用麦克风", "授权麦克风"),
-    ACCESS("开启操作助手", "选择操作方式"),
-    READY("随时开口", "开启语音控制"),
-    CONNECTING("正在连接…", "取消连接"),
-    LIVE("可以说话了", "停止会话"),
-    RUNNING("正在执行", "停止会话"),
-    MUTED("麦克风已静音", "停止会话"),
-    VOICE_PAUSED("音频被占用，语音已暂停", "停止会话"),
-    RETRY("会话中断", "重新连接"),
-    CANCELLED("已取消共享", "重新共享屏幕"),
+enum class Step(@get:StringRes val titleRes: Int, @get:StringRes val actionRes: Int) {
+    ACCOUNT(R.string.step_account_title, R.string.action_sign_in_chatgpt),
+    EXPIRED(R.string.step_expired_title, R.string.action_sign_in_chatgpt),
+    MIC(R.string.step_mic_title, R.string.step_mic_action),
+    ACCESS(R.string.step_access_title, R.string.step_access_action),
+    READY(R.string.step_ready_title, R.string.action_start_voice),
+    CONNECTING(R.string.step_connecting_title, R.string.step_connecting_action),
+    LIVE(R.string.step_live_title, R.string.action_stop_session),
+    RUNNING(R.string.step_running_title, R.string.action_stop_session),
+    MUTED(R.string.step_muted_title, R.string.action_stop_session),
+    VOICE_PAUSED(R.string.step_voice_paused_title, R.string.action_stop_session),
+    RETRY(R.string.step_retry_title, R.string.step_retry_action),
+    CANCELLED(R.string.step_cancelled_title, R.string.step_cancelled_action),
 }
 
 fun resolveAccount(
@@ -39,8 +42,8 @@ fun resolveAccount(
     else -> Account.EXPIRED
 }
 
-fun displayPlan(planType: String?): String = when (planType?.trim()?.lowercase()) {
-    null, "" -> "未知套餐"
+internal fun planLabel(planType: String?): String? = when (planType?.trim()?.lowercase()) {
+    null, "" -> null
     "promax", "pro_max", "pro-max" -> "ChatGPT Pro Max"
     "pro", "prolite" -> "ChatGPT Pro"
     "plus" -> "ChatGPT Plus"
@@ -53,18 +56,31 @@ fun displayPlan(planType: String?): String = when (planType?.trim()?.lowercase()
     else -> planType.trim()
 }
 
+fun displayPlan(context: Context, planType: String?): String =
+    planLabel(planType) ?: context.getString(R.string.plan_unknown)
+
+internal enum class ExpiryState { UNKNOWN, VALID, AUTO_RENEW, EXPIRED }
+
+internal fun expiryState(creds: Credentials, nowSec: Long = System.currentTimeMillis() / 1000): ExpiryState = when {
+    creds.expiresAt <= 0 -> ExpiryState.UNKNOWN
+    !creds.isExpired(nowSec) -> ExpiryState.VALID
+    !creds.refreshToken.isNullOrBlank() -> ExpiryState.AUTO_RENEW
+    else -> ExpiryState.EXPIRED
+}
+
+internal fun formatExpiryDate(creds: Credentials, locale: Locale = Locale.getDefault()): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", locale).format(Date(creds.expiresAt * 1000))
+
 fun formatAccountExpiry(
+    context: Context,
     creds: Credentials,
     nowSec: Long = System.currentTimeMillis() / 1000,
     locale: Locale = Locale.getDefault(),
-): String {
-    if (creds.expiresAt <= 0) return "有效期未知"
-    val formatted = SimpleDateFormat("yyyy-MM-dd HH:mm", locale).format(Date(creds.expiresAt * 1000))
-    return when {
-        !creds.isExpired(nowSec) -> formatted
-        !creds.refreshToken.isNullOrBlank() -> "$formatted · 会话前自动续期"
-        else -> "$formatted · 已过期"
-    }
+): String = when (expiryState(creds, nowSec)) {
+    ExpiryState.UNKNOWN -> context.getString(R.string.account_expiry_unknown)
+    ExpiryState.VALID -> formatExpiryDate(creds, locale)
+    ExpiryState.AUTO_RENEW -> context.getString(R.string.account_expiry_auto_renew, formatExpiryDate(creds, locale))
+    ExpiryState.EXPIRED -> context.getString(R.string.account_expiry_expired, formatExpiryDate(creds, locale))
 }
 
 fun nextStep(status: SessionStatus, account: Account, microphone: Boolean, access: Boolean,

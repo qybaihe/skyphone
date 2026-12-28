@@ -10,6 +10,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.widget.Toast
+import com.skyphone.overlay.R
 import com.skyphone.overlay.marks.MarkWindow
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -104,7 +105,7 @@ internal class ReplyReader(context: Context) : MarkWindow.FinalMarkObserver, Aut
         main.removeCallbacks(timeout)
         if (requested && !explained && !guard.isKeyguardLocked) {
             explained = true
-            Toast.makeText(app, "无法使用离线中文音色，已保留字幕", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, R.string.toast_no_offline_voice, Toast.LENGTH_SHORT).show()
         }
     }
 

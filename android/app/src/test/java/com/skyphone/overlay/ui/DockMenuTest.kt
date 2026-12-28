@@ -1,5 +1,6 @@
 package com.skyphone.overlay.ui
 
+import com.skyphone.overlay.R
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -58,7 +59,7 @@ class DockMenuTest {
         for (muted in listOf(false, true)) for (connecting in listOf(false, true)) {
             val paused = DockMic(muted = muted, connecting = connecting, voicePaused = true)
             assertNull(paused.request)
-            assertEquals("恢复语音", paused.label)
+            assertEquals(R.string.action_resume_voice, paused.labelRes)
             assertEquals(muted, paused.copy(voicePaused = false).muted)
         }
     }

@@ -1,0 +1,443 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 应用信息与系统声明描述 -->
+    <string name="lsposed_module_description">为 Skyphone Root 模式提供系统框架层的屏幕共享增强。</string>
+    <string name="accessibility_service_label">Skyphone 操作助手</string>
+    <string name="accessibility_service_description">用于在本机执行 Skydive 模型返回的点按、长按、滑动、返回/Home 与文字输入动作。</string>
+
+    <!-- 通用操作、状态与分隔符 -->
+    <string name="action_cancel">取消</string>
+    <string name="action_save">保存</string>
+    <string name="action_back">返回</string>
+    <string name="action_later">稍后</string>
+    <string name="action_open_settings">去设置</string>
+    <string name="action_sign_in_chatgpt">使用 ChatGPT 登录</string>
+    <string name="action_sign_in_again">重新登录</string>
+    <string name="action_start_voice">开启语音控制</string>
+    <string name="action_stop_session">停止会话</string>
+    <string name="action_resume_voice">恢复语音</string>
+    <string name="action_mute_mic">麦克风静音</string>
+    <string name="action_unmute_mic">恢复麦克风</string>
+    <string name="action_sound_on">开启助手声音</string>
+    <string name="action_sound_off">关闭助手声音</string>
+    <string name="action_unlock_dock">解锁悬浮钮</string>
+    <string name="action_lock_dock">锁定穿透</string>
+    <string name="action_stop">停止</string>
+    <string name="action_collapse">收起</string>
+    <string name="state_on">已开启</string>
+    <string name="state_off">已关闭</string>
+    <string name="state_allowed">已允许</string>
+    <string name="state_not_allowed">未允许</string>
+    <string name="state_connected">已连接</string>
+    <string name="state_disconnected">未连接</string>
+    <string name="state_assistant_silent">助手无声</string>
+    <string name="status_separator">" · "</string>
+    <string name="a11y_list_separator">，</string>
+    <plurals name="duration_seconds">
+        <item quantity="other">%1$d 秒</item>
+    </plurals>
+
+    <!-- 新手引导 -->
+    <string name="guide_title">打开，直接说</string>
+    <string name="guide_body">每次从图标打开，确认共享后即可连续说话。会话期间，语音和屏幕会实时发送至云端，Skyphone 会通过无障碍服务或 Root 按指令操作手机。</string>
+    <string name="guide_overlay_hint">轻点悬浮钮可分别关麦、关助手声音或停止共享。可在「悬浮钮与字幕」自定义菜单。锁定穿透后，从首页或通知解锁。</string>
+
+    <!-- 会话状态与首页步骤 -->
+    <string name="status_disconnected">未连接</string>
+    <string name="status_connecting">连接中</string>
+    <string name="status_listening">聆听中</string>
+    <string name="status_executing">执行中</string>
+    <string name="status_error">已中断</string>
+    <string name="step_account_title">登录你的账号</string>
+    <string name="step_expired_title">登录已失效</string>
+    <string name="step_mic_title">允许使用麦克风</string>
+    <string name="step_access_title">开启操作助手</string>
+    <string name="step_ready_title">随时开口</string>
+    <string name="step_connecting_title">正在连接…</string>
+    <string name="step_live_title">可以说话了</string>
+    <string name="step_running_title">正在执行</string>
+    <string name="step_muted_title">麦克风已静音</string>
+    <string name="step_voice_paused_title">音频被占用，语音已暂停</string>
+    <string name="step_retry_title">会话中断</string>
+    <string name="step_cancelled_title">已取消共享</string>
+    <string name="step_mic_action">授权麦克风</string>
+    <string name="step_access_action">选择操作方式</string>
+    <string name="step_connecting_action">取消连接</string>
+    <string name="step_retry_action">重新连接</string>
+    <string name="step_cancelled_action">重新共享屏幕</string>
+
+    <!-- 首页 -->
+    <string name="home_detail_connecting">连接完成后再说话</string>
+    <string name="home_detail_sharing_locked">正在共享 · 悬浮钮与字幕均可穿透</string>
+    <string name="home_detail_sharing_overlay">正在共享 · 轻点浮钮展开控制</string>
+    <string name="home_detail_notifications_off">通知已关闭，请回到这里停止共享</string>
+    <string name="home_detail_sharing">正在共享屏幕 · 可从通知停止</string>
+    <string name="home_detail_mic">仅在会话期间使用，可随时静音</string>
+    <string name="home_detail_ready">确认共享屏幕后即可连续说话</string>
+    <string name="home_speed_next_session">切换速度下次会话生效</string>
+    <string name="home_checking_root">正在验证 Root…</string>
+    <string name="home_checking_fastest">正在检查 Fastest 资格…</string>
+    <string name="home_refreshing_signin">正在刷新登录状态…</string>
+    <string name="home_waiting_consent">等待授权…</string>
+    <string name="toast_signed_in">已登录 ChatGPT</string>
+    <string name="toast_overlay_not_enabled">悬浮窗未开启，可稍后在设置中开启</string>
+    <string name="toast_cannot_start_session">无法开始会话，请检查麦克风和共享权限</string>
+    <string name="toast_stop_before_switch">请先停止会话再切换操作方式</string>
+    <string name="toast_allow_mic_permission">请在权限中允许使用麦克风</string>
+    <string name="toast_mic_not_granted">未开启麦克风，可在首页重新授权</string>
+    <string name="toast_cannot_open_settings">无法打开，请从系统设置进入</string>
+    <string name="toast_overlay_permission_needed">请在系统设置中开启 Skyphone 悬浮窗权限</string>
+
+    <!-- 权限与 Root 对话框 -->
+    <string name="root_enable_title">开启 Root 模式？</string>
+    <string name="root_enable_message">授权后，Skyphone 会通过 Root 执行触控和按键，无需开启无障碍服务。中文等无法直接键入的文字会替换剪贴板内容并粘贴。</string>
+    <string name="root_enable_confirm">验证并开启</string>
+    <string name="toast_root_enabled">已开启 Root 模式</string>
+    <string name="access_dialog_message">在无障碍设置中开启 Skyphone，允许它按指令点按、滑动和输入文字。已 Root 的手机也可以使用 Root 模式。</string>
+    <string name="access_dialog_root">使用 Root</string>
+    <string name="access_dialog_open_settings">无障碍设置</string>
+    <string name="overlay_dialog_title">允许显示在其他应用上层？</string>
+    <string name="overlay_dialog_message">切换应用后也能看到文字回复、屏幕标注和会话时长，并随时停止。共享整个屏幕时，这些内容也会出现在共享画面里。\n\n请在系统设置中选择 Skyphone，允许显示在其他应用上层。</string>
+    <string name="overlay_dialog_skip">暂不开启</string>
+
+    <!-- 设置页 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_title_marks">悬浮钮与字幕</string>
+    <string name="settings_title_account">账号</string>
+    <string name="settings_title_network">网络</string>
+    <string name="settings_title_tools">诊断与测试</string>
+    <string name="settings_title_log">最近日志</string>
+    <string name="settings_section_preferences">使用偏好</string>
+    <string name="settings_section_permissions">系统权限</string>
+    <string name="settings_section_advanced">高级</string>
+    <string name="settings_read_replies">朗读回复</string>
+    <string name="settings_read_replies_message">没有收到云端语音时，使用手机已安装的离线中文音色朗读最终字幕。需要开启文字回复。没有合适音色时只显示字幕，不自动下载。听不清时请检查助手音量。</string>
+    <string name="settings_read_replies_disable">关闭朗读</string>
+    <string name="settings_read_replies_enable">开启朗读</string>
+    <string name="settings_voice_control">语音控制</string>
+    <string name="settings_return_to_session">返回会话</string>
+    <string name="settings_start">开启</string>
+    <string name="settings_media_coexist">媒体共存</string>
+    <string name="settings_media_coexist_hint">播放视频或音乐时继续听取指令。检测到通话时停止共享。下次会话生效。</string>
+    <string name="settings_root_mode">Root 模式</string>
+    <string name="settings_root_checking">验证中…</string>
+    <string name="settings_lsposed">LSPosed 增强</string>
+    <string name="settings_lsposed_optional">可选</string>
+    <string name="settings_share_scope">共享范围</string>
+    <string name="settings_share_scope_ask">每次询问</string>
+    <string name="settings_share_scope_full">整个屏幕</string>
+    <string name="settings_assistant_silent">助手静音</string>
+    <string name="settings_assistant_silent_hint">关闭助手声音，保留麦克风、字幕及其他应用声音。</string>
+    <string name="settings_marks_pending">待授权</string>
+    <string name="settings_replay_guide">重看新手引导</string>
+    <string name="settings_mic">麦克风</string>
+    <string name="settings_accessibility">无障碍服务</string>
+    <string name="settings_accessibility_not_needed">无需开启</string>
+    <string name="settings_notifications">通知</string>
+
+    <!-- 账号页与退出登录 -->
+    <string name="account_state_missing">未登录</string>
+    <string name="account_state_expired">已过期</string>
+    <string name="account_state_ready">已登录</string>
+    <string name="account_signed_in_title">已登录 ChatGPT</string>
+    <string name="account_email">邮箱：%1$s</string>
+    <string name="account_email_hidden">未公开</string>
+    <string name="account_plan">套餐：%1$s</string>
+    <string name="account_expiry">有效期：%1$s</string>
+    <string name="plan_unknown">未知套餐</string>
+    <string name="account_expiry_unknown">有效期未知</string>
+    <string name="account_expiry_auto_renew">%1$s · 会话前自动续期</string>
+    <string name="account_expiry_expired">%1$s · 已过期</string>
+    <string name="account_exchanging">正在完成登录…</string>
+    <string name="account_waiting_loopback">请在浏览器中完成 ChatGPT 授权，完成后会自动返回。若浏览器未跳回，可复制地址栏完整链接在下方手动粘贴。</string>
+    <string name="account_waiting_manual">请在浏览器中完成授权，然后复制地址栏完整链接（或 code=...&amp;state=... 参数）粘贴到下方。</string>
+    <string name="account_ready_description">凭据已使用系统密钥加密保存在本机，可直接用于实时语音会话。</string>
+    <string name="account_expired_description">登录凭据已过期或失效，请重新登录。</string>
+    <string name="account_signin_description">直接调用手机浏览器登录 ChatGPT，无需电脑。授权完成后即可开始实时语音会话。</string>
+    <string name="account_reopen_auth">重新打开授权页</string>
+    <string name="account_manual_field">手动粘贴回调链接（可选）</string>
+    <string name="account_submit_callback">提交回调链接</string>
+    <string name="account_cancel_signin">取消登录</string>
+    <string name="account_start_voice">开始语音控制</string>
+    <string name="account_switch">切换账号</string>
+    <string name="account_sign_out">退出登录</string>
+    <string name="account_sign_out_title">退出登录？</string>
+    <string name="account_sign_out_message">将结束当前会话并清除本机保存的登录凭据与加密密钥。再次使用需重新登录。</string>
+    <string name="toast_signed_out">已退出登录</string>
+    <string name="toast_sign_out_failed">退出失败，请重试</string>
+
+    <!-- 网络页 -->
+    <string name="network_proxy_field">HTTP 代理（可选）</string>
+    <string name="network_proxy_hint">留空使用系统网络</string>
+    <string name="network_proxy_description">仅用于 HTTPS 连接，不代理音视频流量。</string>
+    <string name="network_proxy_invalid">请输入有效的 HTTP 代理地址，如 127.0.0.1:7890</string>
+    <string name="network_proxy_clear">清除代理</string>
+    <string name="toast_network_restored">已恢复系统网络</string>
+    <string name="toast_network_saved">已保存，下次连接生效</string>
+
+    <!-- 悬浮钮与字幕设置 -->
+    <string name="marks_preview">预览悬浮钮与字幕</string>
+    <string name="marks_preview_badge">无需共享</string>
+    <string name="marks_overlay_permission">悬浮窗</string>
+    <string name="marks_overlay_enable">去开启</string>
+    <string name="marks_section_content">显示内容</string>
+    <string name="marks_toggle_dock">会话悬浮钮</string>
+    <string name="marks_toggle_text">文字回复</string>
+    <string name="marks_toggle_shapes">圈选与高亮</string>
+    <string name="marks_customize_menu">自定义悬浮菜单</string>
+    <string name="dock_menu_count">%1$s 项</string>
+    <string name="marks_section_dock">悬浮钮</string>
+    <string name="marks_color">颜色</string>
+    <string name="marks_shape">外形</string>
+    <string name="marks_shape_circle">圆形</string>
+    <string name="marks_shape_square">圆角方形</string>
+    <string name="marks_size">浮钮大小</string>
+    <string name="marks_size_mini">迷你</string>
+    <string name="marks_size_small">小巧</string>
+    <string name="marks_size_large">醒目</string>
+    <string name="marks_alpha">浮钮透明度</string>
+    <string name="marks_idle_collapse">闲置收起</string>
+    <string name="marks_reset_positions">重置浮钮和字幕位置</string>
+    <string name="marks_dock_hint">轻点展开，拖动浮钮或收起区移位。关麦只静音本次会话的输入，关声音只静音助手。锁定穿透后，从首页或通知解锁。</string>
+    <string name="marks_section_captions">字幕</string>
+    <string name="marks_caption_position">字幕位置</string>
+    <string name="marks_caption_bottom">底部两行</string>
+    <string name="marks_caption_top">顶部两行</string>
+    <string name="marks_caption_full">展开时看全文</string>
+    <string name="marks_caption_custom">自定位置</string>
+    <string name="marks_caption_color">字幕配色</string>
+    <string name="marks_caption_follow_dock">跟随浮钮</string>
+    <string name="marks_caption_hint">字幕默认穿透。展开后点「移字幕」，把示例拖到想要的位置，松手保存。横竖屏分别记忆。</string>
+    <string name="marks_text_size">文字大小</string>
+    <string name="marks_text_small">小</string>
+    <string name="marks_text_standard">标准</string>
+    <string name="marks_text_large">大</string>
+    <string name="marks_caption_alpha">字幕透明度</string>
+    <string name="marks_dwell_time">停留时间</string>
+    <string name="marks_dwell_auto">自动</string>
+    <string name="dock_theme_midnight">墨夜</string>
+    <string name="dock_theme_frost">霜白</string>
+    <string name="dock_theme_ocean">深海蓝</string>
+    <string name="dock_theme_teal">松石绿</string>
+    <string name="dock_theme_grape">葡萄紫</string>
+
+    <!-- 诊断、防截屏测试与 LSPosed -->
+    <string name="tools_section_capture">屏幕共享</string>
+    <string name="tools_save_frame">保存当前画面</string>
+    <string name="tools_secure_test">防截屏测试</string>
+    <string name="tools_section_root">Root 输入</string>
+    <string name="tools_section_accessibility">无障碍</string>
+    <string name="tools_text_test_field">中文输入测试</string>
+    <string name="tools_text_test_hint">测试文字会出现在这里</string>
+    <string name="tools_test_gestures">测试长按、滑动和双指缩放</string>
+    <string name="tools_test_tap_type">点按并输入「%1$s」</string>
+    <string name="tools_test_type">输入「%1$s」</string>
+    <string name="log_empty">暂无记录</string>
+    <string name="toast_start_sharing_first">请先开始共享屏幕</string>
+    <string name="snapshot_title">将画面保存到本机？</string>
+    <string name="snapshot_message">请先确认画面中没有敏感信息。</string>
+    <string name="secure_test_body">已开启 FLAG_SECURE。检查保存的画面是否隐藏此页。</string>
+    <string name="lsposed_message">在支持现代 Xposed API（101 或以上）的 LSPosed 管理器中启用 Skyphone，保留推荐的「系统框架」作用域并重启手机。开启 Root 模式后即可尝试共享受保护的页面并执行点按。\n\n屏幕共享期间，原本受保护的画面也可能发送给 ChatGPT。\n\n如果已安装具有相同能力的模块，可以忽略 Skyphone 自带的 LSPosed 增强功能。</string>
+    <string name="lsposed_ok">知道了</string>
+    <string name="toast_enable_accessibility_first">请先开启无障碍服务</string>
+    <string name="diag_root_tap_failed">Root 点按失败</string>
+    <string name="diag_root_type_failed">Root 输入失败</string>
+    <string name="diag_root_long_press_failed">Root 长按失败</string>
+    <string name="diag_root_long_press_missed">Root 长按未收到</string>
+    <string name="diag_root_swipe_failed">Root 滑动失败</string>
+    <string name="diag_root_swipe_missed">Root 滑动未收到</string>
+    <string name="diag_root_pinch_failed">Root 双指缩放失败</string>
+    <string name="diag_root_gestures_passed">Root 长按、滑动和双指缩放通过</string>
+    <string name="diag_root_pinch_missed">Root 双指缩放未收到</string>
+
+    <!-- 悬浮菜单、编辑器、预览与悬浮层 -->
+    <string name="dock_action_mic">麦克风</string>
+    <string name="dock_action_speaker">助手声音</string>
+    <string name="dock_action_move">移动字幕</string>
+    <string name="dock_action_captions">显隐字幕</string>
+    <string name="dock_action_clear">清除标注</string>
+    <string name="dock_selection">已选 %1$s 项  ·  %2$s</string>
+    <string name="dock_move_up">上移%1$s</string>
+    <string name="dock_move_down">下移%1$s</string>
+    <string name="dock_editor_show_timer">显示会话时长</string>
+    <string name="dock_editor_show_labels">图标下显示文字</string>
+    <string name="dock_preset_minimal">精简</string>
+    <string name="dock_preset_default">默认</string>
+    <string name="dock_preset_all">全部</string>
+    <string name="dock_editor_hint">箭头调整顺序。收起和停止始终保留。隐藏按钮不会改变麦克风或助手声音的状态。</string>
+    <string name="dock_editor_apply">应用</string>
+    <plurals name="dock_preview_taps">
+        <item quantity="other">下层收到 %1$d 次点击</item>
+    </plurals>
+    <string name="dock_preview_locked">已穿透</string>
+    <string name="dock_preview_unlocked">悬浮钮可点</string>
+    <string name="dock_preview_mic_off">模拟关麦</string>
+    <string name="dock_preview_mic_on">模拟开麦</string>
+    <string name="dock_preview_audible">助手可出声</string>
+    <string name="dock_preview_discard">放弃位置并退出</string>
+    <string name="dock_preview_title">悬浮预览</string>
+    <string name="dock_preview_save">保存位置</string>
+    <string name="dock_preview_subtitle">仅预览，不共享、不录音、不播放</string>
+    <string name="dock_preview_hint">试着点击字幕后方，或锁定后点浮钮后方。</string>
+    <string name="toast_overlay_required_preview">请允许显示悬浮窗后再试</string>
+    <string name="dock_preview_caption">两行字幕，不挡住下方按钮\n点浮钮可试用自定义菜单</string>
+    <string name="dock_collapse_desc">收起菜单，按住可拖动</string>
+    <string name="dock_mic_off">已关麦</string>
+    <string name="dock_mic_mute">关麦</string>
+    <string name="dock_mic_unmute">开麦</string>
+    <string name="dock_mic_desc_paused">音频被其他应用占用，点按恢复语音</string>
+    <string name="dock_mic_desc_muted_connecting">麦克风已静音，连接后可开启</string>
+    <string name="dock_mic_desc_muted">开启本次会话的麦克风</string>
+    <string name="dock_mic_desc_active">静音本次会话的麦克风，不关闭助手声音</string>
+    <string name="dock_sound_off">关声音</string>
+    <string name="dock_sound_on">开声音</string>
+    <string name="dock_sound_off_desc_full">关闭助手声音，不关麦克风</string>
+    <string name="toast_enable_text_replies">请先在设置中开启文字回复</string>
+    <string name="dock_move_short">移字幕</string>
+    <string name="dock_move_desc">拖动调整字幕位置</string>
+    <string name="dock_captions_hide">隐字幕</string>
+    <string name="dock_captions_show">显字幕</string>
+    <string name="dock_captions_hide_desc">临时隐藏字幕</string>
+    <string name="dock_captions_hide_desc_full">临时隐藏字幕，不影响助手声音</string>
+    <string name="dock_captions_show_desc">恢复显示字幕</string>
+    <string name="dock_clear_short">清标注</string>
+    <string name="dock_clear_desc">清除当前字幕和标注</string>
+    <string name="dock_lock_short">穿透</string>
+    <string name="dock_lock_desc">锁定穿透，从首页或通知解锁</string>
+    <string name="dock_stop_desc">停止语音与屏幕共享</string>
+    <string name="toast_dock_locked">已穿透，回首页或从通知解锁</string>
+    <string name="dock_cancel_move">取消移动字幕</string>
+    <string name="dock_button_desc">展开会话控制，拖动可移位</string>
+    <string name="dock_button_desc_silent">助手声音已关</string>
+    <string name="dock_button_desc_paused">音频被占用，语音已暂停</string>
+    <string name="dock_button_desc_muted">麦克风已静音</string>
+    <string name="dock_hint_paused">语音暂停</string>
+    <string name="dock_edit_hint_preview">按住这里拖动字幕\n松手预览位置 · 轻点取消</string>
+    <string name="dock_edit_hint">按住这里拖动字幕\n松手保存位置 · 轻点取消</string>
+    <string name="dock_edit_caption_desc">拖动字幕，松手保存，轻点取消</string>
+    <string name="toast_caption_position_saved">已保存字幕位置，点击可穿透</string>
+
+    <!-- Fastest 档位 -->
+    <string name="fastest_notice">仅支持 ChatGPT Pro Max，可能消耗最高约 10 倍额度</string>
+    <string name="fastest_unknown">无法确认 Fastest 资格，请检查网络或重新登录后重试。</string>
+    <string name="fastest_other">当前账号不是 ChatGPT Pro Max，无法使用 Fastest。升级后可重新检查。</string>
+    <string name="fastest_switch_default">切回 Default</string>
+    <string name="fastest_ack_check">了解并检查资格</string>
+    <string name="fastest_unavailable_title">Fastest 暂不可用</string>
+    <string name="fastest_unavailable_message">%1$s。\n\n%2$s</string>
+    <string name="fastest_recheck">重新检查</string>
+    <string name="toast_fastest_confirmed">已确认 ChatGPT Pro Max 资格</string>
+    <string name="auth_rejected_message">当前登录凭据已被拒绝，请重新使用 ChatGPT 登录。</string>
+
+    <!-- 通知 -->
+    <string name="notif_channel_voice">语音与屏幕共享</string>
+    <string name="notif_title">Skyphone · %1$s</string>
+    <string name="notif_sharing_screen">正在共享屏幕</string>
+    <string name="notif_dock_locked">悬浮钮穿透中</string>
+    <string name="notif_reconnecting">正在重连</string>
+    <string name="notif_reconnecting_muted">正在重连 · 已静音</string>
+    <string name="notif_action_sound_on">助手出声</string>
+    <string name="notif_channel_signin">账号登录</string>
+    <string name="signin_notif_title">Skyphone · 等待浏览器授权</string>
+    <string name="signin_notif_text">完成 ChatGPT 登录后自动返回，点按回到登录页</string>
+    <string name="notif_channel_desktop_marks">电脑标注</string>
+    <string name="desktop_marks_notif_title">正在显示电脑标注</string>
+
+    <!-- 会话错误 -->
+    <string name="error_check_permissions">请检查麦克风、音频占用和共享权限</string>
+    <string name="error_audio_still_busy">音频仍被占用，请稍后再试</string>
+    <string name="error_call_stopped">检测到来电或通话，已停止共享</string>
+    <string name="error_desktop_marks_active">请先结束电脑标注会话</string>
+    <string name="error_reconnect_account">请重新连接账号</string>
+    <string name="error_fastest_expired">Fastest 资格已失效，请重新检查或切回 Default</string>
+    <string name="error_tier_changed">档位已变更，请重新开始</string>
+    <string name="error_enable_accessibility">请开启无障碍服务</string>
+    <string name="error_in_call">正在通话，请结束通话后重试</string>
+    <string name="error_projection_failed">屏幕共享失败，请重试</string>
+    <string name="error_projection_stopped">屏幕共享已结束</string>
+    <string name="error_signin_expired">登录已失效，请重新登录</string>
+    <string name="error_rate_limited">额度或请求频率受限，请稍后重试</string>
+    <string name="error_connect_failed">连接失败，请检查网络和账号</string>
+    <string name="error_mic_system_muted">麦克风已被系统关闭，请开启后重试</string>
+    <string name="error_root_disconnected">Root 输入已断开，请检查授权后重试</string>
+    <string name="error_reconnect_timeout">重连超时，请检查网络后重新共享</string>
+    <string name="error_reconnect_failed">多次重连失败，请稍后重试</string>
+    <string name="error_accessibility_revoked">操作助手权限已关闭，请重新开启</string>
+    <string name="error_accessibility_timeout">操作助手连接超时，请重新开启</string>
+    <string name="error_audio_unavailable">音频不可用，请检查麦克风和耳机</string>
+    <string name="error_quota_exceeded">额度不足，请稍后重试</string>
+    <string name="error_service_error">服务异常，请重试</string>
+    <string name="error_session_ended">会话已结束</string>
+    <string name="error_action_interrupted">操作中断，请重试</string>
+    <string name="toast_no_offline_voice">无法使用离线中文音色，已保留字幕</string>
+
+    <!-- Root 输入错误 -->
+    <string name="root_error_timeout">Root 响应超时，请检查授权后重试</string>
+    <string name="root_error_unsupported">系统不支持 Root 输入</string>
+    <string name="root_error_denied">未获得 Root 权限，请检查授权后重试</string>
+    <string name="root_error_no_su">无法启动 su，请检查手机是否已 Root</string>
+
+    <!-- 登录与 OAuth 回调错误 -->
+    <string name="callback_error_query_too_long">回调参数过长</string>
+    <string name="callback_error_bad_encoding">回调参数编码无效</string>
+    <string name="callback_error_duplicate_param">回调包含重复参数</string>
+    <string name="callback_error_issuer">回调签发方不匹配</string>
+    <string name="callback_error_code_and_error">回调同时包含授权码与错误</string>
+    <string name="callback_error_state_not_ours">state 不匹配，该回调不属于本次登录请求</string>
+    <string name="callback_error_missing_code">回调缺少 code 参数</string>
+    <string name="callback_error_bad_code">回调 code 格式无效</string>
+    <string name="callback_error_missing_state">回调缺少 state 参数</string>
+    <string name="callback_error_state_mismatch">state 不匹配，请使用本次打开的授权链接</string>
+    <string name="callback_error_paste_empty">请粘贴完整的回调链接或 code=...&amp;state=... 参数</string>
+    <string name="callback_error_too_long">回调内容过长</string>
+    <string name="callback_error_has_whitespace">回调链接不能包含空格或换行，请一次性完整复制</string>
+    <string name="callback_error_unrecognized_url">无法识别的回调地址，请粘贴 %1$s?code=...&amp;state=... 或 code=...&amp;state=...</string>
+    <string name="callback_error_wrong_path">回调路径应为 %1$s，请复制浏览器跳转后的完整地址</string>
+    <string name="oauth_error_missing_refresh_token">缺少刷新令牌，请重新登录</string>
+    <string name="oauth_error_missing_access_token">令牌响应缺少 access_token</string>
+    <string name="oauth_error_missing_account_id">令牌响应缺少 chatgpt_account_id</string>
+    <string name="oauth_error_empty_response">令牌接口返回为空（HTTP %1$d）</string>
+    <string name="oauth_error_response_too_large">令牌接口响应过大</string>
+    <string name="oauth_error_request_rejected">令牌请求被拒绝（HTTP %1$d）</string>
+    <string name="oauth_error_unreachable">无法连接授权服务器，请检查网络或代理设置</string>
+    <string name="oauth_error_bad_proxy">网络或代理配置无效</string>
+    <string name="oauth_error_bad_format">令牌接口返回格式无效</string>
+    <string name="auth_error_sign_in">请重新登录</string>
+    <string name="auth_error_expired">登录已过期，请重新登录</string>
+    <string name="auth_error_proxy">代理地址无效，请检查网络设置</string>
+    <string name="auth_error_refresh_state_failed">刷新登录状态失败，请稍后重试</string>
+    <string name="signin_error_keystore">无法访问系统安全存储，请检查设备锁屏设置后重试</string>
+    <string name="signin_error_port_busy">本机 %1$d 端口被占用，已切换为手动粘贴：完成浏览器授权后，复制地址栏完整链接到下方提交。</string>
+    <string name="signin_error_no_browser">无法打开浏览器，请确认已安装可用浏览器后重试</string>
+    <string name="signin_error_start_first">请先点击「使用 ChatGPT 登录」发起授权</string>
+    <string name="signin_error_state_check">回调校验失败：%1$s</string>
+    <string name="signin_error_save_failed">无法加密保存登录凭据，请检查设备锁屏设置后重试</string>
+    <string name="signin_error_auth_expired">授权已失效，请重新登录</string>
+    <string name="signin_error_failed">登录失败，请检查网络后重试</string>
+    <string name="signin_error_denied">已取消授权</string>
+    <string name="signin_error_auth_failed">授权失败：%1$s</string>
+    <string name="signin_error_auth_failed_detail">授权失败：%1$s（%2$s）</string>
+    <string name="signin_cancelled">已取消登录</string>
+    <string name="signin_error_request_expired">登录请求已过期，请重新点击「使用 ChatGPT 登录」</string>
+    <string name="signin_error_listener_stopped">后台回调监听已停止。若已完成授权，请复制浏览器地址栏完整链接在下方手动粘贴。</string>
+
+    <!-- 浏览器回环回调页 -->
+    <string name="loopback_bad_request_title">请求无效</string>
+    <string name="loopback_bad_request_body">请回到 Skyphone 重新发起登录。</string>
+    <string name="loopback_method_title">请求方法不支持</string>
+    <string name="loopback_method_body">请使用浏览器完成授权。</string>
+    <string name="loopback_host_title">请求来源无效</string>
+    <string name="loopback_not_found_title">页面不存在</string>
+    <string name="loopback_not_found_body">请回到 Skyphone 查看登录状态。</string>
+    <string name="loopback_success_title">授权成功</string>
+    <string name="loopback_success_body">已收到浏览器授权，正在返回 Skyphone 完成登录。</string>
+    <string name="loopback_denied_body">你已在浏览器中取消授权。</string>
+    <string name="loopback_error_body">授权失败（%1$s）。</string>
+    <string name="loopback_incomplete_title">授权未完成</string>
+    <string name="loopback_state_title">登录状态校验失败</string>
+    <string name="loopback_state_body">该链接不属于当前登录请求。请回到 Skyphone 重新打开授权页，或复制最新地址手动粘贴。</string>
+    <string name="loopback_invalid_title">回调链接无效</string>
+    <string name="loopback_invalid_body">%1$s。请回到 Skyphone 重试。</string>
+    <string name="loopback_footer_hint">若浏览器无法自动返回，可复制地址栏完整链接，回到 Skyphone 使用手动粘贴完成登录。</string>
+    <string name="loopback_return_button">返回 Skyphone</string>
+</resources>

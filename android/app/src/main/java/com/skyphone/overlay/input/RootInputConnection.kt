@@ -1,5 +1,7 @@
 package com.skyphone.overlay.input
 
+import androidx.annotation.StringRes
+import com.skyphone.overlay.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,7 +75,7 @@ internal sealed interface RootEvent {
     }
 }
 
-internal class RootInputException(message: String) : IOException(message)
+internal class RootInputException(@get:StringRes val messageRes: Int) : IOException("root_input:$messageRes")
 
 internal class RootInputConnection private constructor(
     private val process: Process,
@@ -97,7 +99,7 @@ internal class RootInputConnection private constructor(
         } catch (e: IOException) {
             close()
             if (e is RootInputException) throw e
-            throw RootInputException("Root 输入已断开，请检查授权后重试")
+            throw RootInputException(R.string.error_root_disconnected)
         }
     }
 
@@ -108,7 +110,7 @@ internal class RootInputConnection private constructor(
             delay(if (timeout == AUTH_TIMEOUT) 25L else 1L)
         }
         input.read()
-    } ?: throw RootInputException("Root 响应超时，请检查授权后重试")
+    } ?: throw RootInputException(R.string.root_error_timeout)
 
     // A cancelled gesture still needs the pipe for ACTION_CANCEL in its finally block.
     fun closeAfter(command: Job?) {
@@ -141,14 +143,14 @@ internal class RootInputConnection private constructor(
                     connection = channel
                     when (channel.response(AUTH_TIMEOUT)) {
                         RootEvent.READY -> channel
-                        RootEvent.UNAVAILABLE -> throw RootInputException("系统不支持 Root 输入")
-                        else -> throw RootInputException("未获得 Root 权限，请检查授权后重试")
+                        RootEvent.UNAVAILABLE -> throw RootInputException(R.string.root_error_unsupported)
+                        else -> throw RootInputException(R.string.root_error_denied)
                     }
                 }
             } catch (e: Exception) {
                 connection?.close()
                 if (e is IOException && e !is RootInputException) {
-                    throw RootInputException("无法启动 su，请检查手机是否已 Root")
+                    throw RootInputException(R.string.root_error_no_su)
                 }
                 throw e
             }

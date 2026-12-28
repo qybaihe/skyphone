@@ -8,7 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
+import com.skyphone.overlay.LocalizedText
 import com.skyphone.overlay.OverlayLog
+import com.skyphone.overlay.R
 import com.skyphone.overlay.service.SignInService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -93,7 +95,7 @@ class SignIn private constructor(private val context: Context) {
             OverlayLog.e("保存待处理登录请求失败")
         }.isSuccess
         if (!persisted) {
-            message = "无法访问系统安全存储，请检查设备锁屏设置后重试"
+            message = context.getString(R.string.signin_error_keystore)
             notifyState()
             return
         }
@@ -105,6 +107,7 @@ class SignIn private constructor(private val context: Context) {
         try {
             val server = LoopbackServer(
                 expectedState = attempt.state,
+                copy = LoopbackCopy.from(context),
                 onResult = { result -> mainHandler.post { onLoopbackResult(result) } },
                 onTimeout = { mainHandler.post { expirePending() } },
             )
@@ -112,7 +115,7 @@ class SignIn private constructor(private val context: Context) {
             server.start()
         } catch (_: IOException) {
             loopback = null
-            message = "本机 ${ChatGptOAuth.DEFAULT_PORT} 端口被占用，已切换为手动粘贴：完成浏览器授权后，复制地址栏完整链接到下方提交。"
+            message = context.getString(R.string.signin_error_port_busy, ChatGptOAuth.DEFAULT_PORT)
         }
         notifyState()
         runCatching {
@@ -130,7 +133,7 @@ class SignIn private constructor(private val context: Context) {
                 activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
             }
         }.onFailure {
-            cancel("无法打开浏览器，请确认已安装可用浏览器后重试")
+            cancel(context.getString(R.string.signin_error_no_browser))
         }
     }
 
@@ -138,7 +141,7 @@ class SignIn private constructor(private val context: Context) {
         if (exchanging) return
         val attempt = pending
         if (attempt == null) {
-            message = "请先点击「使用 ChatGPT 登录」发起授权"
+            message = context.getString(R.string.signin_error_start_first)
             notifyState()
             return
         }
@@ -150,11 +153,11 @@ class SignIn private constructor(private val context: Context) {
             is CallbackResult.Code -> beginExchange(attempt, result.value)
             is CallbackResult.Error -> finishAttempt(describeError(result))
             is CallbackResult.StateMismatch -> {
-                message = "回调校验失败：${result.reason}"
+                message = context.getString(R.string.signin_error_state_check, result.reason.resolve(context))
                 notifyState()
             }
             is CallbackResult.Invalid -> {
-                message = result.reason
+                message = result.reason.resolve(context)
                 notifyState()
             }
         }
@@ -178,7 +181,7 @@ class SignIn private constructor(private val context: Context) {
         closeLoopback()
         pending = null
         runCatching { store.clearPending() }
-        message = "正在完成登录…"
+        message = context.getString(R.string.account_exchanging)
         notifyState()
         val proxy = currentProxy()
         exchangeJob = scope.launch {
@@ -194,8 +197,8 @@ class SignIn private constructor(private val context: Context) {
                 val creds = result.getOrNull()
                 val saved = creds != null && AuthManager.saveSession(context, creds)
                 message = when {
-                    saved -> "已登录 ChatGPT"
-                    creds != null -> "无法加密保存登录凭据，请检查设备锁屏设置后重试"
+                    saved -> context.getString(R.string.toast_signed_in)
+                    creds != null -> context.getString(R.string.signin_error_save_failed)
                     else -> describeExchangeFailure(result.exceptionOrNull())
                 }
                 deliverResult(saved)
@@ -206,22 +209,23 @@ class SignIn private constructor(private val context: Context) {
         OverlayLog.e("浏览器登录兑换失败 (${error?.javaClass?.simpleName ?: "unknown"})")
         return when (error) {
             is OAuthException -> when (error.failure) {
-                OAuthFailure.REAUTH_REQUIRED -> "授权已失效，请重新登录"
-                else -> error.message ?: "登录失败，请检查网络后重试"
+                OAuthFailure.REAUTH_REQUIRED -> context.getString(R.string.signin_error_auth_expired)
+                else -> error.text.resolve(context)
             }
-            is IllegalArgumentException -> "代理地址无效，请检查网络设置"
-            else -> "登录失败，请检查网络后重试"
+            is IllegalArgumentException -> context.getString(R.string.auth_error_proxy)
+            else -> context.getString(R.string.signin_error_failed)
         }
     }
 
     private fun describeError(result: CallbackResult.Error): String {
-        if (result.error == "access_denied") return "已取消授权"
+        if (result.error == "access_denied") return context.getString(R.string.signin_error_denied)
         val detail = result.description
             ?.replace(Regex("[\\p{Cntrl}]"), " ")
             ?.trim()
             ?.take(200)
         val safeError = result.error.take(100)
-        return if (detail.isNullOrEmpty()) "授权失败：$safeError" else "授权失败：$safeError（$detail）"
+        return if (detail.isNullOrEmpty()) context.getString(R.string.signin_error_auth_failed, safeError)
+            else context.getString(R.string.signin_error_auth_failed_detail, safeError, detail)
     }
 
     private fun deliverResult(success: Boolean) {
@@ -236,7 +240,7 @@ class SignIn private constructor(private val context: Context) {
         notifyState()
     }
 
-    fun cancel(reason: String = "已取消登录") {
+    fun cancel(reason: String? = null) {
         completed = false
         exchangeJob?.cancel()
         exchangeJob = null
@@ -244,7 +248,7 @@ class SignIn private constructor(private val context: Context) {
         SignInService.stop(context)
         pending = null
         runCatching { store.clearPending() }
-        message = reason
+        message = reason ?: context.getString(R.string.signin_cancelled)
         notifyState()
     }
 
@@ -266,7 +270,7 @@ class SignIn private constructor(private val context: Context) {
     fun expirePending() {
         val attempt = pending
         if (attempt != null && !exchanging && !attempt.isValid(System.currentTimeMillis())) {
-            finishAttempt("登录请求已过期，请重新点击「使用 ChatGPT 登录」")
+            finishAttempt(context.getString(R.string.signin_error_request_expired))
         }
     }
 
@@ -277,7 +281,7 @@ class SignIn private constructor(private val context: Context) {
     fun onServiceDestroyed() {
         if (pending != null && !exchanging && loopback != null) {
             closeLoopback()
-            message = "后台回调监听已停止。若已完成授权，请复制浏览器地址栏完整链接在下方手动粘贴。"
+            message = context.getString(R.string.signin_error_listener_stopped)
             notifyState()
         }
     }
@@ -308,7 +312,7 @@ class SignIn private constructor(private val context: Context) {
                     )
                 }.getOrElse { error ->
                     if (error is CancellationException) throw error
-                    RefreshOutcome.TransientFailure("刷新登录状态失败，请稍后重试")
+                    RefreshOutcome.TransientFailure(LocalizedText(R.string.auth_error_refresh_state_failed))
                 }
             }
             ensureActive()

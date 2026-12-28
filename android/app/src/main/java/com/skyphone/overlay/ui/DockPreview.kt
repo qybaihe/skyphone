@@ -8,11 +8,11 @@ import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
 import com.skyphone.overlay.MainActivity
+import com.skyphone.overlay.R
 import com.skyphone.overlay.marks.MarkWindow
 import com.skyphone.overlay.service.OverlayService
 
 /** The real overlay on a disposable test page. No session, connection, microphone or playback. */
-@android.annotation.SuppressLint("SetTextI18n")
 internal fun MainActivity.previewDock() {
     if (dockDialog != null || OverlayService.status.active || MarkWindow.current != null) return
     val dialog = Dialog(this, if (dark) android.R.style.Theme_Material_NoActionBar
@@ -23,16 +23,22 @@ internal fun MainActivity.previewDock() {
     var locked = false
     var window: MarkWindow? = null
     var hits = 0
-    val count = label("下层收到 0 次点击", 21, bold = true)
+    val count = label(resources.getQuantityString(R.plurals.dock_preview_taps, 0, 0), 21, bold = true)
     val info = label("", 15, muted)
     fun update() {
-        info.text = listOf(if (locked) "已穿透" else "悬浮钮可点", if (micOff) "模拟关麦" else "模拟开麦",
-            if (quiet) "助手无声" else "助手可出声").joinToString(" · ")
+        info.text = listOf(
+            getString(if (locked) R.string.dock_preview_locked else R.string.dock_preview_unlocked),
+            getString(if (micOff) R.string.dock_preview_mic_off else R.string.dock_preview_mic_on),
+            getString(if (quiet) R.string.state_assistant_silent else R.string.dock_preview_audible),
+        ).joinToString(getString(R.string.status_separator))
     }
     val pad = FrameLayout(this).apply {
         setBackgroundColor(soft)
         isClickable = true
-        setOnClickListener { count.text = "下层收到 " + (++hits) + " 次点击" }
+        setOnClickListener {
+            hits += 1
+            count.text = resources.getQuantityString(R.plurals.dock_preview_taps, hits, hits)
+        }
         setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             v.setPadding(dp(16) + bars.left, bars.top + dp(14), dp(16) + bars.right, bars.bottom + dp(14))
@@ -41,21 +47,21 @@ internal fun MainActivity.previewDock() {
     }
     pad.addView(stack().apply {
         put(stack(false).apply {
-            put(icon(Glyph.BACK, "放弃位置并退出") { dialog.dismiss() }, w = dp(48), h = dp(48))
-            put(label("悬浮预览", 19, bold = true).apply { gravity = Gravity.START }, w = 0, weight = 1f)
-            put(label("保存位置", 15, bold = true).apply {
+            put(icon(Glyph.BACK, getString(R.string.dock_preview_discard)) { dialog.dismiss() }, w = dp(48), h = dp(48))
+            put(label(getString(R.string.dock_preview_title), 19, bold = true).apply { gravity = Gravity.START }, w = 0, weight = 1f)
+            put(label(getString(R.string.dock_preview_save), 15, bold = true).apply {
                 action(ink) { window?.controls?.savePreview(); dialog.dismiss() }
                 setTextColor(paper)
                 setPadding(dp(16), 0, dp(16), 0)
             }, w = dp(98))
         })
-        put(label("仅预览，不共享、不录音、不播放", 14, muted), 10)
+        put(label(getString(R.string.dock_preview_subtitle), 14, muted), 10)
     }, FrameLayout.LayoutParams(MATCH_PARENT, -2, Gravity.TOP))
     pad.addView(stack().apply {
         put(count)
         put(info, 10)
-        put(label("试着点击字幕后方，或锁定后点浮钮后方。", 14, muted), 12)
-        put(button("解锁悬浮钮") {
+        put(label(getString(R.string.dock_preview_hint), 14, muted), 12)
+        put(button(getString(R.string.action_unlock_dock)) {
             locked = false
             window?.controls?.setLocked(false)
             update()
@@ -92,11 +98,11 @@ internal fun MainActivity.previewDock() {
     val controls = window?.controls
     if (controls == null) {
         dialog.dismiss()
-        toast("请允许显示悬浮窗后再试")
+        toast(getString(R.string.toast_overlay_required_preview))
         return
     }
     controls.beginPreview()
-    controls.setCaption("两行字幕，不挡住下方按钮\n点浮钮可试用自定义菜单")
+    controls.setCaption(getString(R.string.dock_preview_caption))
     controls.setSpeakerSilent(quiet)
     controls.startTimer(SystemClock.elapsedRealtime())
     update()

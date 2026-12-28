@@ -39,7 +39,7 @@ class LoopbackServerTest {
             assertTrue(response.startsWith("HTTP/1.1 302 Found"))
             assertTrue(response.contains("Location: skyphone://auth/done"))
             assertTrue(response.contains("Cache-Control: no-store"))
-            assertTrue(response.contains("授权成功"))
+            assertTrue(response.contains("Authorized"))
             assertFalse(response.contains("secret-code"))
 
             val (result, closedAtCallback) = delivered.poll(3, TimeUnit.SECONDS)!!
@@ -70,7 +70,7 @@ class LoopbackServerTest {
             )
             val badState = httpRequest(port, "GET", "/auth/callback?code=x&state=wrong")
             assertTrue(badState.startsWith("HTTP/1.1 400"))
-            assertTrue(badState.contains("state") || badState.contains("登录状态校验失败"))
+            assertTrue(badState.contains("Sign-in state check failed"))
             assertFalse(server.isClosed)
             assertTrue(delivered.isEmpty())
 

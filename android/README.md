@@ -26,6 +26,7 @@ cd android
 
 ## 使用
 
+- 界面支持简体中文和英文，默认跟随系统语言；非中文系统自动显示英文。Android 13 及以上也可在系统「设置 → 应用 → Skyphone → 语言」中单独切换。
 - 首次打开请阅读语音与屏幕共享说明，连接账号，再按首页提示开启麦克风并选择操作方式。默认使用无障碍服务，已 Root 的手机也可以选择「使用 Root」。普通语音操作无需悬浮窗权限。设备已就绪时，从图标打开会请求系统屏幕共享，确认后等到「可以说话了」再开口。Android 每次会话都需要重新同意共享。
 - 无需电脑即可直接登录：点击「使用 ChatGPT 登录」后，App 启动一个 5 分钟自动停止的 `specialUse` 前台服务在本机 `127.0.0.1:1455` 监听 `/auth/callback`，并用 Chrome Custom Tabs（不可用时回退系统浏览器）打开授权页。授权参数与桌面端 `src/auth.rs` 一致（`client_id=app_EMoamEEZ73f0CkXaXp7hrann`、`redirect_uri=http://localhost:1455/auth/callback`、`scope="openid profile email offline_access"`、PKCE S256）。浏览器回调经 `state` 校验后先关闭回环监听，再兑换令牌并返回 App，换取的 `access_token` 与 `chatgpt_account_id` 可直接用于 `/realtime/sd` 实时会话。
 - 若 1455 端口被占用，或浏览器/VPN 无法自动回跳，可在账号页手动粘贴完整回调链接（或 `code=...&state=...` 参数）完成登录，解析规则与桌面 `skyphone login --manual` 一致。
@@ -131,6 +132,7 @@ adb shell settings put secure accessibility_enabled 1
 ## 目录结构
 
 - `MainActivity.kt`：首页状态、权限引导、浏览器登录和录屏授权
+- 界面文案：`res/values/strings.xml` 为默认英文，`res/values-zh/strings.xml` 为简体中文，两者的 key 与占位符必须一致（由 `StringResourcesTest` 校验）；`res/xml/locales_config.xml` 声明 `en` 与 `zh`，供 Android 13+ 系统「应用语言」设置使用
 - `ui/Brand.kt`、`ui/Guide.kt`、`ui/SettingsPage.kt`：原生粒子标志、本地教学和设置
 - 正式图标：`mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 使用 `drawable/ic_launcher_background.xml`（全出血浅灰渐变，无白边）、`ic_launcher_foreground.xml`（蓝色双弧倾斜手机，位于 66dp 安全区内）与 `ic_launcher_monochrome.xml`（Android 13+ 主题单色）；`drawable/ic_splash_logo.xml` 用于深浅色启动画面，`drawable/mark.xml` 为 24dp 通知栏小图标
 - `ui/SessionOverlay.kt` 管理手机独立模式的会话悬浮窗，包含计时、静音状态、停止按钮，以及控制条启用时的流式字幕。`marks/MarkWindow.kt` 负责屏幕图形标注，以及关闭控制条和电脑模式时的流式字幕与标注。

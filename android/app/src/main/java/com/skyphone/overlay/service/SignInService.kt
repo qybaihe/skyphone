@@ -50,7 +50,8 @@ class SignInService : Service() {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "账号登录", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.notif_channel_signin),
+            NotificationManager.IMPORTANCE_LOW))
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -95,8 +96,8 @@ class SignInService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Skyphone · 等待浏览器授权")
-            .setContentText("完成 ChatGPT 登录后自动返回，点按回到登录页")
+            .setContentTitle(getString(R.string.signin_notif_title))
+            .setContentText(getString(R.string.signin_notif_text))
             .setSmallIcon(R.drawable.mark)
             .setOngoing(true)
             .setColor(Color.BLACK)

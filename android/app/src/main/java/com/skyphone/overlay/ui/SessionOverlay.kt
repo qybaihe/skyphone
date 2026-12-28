@@ -23,6 +23,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.isVisible
+import com.skyphone.overlay.R
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -103,14 +104,14 @@ internal class SessionOverlay(
         setSingleLine()
         setAutoSizeTextTypeUniformWithConfiguration(9, 15, 1, TypedValue.COMPLEX_UNIT_SP)
     }
-    private val hint = context.label("收起", 10).apply {
+    private val hint = context.label(context.getString(R.string.action_collapse), 10).apply {
         setSingleLine()
         setAutoSizeTextTypeUniformWithConfiguration(8, 10, 1, TypedValue.COMPLEX_UNIT_SP)
     }
     private val chevron = DockIcon(context, DockSymbol.COLLAPSE)
     private val handle = context.stack().apply {
         action(radius = 16) { change(DockMode.BUTTON) }
-        contentDescription = "收起菜单，按住可拖动"
+        contentDescription = context.getString(R.string.dock_collapse_desc)
         put(timer, h = context.dp(22))
         put(chevron, h = context.dp(23))
         put(hint, h = context.dp(16))
@@ -144,7 +145,8 @@ internal class SessionOverlay(
             title.setTextColor(if (icon.alert) ink.danger else ink.fg)
         }
     }
-    private val microphone = Tool(DockSymbol.MIC, "关麦", "麦克风静音") {
+    private val microphone = Tool(DockSymbol.MIC, context.getString(R.string.dock_mic_mute),
+        context.getString(R.string.action_mute_mic)) {
         if (mic.voicePaused) {
             if (safeToActivate()) commands.resumeVoice()
         } else {
@@ -152,37 +154,43 @@ internal class SessionOverlay(
             if (request != null && (request || safeToActivate())) commands.microphone(request)
         }
     }
-    private val speaker = Tool(DockSymbol.SOUND, "关声音", "关闭助手声音") {
+    private val speaker = Tool(DockSymbol.SOUND, context.getString(R.string.dock_sound_off),
+        context.getString(R.string.action_sound_off)) {
         if (!quiet || safeToActivate()) commands.speaker(!quiet)
     }
     private fun captionsAllowed(): Boolean {
         if (positions.preview || prefs.getBoolean("marks_text", true)) return true
-        message("请先在设置中开启文字回复")
+        message(context.getString(R.string.toast_enable_text_replies))
         return false
     }
-    private val mover = Tool(DockSymbol.MOVE, "移字幕", "拖动调整字幕位置") {
+    private val mover = Tool(DockSymbol.MOVE, context.getString(R.string.dock_move_short),
+        context.getString(R.string.dock_move_desc)) {
         if (captionsAllowed()) {
             captionsHidden = false
             change(DockMode.EDIT)
         }
     }
-    private val captions = Tool(DockSymbol.CAPTION, "隐字幕", "临时隐藏字幕") {
+    private val captions = Tool(DockSymbol.CAPTION, context.getString(R.string.dock_captions_hide),
+        context.getString(R.string.dock_captions_hide_desc)) {
         if (captionsAllowed()) {
             captionsHidden = !captionsHidden
             updateText()
             describe()
         }
     }
-    private val clear = Tool(DockSymbol.CLEAR, "清标注", "清除当前字幕和标注") {
+    private val clear = Tool(DockSymbol.CLEAR, context.getString(R.string.dock_clear_short),
+        context.getString(R.string.dock_clear_desc)) {
         if (safeToActivate()) {
             onClear()
             setCaption("")
         }
     }
-    private val lock = Tool(DockSymbol.LOCK, "穿透", "锁定穿透，从首页或通知解锁", commands.lock)
+    private val lock = Tool(DockSymbol.LOCK, context.getString(R.string.dock_lock_short),
+        context.getString(R.string.dock_lock_desc), commands.lock)
     // A double tap at the old disk position must not stop sharing or open a muted mic.
     private fun safeToActivate() = mode == DockMode.MENU && SystemClock.uptimeMillis() - openedAt >= 420
-    private val end = Tool(DockSymbol.STOP, "停止", "停止语音与屏幕共享") {
+    private val end = Tool(DockSymbol.STOP, context.getString(R.string.action_stop),
+        context.getString(R.string.dock_stop_desc)) {
         if (safeToActivate()) commands.stop()
     }
     private val tools = mapOf(
@@ -276,7 +284,7 @@ internal class SessionOverlay(
         change(if (value) DockMode.LOCKED else DockMode.BUTTON)
         if (value) {
             publish(emptyList())
-            if (explain) message("已穿透，回首页或从通知解锁")
+            if (explain) message(context.getString(R.string.toast_dock_locked))
         }
     }
 
@@ -302,31 +310,44 @@ internal class SessionOverlay(
         button.alert = voiceOff && !locked && !editing
         button.contentDescription = when {
             locked -> null
-            editing -> "取消移动字幕"
-            else -> "展开会话控制，拖动可移位" + (if (quiet) "，助手声音已关" else "") +
-                (if (mic.voicePaused) "，音频被占用，语音已暂停" else if (mic.muted) "，麦克风已静音" else "")
+            editing -> context.getString(R.string.dock_cancel_move)
+            else -> listOfNotNull(
+                context.getString(R.string.dock_button_desc),
+                if (quiet) context.getString(R.string.dock_button_desc_silent) else null,
+                when {
+                    mic.voicePaused -> context.getString(R.string.dock_button_desc_paused)
+                    mic.muted -> context.getString(R.string.dock_button_desc_muted)
+                    else -> null
+                },
+            ).joinToString(context.getString(R.string.a11y_list_separator))
         }
         button.invalidate()
-        hint.text = when {
-            mic.voicePaused -> "语音暂停"
-            mic.muted -> "已关麦"
-            else -> "收起"
-        }
+        hint.text = context.getString(when {
+            mic.voicePaused -> R.string.dock_hint_paused
+            mic.muted -> R.string.dock_mic_off
+            else -> R.string.action_collapse
+        })
         hint.setTextColor(if (voiceOff) ink.danger else ink.accent)
         microphone.icon.symbol = if (voiceOff) DockSymbol.MIC_OFF else DockSymbol.MIC
         microphone.icon.alert = voiceOff
-        microphone.title.text = mic.label
-        microphone.box.contentDescription = mic.description
+        microphone.title.text = context.getString(mic.labelRes)
+        microphone.box.contentDescription = context.getString(mic.descriptionRes)
         microphone.box.isEnabled = mic.voicePaused || mic.request != null
         microphone.box.alpha = if (!mic.voicePaused && mic.request == null) .65f else 1f
         microphone.tint()
         speaker.icon.symbol = if (quiet) DockSymbol.SILENT else DockSymbol.SOUND
-        speaker.title.text = if (quiet) "开声音" else "关声音"
-        speaker.box.contentDescription = if (quiet) "开启助手声音" else "关闭助手声音，不关麦克风"
+        speaker.title.text = context.getString(if (quiet) R.string.dock_sound_on else R.string.dock_sound_off)
+        speaker.box.contentDescription = context.getString(
+            if (quiet) R.string.action_sound_on else R.string.dock_sound_off_desc_full,
+        )
         speaker.icon.invalidate()
         captions.icon.symbol = if (captionsHidden) DockSymbol.HIDDEN else DockSymbol.CAPTION
-        captions.title.text = if (captionsHidden) "显字幕" else "隐字幕"
-        captions.box.contentDescription = if (captionsHidden) "恢复显示字幕" else "临时隐藏字幕，不影响助手声音"
+        captions.title.text = context.getString(
+            if (captionsHidden) R.string.dock_captions_show else R.string.dock_captions_hide,
+        )
+        captions.box.contentDescription = context.getString(
+            if (captionsHidden) R.string.dock_captions_show_desc else R.string.dock_captions_hide_desc_full,
+        )
         captions.icon.invalidate()
     }
 
@@ -337,8 +358,9 @@ internal class SessionOverlay(
         word.text = if (showFull) copy else ""
         subtitle.isVisible = editing || (!showFull && hasText)
         subtitle.setCopy(when {
-            editing -> if (positions.preview) "按住这里拖动字幕\n松手预览位置 · 轻点取消"
-                else "按住这里拖动字幕\n松手保存位置 · 轻点取消"
+            editing -> context.getString(
+                if (positions.preview) R.string.dock_edit_hint_preview else R.string.dock_edit_hint,
+            )
             showFull || !hasText -> ""
             else -> copy
         })
@@ -365,7 +387,7 @@ internal class SessionOverlay(
         subtitle.alpha = if (editing) 1f else captionAlpha
         subtitle.isClickable = editing
         subtitle.importantForAccessibility = if (editing) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
-        subtitle.contentDescription = if (editing) "拖动字幕，松手保存，轻点取消" else null
+        subtitle.contentDescription = if (editing) context.getString(R.string.dock_edit_caption_desc) else null
         subtitle.setInk(captionInk, editing)
         subtitle.setSize(if (editing) 15 else textSizeSp)
         updateText()
@@ -451,7 +473,7 @@ internal class SessionOverlay(
                             if (sub) {
                                 captionMode = CUSTOM
                                 change(DockMode.BUTTON)
-                                if (!positions.preview) message("已保存字幕位置，点击可穿透")
+                                if (!positions.preview) message(context.getString(R.string.toast_caption_position_saved))
                             }
                         }
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) v.performClick()

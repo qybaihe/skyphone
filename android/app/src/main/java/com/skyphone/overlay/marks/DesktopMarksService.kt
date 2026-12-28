@@ -30,9 +30,9 @@ class DesktopMarksService : Service() {
         }
         val name = "skyphone_marks"
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(name, "电脑标注", NotificationManager.IMPORTANCE_LOW))
+            NotificationChannel(name, getString(R.string.notif_channel_desktop_marks), NotificationManager.IMPORTANCE_LOW))
         val notification = Notification.Builder(this, name)
-            .setSmallIcon(R.drawable.mark).setContentTitle("正在显示电脑标注")
+            .setSmallIcon(R.drawable.mark).setContentTitle(getString(R.string.desktop_marks_notif_title))
             .setContentIntent(PendingIntent.getActivity(this, 4881, Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setOngoing(true).setOnlyAlertOnce(true).build()

@@ -19,11 +19,12 @@ class HomeStateTest {
         assertEquals(Account.READY, resolveAccount(expiring, rejected = false, nowSec = now))
         assertEquals(Account.EXPIRED, resolveAccount(expiring, rejected = true, nowSec = now))
         assertEquals(Account.EXPIRED, resolveAccount(expiredNoRefresh, rejected = false, nowSec = now))
-        assertEquals("ChatGPT Pro Max", displayPlan("promax"))
-        assertEquals("ChatGPT Plus", displayPlan("Plus"))
-        assertEquals("未知套餐", displayPlan(null))
-        assertTrue(formatAccountExpiry(expiring, now, Locale.US).contains("自动续期"))
-        assertTrue(formatAccountExpiry(expiredNoRefresh, now, Locale.US).contains("已过期"))
+        assertEquals("ChatGPT Pro Max", planLabel("promax"))
+        assertEquals("ChatGPT Plus", planLabel("Plus"))
+        assertEquals(null, planLabel(null))
+        assertEquals(ExpiryState.AUTO_RENEW, expiryState(expiring, now))
+        assertEquals(ExpiryState.EXPIRED, expiryState(expiredNoRefresh, now))
+        assertTrue(formatExpiryDate(expiring, Locale.US).startsWith("1970-01-01"))
     }
 
     @Test

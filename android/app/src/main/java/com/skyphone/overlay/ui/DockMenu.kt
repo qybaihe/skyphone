@@ -1,13 +1,16 @@
 package com.skyphone.overlay.ui
 
+import androidx.annotation.StringRes
+import com.skyphone.overlay.R
+
 /** IDs, not enum ordinals, are persisted. Collapse/drag and Stop are never optional. */
-internal enum class DockAction(val id: String, val title: String) {
-    MIC("mic", "麦克风"),
-    SPEAKER("speaker", "助手声音"),
-    MOVE("move", "移动字幕"),
-    LOCK("lock", "锁定穿透"),
-    CAPTIONS("captions", "显隐字幕"),
-    CLEAR("clear", "清除标注"),
+internal enum class DockAction(val id: String, @get:StringRes val titleRes: Int) {
+    MIC("mic", R.string.dock_action_mic),
+    SPEAKER("speaker", R.string.dock_action_speaker),
+    MOVE("move", R.string.dock_action_move),
+    LOCK("lock", R.string.action_lock_dock),
+    CAPTIONS("captions", R.string.dock_action_captions),
+    CLEAR("clear", R.string.dock_action_clear),
 }
 
 internal data class DockMenu(
@@ -67,17 +70,17 @@ internal data class DockMic(
     val voicePaused: Boolean = false,
 ) {
     val request: Boolean? get() = if (voicePaused || (connecting && muted)) null else !muted
-    val label get() = when {
-        voicePaused -> "恢复语音"
-        muted && connecting -> "已关麦"
-        muted -> "开麦"
-        else -> "关麦"
+    @get:StringRes val labelRes get() = when {
+        voicePaused -> R.string.action_resume_voice
+        muted && connecting -> R.string.dock_mic_off
+        muted -> R.string.dock_mic_unmute
+        else -> R.string.dock_mic_mute
     }
-    val description get() = when {
-        voicePaused -> "音频被其他应用占用，点按恢复语音"
-        muted && connecting -> "麦克风已静音，连接后可开启"
-        muted -> "开启本次会话的麦克风"
-        else -> "静音本次会话的麦克风，不关闭助手声音"
+    @get:StringRes val descriptionRes get() = when {
+        voicePaused -> R.string.dock_mic_desc_paused
+        muted && connecting -> R.string.dock_mic_desc_muted_connecting
+        muted -> R.string.dock_mic_desc_muted
+        else -> R.string.dock_mic_desc_active
     }
 }
 

@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.os.SystemClock
 import com.skyphone.overlay.MainActivity
 import com.skyphone.overlay.Page
+import com.skyphone.overlay.R
 import com.skyphone.overlay.net.AuthManager
 import com.skyphone.overlay.net.Credentials
 import com.skyphone.overlay.net.Eligibility
@@ -69,11 +70,11 @@ internal class FastestPrompt(
                         OverlayService.markAccountRejected()
                         activity.refreshAccount()
                         activity.show(Page.ACCOUNT)
-                        activity.toast(outcome.message)
+                        activity.toast(outcome.text.resolve(activity))
                     }
                     is RefreshOutcome.TransientFailure -> {
                         activity.show(Page.HOME)
-                        activity.toast(outcome.message)
+                        activity.toast(outcome.text.resolve(activity))
                     }
                 }
             }
@@ -86,9 +87,9 @@ internal class FastestPrompt(
         }
         dialog = AlertDialog.Builder(activity)
             .setTitle("Fastest")
-            .setMessage(FastestAccess.NOTICE)
-            .setNegativeButton("切回 Default") { _, _ -> select(false) }
-            .setPositiveButton("了解并检查资格") { _, _ ->
+            .setMessage(R.string.fastest_notice)
+            .setNegativeButton(R.string.fastest_switch_default) { _, _ -> select(false) }
+            .setPositiveButton(R.string.fastest_ack_check) { _, _ ->
                 if (current(creds)) {
                     prefs.edit().putString(FastestAccess.ACK, key).apply()
                     verify(creds, start)
@@ -118,26 +119,29 @@ internal class FastestPrompt(
             activity.show(Page.HOME)
             if (result.unauthorized) {
                 dialog = AlertDialog.Builder(activity)
-                    .setTitle("登录已失效")
-                    .setMessage("当前登录凭据已被拒绝，请重新使用 ChatGPT 登录。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("重新登录") { _, _ -> activity.show(Page.ACCOUNT) }
+                    .setTitle(R.string.step_expired_title)
+                    .setMessage(R.string.auth_rejected_message)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.action_sign_in_again) { _, _ -> activity.show(Page.ACCOUNT) }
                     .show()
                 return@launch
             }
             if (!current(creds)) return@launch
             if (result.eligibility == Eligibility.MAX) {
-                if (start == null) activity.toast("已确认 ChatGPT Pro Max 资格")
+                if (start == null) activity.toast(activity.getString(R.string.toast_fastest_confirmed))
                 else FastestAccess.handoff.issue(creds, result.eligibility, prefs.getString(FastestAccess.ACK, null))
                     ?.let(start)
                 return@launch
             }
-            val reason = if (result.eligibility == Eligibility.OTHER) FastestAccess.OTHER else FastestAccess.UNKNOWN
+            val reason = activity.getString(
+                if (result.eligibility == Eligibility.OTHER) R.string.fastest_other else R.string.fastest_unknown,
+            )
             dialog = AlertDialog.Builder(activity)
-                .setTitle("Fastest 暂不可用")
-                .setMessage("${FastestAccess.NOTICE}。\n\n$reason")
-                .setNegativeButton("切回 Default") { _, _ -> select(false) }
-                .setPositiveButton("重新检查") { _, _ -> request(start) }
+                .setTitle(R.string.fastest_unavailable_title)
+                .setMessage(activity.getString(R.string.fastest_unavailable_message,
+                    activity.getString(R.string.fastest_notice), reason))
+                .setNegativeButton(R.string.fastest_switch_default) { _, _ -> select(false) }
+                .setPositiveButton(R.string.fastest_recheck) { _, _ -> request(start) }
                 .show()
         }
     }

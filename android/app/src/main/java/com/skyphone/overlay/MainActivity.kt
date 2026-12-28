@@ -179,7 +179,7 @@ class MainActivity : Activity() {
         signIn.ensureFreshSession { outcome ->
             if (outcome is RefreshOutcome.ReauthRequired) {
                 OverlayService.markAccountRejected()
-                signIn.cancel(outcome.message)
+                signIn.cancel(outcome.text.resolve(this))
             }
             refreshAccount()
             if (resumed && page in setOf(Page.HOME, Page.ACCOUNT, Page.SETTINGS)) show(page)
@@ -216,7 +216,7 @@ class MainActivity : Activity() {
                 if (status.active) OverlayService.instance?.stopSession("account_login")
                 OverlayService.accountReplaced()
                 refreshAccount()
-                toast("已登录 ChatGPT")
+                toast(getString(R.string.toast_signed_in))
                 show(Page.HOME)
             } else {
                 refreshAccount()
@@ -250,7 +250,7 @@ class MainActivity : Activity() {
         // Some overlay settings screens return without delivering an activity result.
         if (waiting == Step.READY && resumingVoice) {
             endPrompt()
-            if (!Settings.canDrawOverlays(this)) toast("悬浮窗未开启，可稍后在设置中开启")
+            if (!Settings.canDrawOverlays(this)) toast(getString(R.string.toast_overlay_not_enabled))
         }
         if (waiting == Step.ACCESS || waiting == Step.MIC) {
             resumingVoice = if (waiting == Step.MIC) hasMic() else inputReady
@@ -271,7 +271,7 @@ class MainActivity : Activity() {
                     putExtra("permissions", permissionTime)
                     putExtra(FastestAccess.RECEIPT, handoffReceipt)
                 })
-            }.onFailure { toast("无法开始会话，请检查麦克风和共享权限") }
+            }.onFailure { toast(getString(R.string.toast_cannot_start_session)) }
             return
         }
         if (resumingVoice || launchPending) {
@@ -384,10 +384,10 @@ class MainActivity : Activity() {
         renderedDock = dockState()
         val fast = fastest.selected
         put(stack(false).apply {
-            put(label("Skyphone", 22, bold = true).apply { gravity = Gravity.START }, w = 0, weight = 1f)
-            put(icon(Glyph.SETTINGS, "设置", soft) { show(Page.SETTINGS) }, w = dp(48), h = dp(48))
+            put(label(getString(R.string.app_name), 22, bold = true).apply { gravity = Gravity.START }, w = 0, weight = 1f)
+            put(icon(Glyph.SETTINGS, getString(R.string.settings_title), soft) { show(Page.SETTINGS) }, w = dp(48), h = dp(48))
         })
-        val heading = label(current.title, if (wide) 24 else 30, bold = true).apply {
+        val heading = label(getString(current.titleRes), if (wide) 24 else 30, bold = true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             isAccessibilityHeading = true
         }
@@ -397,13 +397,16 @@ class MainActivity : Activity() {
             put(Brand(context), w = dp(size), h = dp(size))
             put(heading, if (wide) 14 else 28)
             val detail = when {
-                current == Step.CONNECTING -> "连接完成后再说话"
-                status.active && OverlayService.instance?.overlayLocked == true -> "正在共享 · 悬浮钮与字幕均可穿透"
-                status.active && OverlayService.instance?.overlayVisible == true -> "正在共享 · 轻点浮钮展开控制"
-                status.active && !OverlayService.notificationsVisible(context) -> "通知已关闭，请回到这里停止共享"
-                status.active -> "正在共享屏幕 · 可从通知停止"
-                current == Step.MIC -> "仅在会话期间使用，可随时静音"
-                current == Step.READY -> "确认共享屏幕后即可连续说话"
+                current == Step.CONNECTING -> getString(R.string.home_detail_connecting)
+                status.active && OverlayService.instance?.overlayLocked == true ->
+                    getString(R.string.home_detail_sharing_locked)
+                status.active && OverlayService.instance?.overlayVisible == true ->
+                    getString(R.string.home_detail_sharing_overlay)
+                status.active && !OverlayService.notificationsVisible(context) ->
+                    getString(R.string.home_detail_notifications_off)
+                status.active -> getString(R.string.home_detail_sharing)
+                current == Step.MIC -> getString(R.string.home_detail_mic)
+                current == Step.READY -> getString(R.string.home_detail_ready)
                 current == Step.RETRY -> OverlayService.failure
                 else -> ""
             }
@@ -426,32 +429,35 @@ class MainActivity : Activity() {
                     if (vertical) put(item) else put(item, w = 0, weight = 1f)
                 }
             }, w = if (wide) MATCH_PARENT else minOf(dp(260), dp(resources.configuration.screenWidthDp - 48)))
-            val hint = listOfNotNull(if (fast) FastestAccess.NOTICE else null,
-                if (status.active) "切换速度下次会话生效" else null).joinToString(" · ")
+            val hint = listOfNotNull(if (fast) getString(R.string.fastest_notice) else null,
+                if (status.active) getString(R.string.home_speed_next_session) else null)
+                .joinToString(getString(R.string.status_separator))
             put(label(hint, 15, muted).apply { minimumHeight = dp(28) }, 6)
             if (sessionControls && OverlayService.instance?.overlayLocked == true) {
-                put(button("解锁悬浮钮") { OverlayService.instance?.setOverlayLocked(false) }, 8)
+                put(button(getString(R.string.action_unlock_dock)) { OverlayService.instance?.setOverlayLocked(false) }, 8)
             }
             if (sessionControls && current != Step.CONNECTING) {
                 // Keep Stop attached so a tap immediately after Mute cannot be lost during layout.
-                fun muteLabel(step: Step) = when (step) {
-                    Step.VOICE_PAUSED -> "恢复语音"
-                    Step.MUTED -> "恢复麦克风"
-                    else -> "麦克风静音"
-                }
+                fun muteLabel(step: Step) = getString(when (step) {
+                    Step.VOICE_PAUSED -> R.string.action_resume_voice
+                    Step.MUTED -> R.string.action_unmute_mic
+                    else -> R.string.action_mute_mic
+                })
                 lateinit var muteButton: TextView
                 muteButton = button(muteLabel(current)) {
                     if (status.active) {
                         if (rendered == Step.VOICE_PAUSED) OverlayService.instance?.resumeVoice()
                         else OverlayService.instance?.setMicrophoneMuted(rendered != Step.MUTED)
                         val next = step()
-                        heading.text = next.title
+                        heading.text = getString(next.titleRes)
                         muteButton.text = muteLabel(next)
                         rendered = next
                     }
                 }
                 val silent = OverlayService.instance?.speakerSilent == true
-                val soundButton = button(if (silent) "开启助手声音" else "关闭助手声音") {
+                val soundButton = button(getString(
+                    if (silent) R.string.action_sound_on else R.string.action_sound_off,
+                )) {
                     OverlayService.instance?.setSpeakerSilent(!silent)
                 }
                 if (vertical) {
@@ -466,11 +472,11 @@ class MainActivity : Activity() {
             val checking = fastest.checking && !status.active
             val refreshing = signIn.refreshing && !status.active
             val action = when {
-                checkingRoot -> "正在验证 Root…"
-                checking -> "正在检查 Fastest 资格…"
-                refreshing -> "正在刷新登录状态…"
-                capturing -> "等待授权…"
-                else -> current.action
+                checkingRoot -> getString(R.string.home_checking_root)
+                checking -> getString(R.string.home_checking_fastest)
+                refreshing -> getString(R.string.home_refreshing_signin)
+                capturing -> getString(R.string.home_waiting_consent)
+                else -> getString(current.actionRes)
             }
             put(button(action, true) {
                 if (sessionControls) {
@@ -493,7 +499,7 @@ class MainActivity : Activity() {
     }
 
     fun toggleRootMode() {
-        if (status.active || capturing) return toast("请先停止会话再切换操作方式")
+        if (status.active || capturing) return toast(getString(R.string.toast_stop_before_switch))
         if (checkingRoot) return
         if (rootMode) {
             prefs.edit().putBoolean(ROOT_MODE, false).apply()
@@ -502,19 +508,19 @@ class MainActivity : Activity() {
         }
         val fromHome = page == Page.HOME
         AlertDialog.Builder(this)
-            .setTitle("开启 Root 模式？")
-            .setMessage("授权后，Skyphone 会通过 Root 执行触控和按键，无需开启无障碍服务。中文等无法直接键入的文字会替换剪贴板内容并粘贴。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("验证并开启") { _, _ ->
+            .setTitle(R.string.root_enable_title)
+            .setMessage(R.string.root_enable_message)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.root_enable_confirm) { _, _ ->
                 checkingRoot = true
                 show(page)
                 scope.launch {
                     try {
                         RootInputConnection.open(packageCodePath).close()
                         prefs.edit().putBoolean(ROOT_MODE, true).apply()
-                        toast("已开启 Root 模式")
+                        toast(getString(R.string.toast_root_enabled))
                     } catch (e: RootInputException) {
-                        toast(e.message.orEmpty())
+                        toast(getString(e.messageRes))
                     } finally {
                         checkingRoot = false
                         if (isActive && page in setOf(Page.HOME, Page.SETTINGS)) show(page)
@@ -551,14 +557,14 @@ class MainActivity : Activity() {
                         }
                         is RefreshOutcome.ReauthRequired -> {
                             OverlayService.markAccountRejected()
-                            signIn.cancel(outcome.message)
+                            signIn.cancel(outcome.text.resolve(this))
                             refreshAccount()
                             if (resumed) show(Page.ACCOUNT)
                         }
                         is RefreshOutcome.TransientFailure -> {
                             if (resumed) {
                                 show(Page.HOME)
-                                toast(outcome.message)
+                                toast(outcome.text.resolve(this))
                             }
                         }
                     }
@@ -588,7 +594,7 @@ class MainActivity : Activity() {
             Step.MIC -> {
                 if (prefs.getBoolean("mic_asked", false) &&
                     !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
-                    toast("请在权限中允许使用麦克风")
+                    toast(getString(R.string.toast_allow_mic_permission))
                     prompt(Step.MIC)
                     open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                 } else {
@@ -598,13 +604,13 @@ class MainActivity : Activity() {
                 }
             }
             Step.ACCESS -> AlertDialog.Builder(this)
-                .setTitle(current.title)
-                .setMessage("在无障碍设置中开启 Skyphone，允许它按指令点按、滑动和输入文字。已 Root 的手机也可以使用 Root 模式。")
-                .setNeutralButton("使用 Root") { _, _ -> toggleRootMode() }
-                .setPositiveButton("无障碍设置") { _, _ ->
+                .setTitle(current.titleRes)
+                .setMessage(R.string.access_dialog_message)
+                .setNeutralButton(R.string.access_dialog_root) { _, _ -> toggleRootMode() }
+                .setPositiveButton(R.string.access_dialog_open_settings) { _, _ ->
                     prompt(current)
                     open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }.setNegativeButton("稍后", null).show()
+                }.setNegativeButton(R.string.action_later, null).show()
             Step.CONNECTING, Step.LIVE, Step.RUNNING, Step.MUTED, Step.VOICE_PAUSED ->
                 OverlayService.instance?.stopSession("user_stop")
             Step.READY, Step.CANCELLED, Step.RETRY -> {
@@ -624,12 +630,12 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if ((requestCode != MIC && requestCode != NOTIFY) || waiting == null) return
         endPrompt()
-        if (requestCode == MIC && !hasMic()) toast("未开启麦克风，可在首页重新授权")
+        if (requestCode == MIC && !hasMic()) toast(getString(R.string.toast_mic_not_granted))
         else resumingVoice = true
     }
 
     fun open(intent: Intent) {
-        runCatching { startActivity(intent) }.onFailure { toast("无法打开，请从系统设置进入") }
+        runCatching { startActivity(intent) }.onFailure { toast(getString(R.string.toast_cannot_open_settings)) }
     }
 
     fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
@@ -637,9 +643,9 @@ class MainActivity : Activity() {
     private fun askOverlayPermission() {
         prompt(Step.READY)
         AlertDialog.Builder(this)
-            .setTitle("允许显示在其他应用上层？")
-            .setMessage("切换应用后也能看到文字回复、屏幕标注和会话时长，并随时停止。共享整个屏幕时，这些内容也会出现在共享画面里。\n\n请在系统设置中选择 Skyphone，允许显示在其他应用上层。")
-            .setPositiveButton("去设置") { _, _ ->
+            .setTitle(R.string.overlay_dialog_title)
+            .setMessage(R.string.overlay_dialog_message)
+            .setPositiveButton(R.string.action_open_settings) { _, _ ->
                 prefs.edit { putBoolean("asked_overlay", true) }
                 if (openOverlaySettings()) resumingVoice = true
                 else {
@@ -647,7 +653,7 @@ class MainActivity : Activity() {
                     capture()
                 }
             }
-            .setNegativeButton("暂不开启") { _, _ ->
+            .setNegativeButton(R.string.overlay_dialog_skip) { _, _ ->
                 prefs.edit { putBoolean("asked_overlay", true) }
                 endPrompt()
                 capture()
@@ -658,7 +664,7 @@ class MainActivity : Activity() {
 
     fun openOverlaySettings(): Boolean = runCatching {
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
-    }.onFailure { toast("请在系统设置中开启 Skyphone 悬浮窗权限") }.isSuccess
+    }.onFailure { toast(getString(R.string.toast_overlay_permission_needed)) }.isSuccess
 
     private fun capture() {
         if (capturing || status.active) return

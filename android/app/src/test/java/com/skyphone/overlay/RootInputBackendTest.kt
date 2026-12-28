@@ -119,7 +119,7 @@ class RootInputBackendTest {
 
     @Test
     fun disconnectedHelperStopsTheBatch() = runBlocking {
-        accept = { throw RootInputException("disconnected") }
+        accept = { throw RootInputException(R.string.error_root_disconnected) }
         val error = runCatching {
             batch("""{"type":"computer.home"}""", """{"type":"computer.back"}""")
         }.exceptionOrNull()

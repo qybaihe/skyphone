@@ -41,7 +41,7 @@ Configura e inicia https://github.com/qybaihe/skyphone (instala el CLI junto con
 
 **Android 11+** · [skyphone-v0.3.3-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.3/skyphone-v0.3.3-android.apk)
 
-En Android 11 o superior, el APK firmado funciona de forma independiente sin ordenador, USB ni ADB. **A partir de v0.3.1 puedes iniciar sesión en ChatGPT directamente desde el navegador de tu móvil, sin ordenador**; los dispositivos con una sesión válida existente pueden seguir usándola. Activa el servicio de accesibilidad, autoriza el micrófono y permite compartir la pantalla en cada sesión. La voz es la opción predeterminada y no hace falta permiso de superposición.
+En Android 11 o superior, el APK firmado funciona de forma independiente sin ordenador, USB ni ADB. **A partir de v0.3.1 puedes iniciar sesión en ChatGPT directamente desde el navegador de tu móvil, sin ordenador**; los dispositivos con una sesión válida existente pueden seguir usándola. Activa el servicio de accesibilidad, autoriza el micrófono y permite compartir la pantalla en cada sesión. La voz es la opción predeterminada y no hace falta permiso de superposición. La interfaz de la app está disponible en inglés y chino simplificado y sigue el idioma del sistema; en Android 13 o superior también puedes cambiarla en Ajustes → Aplicaciones → Skyphone → Idioma.
 
 > Prueba a decir «Abre Ajustes y comprueba la batería».
 

@@ -142,7 +142,7 @@ class RootInputConnectionTest {
         val process = FakeProcess(RootEvent.READY)
         val connection = RootInputConnection.open("/apk", eventTimeoutMs = 25) { process }
         val error = failureOf { connection.send(RootEvent.Key(3)) }
-        assertEquals("Root 响应超时，请检查授权后重试", error)
+        assertEquals(R.string.root_error_timeout, error)
         assertFalse(connection.connected)
         assertNotNull(process.bytesAtEof)
     }
@@ -169,13 +169,16 @@ class RootInputConnectionTest {
 
     @Test
     fun `open rejects unsupported unauthorized and start failure`() = runBlocking {
-        assertEquals("系统不支持 Root 输入", failureOf { RootInputConnection.open("/apk") { FakeProcess(RootEvent.UNAVAILABLE) } })
         assertEquals(
-            "未获得 Root 权限，请检查授权后重试",
+            R.string.root_error_unsupported,
+            failureOf { RootInputConnection.open("/apk") { FakeProcess(RootEvent.UNAVAILABLE) } },
+        )
+        assertEquals(
+            R.string.root_error_denied,
             failureOf { RootInputConnection.open("/apk") { FakeProcess(alive = false) } },
         )
         assertEquals(
-            "无法启动 su，请检查手机是否已 Root",
+            R.string.root_error_no_su,
             failureOf { RootInputConnection.open("/apk") { throw IOException("no su") } },
         )
     }
@@ -195,12 +198,12 @@ class RootInputConnectionTest {
         assertFalse(process.isAlive)
     }
 
-    private suspend fun failureOf(block: suspend () -> Unit): String? =
+    private suspend fun failureOf(block: suspend () -> Unit): Int? =
         try {
             block()
             null
         } catch (e: RootInputException) {
-            e.message
+            e.messageRes
         }
 
     private class FakeProcess(

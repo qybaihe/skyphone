@@ -102,11 +102,8 @@ internal class FastestAccess(private val now: () -> Long = SystemClock::elapsedR
 
     companion object {
         val handoff = FastestAccess()
-        const val NOTICE = "仅支持 ChatGPT Pro Max，可能消耗最高约 10 倍额度"
         const val ACK = "fastest_notice_v1"
         const val RECEIPT = "fastest_receipt"
-        const val UNKNOWN = "无法确认 Fastest 资格，请检查网络或重新登录后重试。"
-        const val OTHER = "当前账号不是 ChatGPT Pro Max，无法使用 Fastest。升级后可重新检查。"
 
         private fun digest(value: String) = MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
+import com.skyphone.overlay.R
 import android.view.View
 import androidx.core.content.edit
 import androidx.core.graphics.PathParser
@@ -28,7 +29,11 @@ internal object DockStyle {
     const val ALPHA = "dock_transparency"
     const val TIMEOUT = "dock_idle_seconds"
     const val SILENT = "assistant_output_silent"
-    val names = arrayOf("墨夜", "霜白", "深海蓝", "松石绿", "葡萄紫")
+    val themeNameRes = intArrayOf(
+        R.string.dock_theme_midnight, R.string.dock_theme_frost, R.string.dock_theme_ocean,
+        R.string.dock_theme_teal, R.string.dock_theme_grape,
+    )
+    fun names(context: Context): Array<String> = Array(themeNameRes.size) { context.getString(themeNameRes[it]) }
     private val colors = listOf(
         DockInk(0xff101826.toInt(), Color.WHITE, 0xff81e4ff.toInt(), 0xffff918d.toInt()),
         DockInk(0xfffafbfe.toInt(), 0xff142033.toInt(), 0xff005ab7.toInt(), 0xffae2e2b.toInt()),
