@@ -5,6 +5,7 @@ import com.skyphone.overlay.input.CommandExecutor
 import com.skyphone.overlay.marks.MarkProtocol
 import com.skyphone.overlay.marks.MarkStream
 import com.skyphone.overlay.net.SkydiveApi
+import com.skyphone.overlay.service.ReconnectPolicy
 import com.skyphone.overlay.webrtc.RemoteCommandUpdate
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -99,5 +100,140 @@ class ScreenAnnotationsTest {
         assertEquals(listOf("a","b","bad","clear"), rendered)
         assertEquals(listOf("succeeded","succeeded","failed","failed","succeeded"), result.results.map { it.getString("status") })
         assertEquals(0, result.physicalActions)
+    }
+
+    @Test fun disablingAllAnnotationsMidSessionAcksInFlightDrawingsAndReenablingRestores() = runBlocking {
+        var enabled = true
+        var windowAttached = true
+        val rendered = mutableListOf<String>()
+        val executor = CommandExecutor(
+            geometryProvider = { ScreenGeometry(1140, 2616, 460, 1056, 0) },
+            overlayBoundsProvider = { null },
+            backendProvider = { error("annotation attempted input") },
+            elapsedClock = { 1L },
+            wallClock = { 1000L },
+            renderMark = { id, _ -> if (windowAttached) { rendered.add(id); true } else null },
+            annotationsEnabled = { enabled },
+        )
+        fun command(id: String, kind: String) =
+            RemoteCommandUpdate(id, "ready", null, JSONObject().put("type", "computer.$kind"))
+
+        val before = executor.executeBatch(listOf(command("a", "label"), command("b", "box")), 0L)
+        assertEquals(listOf("succeeded", "succeeded"), before.results.map { it.getString("status") })
+        assertEquals(listOf("a", "b"), rendered)
+
+        // Turning every display-content option off dismisses the window (renderMark -> null) and
+        // asks for a peer replacement so the renegotiated session stops requesting drawings.
+        enabled = false
+        windowAttached = false
+        assertTrue(ReconnectPolicy.needsAnnotationRenegotiation(
+            sessionReady = true,
+            handshakeInFlight = false,
+            negotiatedMarks = true,
+            windowAttached = false,
+            annotationsEnabled = false,
+        ))
+        val during = executor.executeBatch(
+            listOf(
+                command("c", "label"), command("d", "box"), command("e", "circle"),
+                command("f", "clear"), command("g", "annotations.clear"),
+            ),
+            0L,
+        )
+        assertTrue(during.results.all { it.getString("status") == "succeeded" && !it.has("code") })
+        assertEquals(listOf("a", "b"), rendered)
+        assertEquals(0, during.physicalActions)
+
+        val unknown = executor.executeBatch(
+            listOf(command("h", "ink"), command("i", "drawing.stroke"), command("j", "annotations.unknown")),
+            0L,
+        )
+        assertTrue(unknown.results.all {
+            it.getString("status") == "failed" && it.getString("code") == "unsupported_drawing"
+        })
+
+        enabled = true
+        windowAttached = true
+        assertTrue(ReconnectPolicy.needsAnnotationRenegotiation(
+            sessionReady = true,
+            handshakeInFlight = false,
+            negotiatedMarks = false,
+            windowAttached = true,
+            annotationsEnabled = true,
+        ))
+        val after = executor.executeBatch(listOf(command("k", "label"), command("l", "box")), 0L)
+        assertEquals(listOf("succeeded", "succeeded"), after.results.map { it.getString("status") })
+        assertEquals(listOf("a", "b", "k", "l"), rendered)
+    }
+
+    @Test fun enabledAnnotationsWithoutWindowStillFailUnsupportedDrawing() = runBlocking {
+        val executor = CommandExecutor(
+            geometryProvider = { ScreenGeometry(1140, 2616, 460, 1056, 0) },
+            overlayBoundsProvider = { null },
+            backendProvider = { error("annotation attempted input") },
+            elapsedClock = { 1L },
+            wallClock = { 1000L },
+            renderMark = { _, _ -> null },
+            annotationsEnabled = { true },
+        )
+        val batch = executor.executeBatch(
+            listOf("label", "box", "clear").map {
+                RemoteCommandUpdate(it, "ready", null, JSONObject().put("type", "computer.$it"))
+            },
+            0L,
+        )
+        for (result in batch.results) {
+            assertEquals("failed", result.getString("status"))
+            assertEquals("unsupported_drawing", result.getString("code"))
+        }
+    }
+
+    @Test fun partialDisableKeepsNegotiationAndNoopsOnlyHiddenKind() = runBlocking {
+        var text = true
+        var shapes = true
+        val rendered = mutableListOf<String>()
+        // Mirrors MarkWindow.accept(): a hidden kind is dropped with success while the window stays up.
+        val executor = CommandExecutor(
+            geometryProvider = { ScreenGeometry(1140, 2616, 460, 1056, 0) },
+            overlayBoundsProvider = { null },
+            backendProvider = { error("annotation attempted input") },
+            elapsedClock = { 1L },
+            wallClock = { 1000L },
+            renderMark = { id, cmd ->
+                val kind = cmd.optString("type")
+                val visible = if (kind == "computer.label") text else shapes
+                if (visible || kind.endsWith(".clear")) rendered.add(id)
+                true
+            },
+            annotationsEnabled = { text || shapes },
+        )
+
+        shapes = false
+        assertFalse(ReconnectPolicy.needsAnnotationRenegotiation(
+            sessionReady = true,
+            handshakeInFlight = false,
+            negotiatedMarks = true,
+            windowAttached = true,
+            annotationsEnabled = text || shapes,
+        ))
+        val shapesOff = executor.executeBatch(
+            listOf(
+                RemoteCommandUpdate("box", "ready", null, JSONObject("""{"type":"computer.box"}""")),
+                RemoteCommandUpdate("label", "ready", null, JSONObject("""{"type":"computer.label","text":"tap here"}""")),
+            ),
+            0L,
+        )
+        assertEquals(listOf("succeeded", "succeeded"), shapesOff.results.map { it.getString("status") })
+        assertEquals(listOf("label"), rendered)
+
+        // Turning text off as well (dock-only window) now drops annotation capability altogether.
+        text = false
+        assertTrue(ReconnectPolicy.needsAnnotationRenegotiation(
+            sessionReady = true,
+            handshakeInFlight = false,
+            negotiatedMarks = true,
+            windowAttached = true,
+            annotationsEnabled = text || shapes,
+        ))
     }
 }

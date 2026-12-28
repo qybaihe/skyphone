@@ -34,9 +34,11 @@ class CommandExecutor internal constructor(
     private val wallClock: () -> Long = { System.currentTimeMillis() },
     private val sleeper: suspend (Long) -> Unit = { delay(it) },
     private val canDispatchPhysical: () -> Boolean = { true },
-    // A null result means the annotation window is unavailable (for example, permission was revoked).
+    // A null result means the annotation window is unavailable (for example, permission was revoked
+    // or the user turned every overlay option off).
     private val renderMark: (String, JSONObject) -> Boolean? = { _, _ -> null },
     private val frame: () -> ScrollSample? = { null },
+    private val annotationsEnabled: () -> Boolean = { true },
 ) {
     constructor(
         context: Context,
@@ -47,6 +49,7 @@ class CommandExecutor internal constructor(
         canDispatchPhysical: () -> Boolean = { true },
         renderMark: (String, JSONObject) -> Boolean? = { _, _ -> null },
         frame: () -> ScrollSample? = { null },
+        annotationsEnabled: () -> Boolean = { true },
     ) : this(
         geometryProvider = { Geometry.current(context) },
         overlayBoundsProvider = {
@@ -59,6 +62,7 @@ class CommandExecutor internal constructor(
         canDispatchPhysical = canDispatchPhysical,
         renderMark = renderMark,
         frame = frame,
+        annotationsEnabled = annotationsEnabled,
     )
 
     private val feedback = ScrollFeedback(frame, elapsedClock, sleeper)
@@ -130,8 +134,14 @@ class CommandExecutor internal constructor(
                     when {
                         scrollInterrupted && !isTerminal(type) -> Outcome(false, "execution_failed", "scroll_interrupted")
                         MarkProtocol.isDrawing(u.command) -> {
-                            val rendered = if (MarkProtocol.supports(type)) renderMark(u.commandId, u.command) else null
-                            if (rendered != null) Outcome(rendered) else Outcome(false, "unsupported_drawing")
+                            val supported = MarkProtocol.supports(type)
+                            val rendered = if (supported) renderMark(u.commandId, u.command) else null
+                            when {
+                                rendered != null -> Outcome(rendered)
+                                // In-flight drawings after the user disabled annotations; renegotiation stops them.
+                                supported && !annotationsEnabled() -> Outcome(true, detail = "annotations_disabled_noop")
+                                else -> Outcome(false, "unsupported_drawing")
+                            }
                         }
                         else -> executeOne(u.command)
                     }
