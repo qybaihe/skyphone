@@ -70,7 +70,7 @@ run the following commands. Remove device identifiers before sharing output.
   Service. Discovery alone does not verify video or input.
 - For a missing module, install the requirements with the exact interpreter
   used by the worker. Check `SKYPHONE_IOS_PYTHON` for an outdated override.
-- On iOS 27 or later Skyphone tries live HEVC video first. It logs the reason
+- On iOS 27 or later, Skyphone tries live HEVC video first. It logs the reason
   for falling back to slower DVT screenshots. Check Developer Mode and the disk
   image after a reboot. Restore portrait orientation and reconnect if the
   display size or orientation changes.
