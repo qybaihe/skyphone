@@ -20,17 +20,24 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 - **桌面与命令行下载：** 可在下方 **Desktop & CLI（桌面版与命令行）** 下载桌面 App（macOS Apple Silicon / Intel、Windows MSI / Setup）或各平台 CLI 压缩包。
 - **仅限授权使用：** 请仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
 
+> [!IMPORTANT]
+> **Security hardening in v0.3.5 — all users are encouraged to upgrade (#80)**
+>
+> **English:** This release strengthens input validation for Android app package names and sign-in callbacks across the desktop app, CLI and standalone Android app. **All users are encouraged to upgrade to v0.3.5.**
+>
+> **中文：** 本次更新加强了电脑端、命令行与安卓独立版对应用包名与登录回调的输入校验。**建议所有用户升级至 v0.3.5。**
+
 ## {apk}
 
 **Android 11 or newer** · Install the signed APK directly on your phone. Runs standalone — no computer, USB, ADB or desktop client is needed.
 
 Android signing certificate SHA-256: `{cert}`
 
-**New in v0.3.4:**
-- **English UI & system language (#73):** The standalone Android app now has a full English interface and follows your system language (Simplified Chinese on Chinese systems, English elsewhere). On Android 13+, you can also switch the app language anytime under system **Settings → Apps → Skyphone → Language**.
-- **Fix false accessibility-revoked disconnects in the release APK (#74, refs #71):** Android stores enabled accessibility services in short component form; release builds (`com.skyphone.overlay`) previously failed to match it, so a brief accessibility service rebind was misread as permission revocation and immediately ended the session. Transient rebinds now correctly wait through the grace period instead of tearing down the session.
+**New in v0.3.5:**
+- **Security hardening for sign-in callbacks (#80):** Strengthened input validation for login callbacks in the standalone Android app; requests that do not match the pending sign-in are ignored instead of interrupting it. All users are encouraged to upgrade.
+- **Fix annotation commands failing after disabling screen annotations mid-session (#76, refs #71):** Turning off every option under **Settings → Screen annotations** during a session previously caused subsequent annotation commands from the model to keep failing. Drawing capability is now renegotiated whenever annotations are toggled mid-session, so sessions continue smoothly.
 
-Android updates in v0.3.4 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
+Android updates in v0.3.5 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
 
 **Fastest on Android and desktop** requires ChatGPT Pro Max and may use up to about 10 times as much of your usage allowance as the default speed.
 
@@ -42,11 +49,11 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 安卓签名证书 SHA-256：`{cert}`
 
-**v0.3.4 更新亮点：**
-- **新增英文界面并跟随系统语言（#73）：** 安卓独立版现已提供完整英文界面，默认跟随系统语言（中文系统显示简体中文，其他语言显示英文）；Android 13 及以上还可在系统「设置 → 应用 → Skyphone → 语言」中单独切换应用语言。
-- **修复正式版无障碍重连误判导致会话中断（#74，关联 #71）：** 系统以缩写形式保存已启用的无障碍服务组件名，此前正式版（`com.skyphone.overlay`）匹配失败，导致无障碍服务短暂重连时被误判为权限撤销并立即中断会话；现在短暂重连会正常等待宽限期恢复，不再误断会话。
+**v0.3.5 更新亮点：**
+- **安全加固：加强登录回调输入校验（#80）：** 安卓独立版加强了登录回调的输入校验，与当前登录不匹配的请求会被忽略，不再打断正在进行的登录；建议所有用户升级。
+- **修复会话中途关闭全部屏幕标注后模型标注持续失败（#76，关联 #71）：** 此前在会话进行中关闭「设置 → 屏幕标注」下的全部选项后，模型后续的标注指令会持续失败；现在会话中途切换屏幕标注时会重新协商绘制能力，会话可顺畅继续。
 
-安卓端 v0.3.4 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
+安卓端 v0.3.5 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
 
 **安卓和桌面 App 的 Fastest 模式**仅限 ChatGPT Pro Max 用户，用量最高可能约为默认速度的 10 倍。
 
@@ -58,28 +65,13 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 {downloads}
 
-> [!IMPORTANT]
-> **Security fix & breaking change for `skyphone serve` callers (#72)**
->
-> **English:** `skyphone serve` now requires `Authorization: Bearer <token>` on every route except `GET /healthz` (`/v1/sessions`, `/v1/notifications`, `/v1/tasks`, `/stop`), and returns `401 Unauthorized` without a valid token. If you call the local HTTP API directly, pass the token as follows:
-> - **Set your own token (recommended):** start with `skyphone serve --token <your-secret>` or `SKYPHONE_SERVE_TOKEN=<your-secret> skyphone serve` (non-empty printable ASCII, no whitespace).
-> - **Auto-generated token:** if you omit both, `skyphone serve` generates a new random one-time token on each startup and prints it to stdout (`skyphone serve API token for this run (send as 'Authorization: Bearer <token>'): <token>`); it is not saved to any file.
-> - **Send it on every request:** add `-H "Authorization: Bearer <token>"`, e.g. `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/v1/sessions`.
-> - **Host / Origin checks:** every request (including `/healthz`) must use a `localhost` or IP-literal `Host` (loopback IPs only when bound to loopback), and any browser `Origin` must be `http(s)://localhost` or an allowed IP literal — domain names and `Origin: null` are rejected to block DNS rebinding and cross-site browser requests.
->
-> **中文：** `skyphone serve` 本地 HTTP API 现在除 `GET /healthz` 外的所有接口（`/v1/sessions`、`/v1/notifications`、`/v1/tasks`、`/stop`）都必须携带 `Authorization: Bearer <token>` 请求头，否则返回 `401 Unauthorized`。如果你直接调用该 HTTP 接口，升级后请按以下方式获取并传递 token：
-> - **自行指定 token（推荐）：** 启动时加上 `skyphone serve --token <你的密钥>`，或设置环境变量 `SKYPHONE_SERVE_TOKEN=<你的密钥> skyphone serve`（需为非空可见 ASCII 字符、不含空白）。
-> - **自动生成一次性 token：** 若未指定，`skyphone serve` 每次启动都会生成随机 token 并打印到标准输出（`skyphone serve API token for this run (send as 'Authorization: Bearer <token>'): <token>`），不会写入任何文件。
-> - **每次请求携带请求头：** 例如 `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/v1/sessions`。
-> - **Host / Origin 校验：** 所有请求（含 `/healthz`）的 `Host` 必须为 `localhost` 或 IP 字面量（绑定回环地址时仅允许回环 IP），浏览器请求的 `Origin`（如有）也须为 `http(s)://localhost` 或允许的 IP 字面量；域名与 `Origin: null` 会被拒绝，以防御 DNS 重绑定与跨站请求。
+**What's new for Desktop & CLI in v0.3.5:**
+- **Security hardening for app package names & sign-in callbacks (#80):** App launches now strictly validate Android package names before running, and desktop/CLI sign-in callbacks ignore requests that do not match the pending sign-in. **All users are encouraged to upgrade to v0.3.5.**
+- **Docs: punctuation & wording fixes (#78, #79, thanks @lunar-me):** Minor punctuation and wording corrections in the release and distribution notices documentation.
 
-**What's new for Desktop & CLI in v0.3.4:**
-- **Security: Bearer token & Host/Origin validation on `skyphone serve` (#72):** Protects the local HTTP API against unauthorized local processes, DNS rebinding and cross-site browser requests; see the upgrade notice above for how to pass the token.
-- **Experimental Windows x64 USB iPhone preview & HID control (#33, thanks @tgeat):** Stream an iPhone screen over USB and send touch/keyboard HID input on Windows without a Mac or WebDriverAgent. This is **opt-in**: the published Windows desktop installers and CLI archives keep it disabled by default. To try it, build from source on Windows x64 (`--features ios` for the CLI, `--features windows-iphone-usb` for the desktop app) and set up the Python worker via `scripts/windows-ios/build.ps1` as documented in `docs/windows-iphone-usb.md` (requires Apple Mobile Device Service, an unlocked trusted iPhone in portrait with Developer Mode enabled).
-
-**桌面版与命令行 v0.3.4 更新：**
-- **安全修复：`skyphone serve` 新增 Bearer Token 鉴权与 Host/Origin 校验（#72）：** 防止本机未授权进程、DNS 重绑定与跨站网页请求调用本地 HTTP API；升级后的 token 获取与传递方式见上方提示。
-- **实验性 Windows x64 USB 连接 iPhone 投屏与 HID 控制（#33，感谢 @tgeat）：** 在 Windows 上无需 Mac 或 WebDriverAgent，即可通过 USB 预览 iPhone 画面并进行触控/键盘 HID 控制。该功能为**可选开启（opt-in）**，本次发布的 Windows 桌面安装包与 CLI 压缩包默认均未开启；如需体验，请在 Windows x64 上从源码构建（CLI 加 `--features ios`，桌面端加 `--features windows-iphone-usb`），并按 `docs/windows-iphone-usb.md` 运行 `scripts/windows-ios/build.ps1` 配置 Python worker（需 Apple Mobile Device Service、已解锁并信任电脑的竖屏 iPhone 且开启开发者模式）。
+**桌面版与命令行 v0.3.5 更新：**
+- **安全加固：加强应用包名与登录回调输入校验（#80）：** 启动应用前会严格校验 Android 包名格式，电脑端与命令行登录回调会忽略与当前登录不匹配的请求。**建议所有用户升级至 v0.3.5。**
+- **文档：标点与措辞修正（#78、#79，感谢 @lunar-me）：** 修正发版清单与分发声明文档中的标点与措辞。
 
 **Desktop preview & control:** Discover devices and preview locally before ChatGPT sign-in (no account quota used); sign in with a paid ChatGPT account with Skydive access for voice or text control. Only computer-based Android control requires ADB.
 
