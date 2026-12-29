@@ -10,7 +10,7 @@ Use the same reviewed commit for the Android APK, six desktop files, four CLI ar
 - Check the approved license declaration against the final LICENSE and required notices in desktop, Android, CLI archives and release notes before tagging.
 - Run full CI and a build-only Release workflow on the candidate. Verify desktop preview before login, particle onboarding, sign-in and end-to-end control on OPPO. Test all target installers and CLI archives.
 - From a fresh clean checkout of that commit on the signing Mac with JDK 21 and Android SDK 36, set `JAVA_HOME` and `ANDROID_HOME`. Run `scripts/release/android.sh sign` once. It runs both Android unit test variants, builds release, signs locally, verifies the embedded Git commit, certificate, package, version, minimum SDK and flags, then prints SHA-256. Keep that exact APK and digest. Use `scripts/release/android.sh verify` to recheck.
-- On a real phone test sideload, coexistence with the debug app, sign-in, voice at startup without overlay permission, accessibility, screen sharing, control, stop, restart and network recovery with the computer disconnected. Check permission denial and recovery. Rebuild and repeat acceptance if the commit changes.
+- On a real phone, test sideload, coexistence with the debug app, sign-in, voice at startup without overlay permission, accessibility, screen sharing, control, stop, restart and network recovery with the computer disconnected. Check permission denial and recovery. Rebuild and repeat acceptance if the commit changes.
 
 ## Distribution notices
 
@@ -30,7 +30,7 @@ Starting with v0.3.1, the Android adapter signs in to ChatGPT through the phone 
 
 Run `python3 -B scripts/release/android_login.py fingerprint` to print only the digest. Any provider, client, port, path or deep-link change requires review of `android_login.py`, its tests and the pin. Legacy `ANDROID_PUBLIC_CLIENT_ID`, `ANDROID_PUBLIC_REDIRECT` and `ORG_GRADLE_PROJECT_skyphoneChatGpt*` variables are rejected. Never supply a client secret, credential, token, callback query, cookie or account data.
 
-Run `python3 -B scripts/release/android_login.py build` to inspect the unsigned APK without signing. Signing checks both unsigned and signed output. Publication checks the downloaded signed draft again. SDK command-line tools latest must include apkanalyzer.
+Run `python3 -B scripts/release/android_login.py build` to inspect the unsigned APK without signing. Signing checks both unsigned and signed output. Publication checks the downloaded signed draft again. The latest SDK command-line tools must include apkanalyzer.
 
 Static checks verify `FOREGROUND_SERVICE_SPECIAL_USE`, the `skyphone://auth` browsable intent filter on `MainActivity`, the non-exported `SignInService` (`specialUse` with `PROPERTY_SPECIAL_USE_FGS_SUBTYPE=oauth_loopback_callback`), and the packaged `ChatGptOAuth`, `LoopbackServer`, `TokenStore` / `KeyStoreTokenCipher` (AndroidKeyStore AES-GCM), `SignIn` and `MainActivity` code. They also reject the legacy `.ChatGptCallback` alias, the retired `https://skyphone.dev/oauth/android/callback` App Link and the "当前版本尚未开放登录" disabled switch. Certificate pin, non-debuggable, package/version, minimum/target SDK and exact LF notice-byte checks remain mandatory.
 
@@ -42,7 +42,7 @@ The current identity already exists. Never run `create` again for Skyphone. The 
 
 The private parent is `~/Library/Application Support/Skyphone`. Its `Signing/signer` executable uses the login Keychain item with service `dev.skyphone.android.release` and account `skyphone-release`. It passes the generated password to fixed local tools through a pipe. The helper expects Homebrew OpenJDK 21 and Android SDK build-tools 36.0.0. Run `signer certificate` to inspect public metadata.
 
-For a new identity only, first check for existing stores and Keychain items. With umask 077 create a new private parent and its Signing and Backup directories, compile `scripts/release/Signer.swift` with `xcrun swiftc` to Signing/signer and invoke its `create` command once. Creation refuses an existing key or matching Keychain entry. If interrupted, preserve both and investigate before retrying.
+For a new identity only, first check for existing stores and Keychain items. With umask 077, create a new private parent and its Signing and Backup directories, compile `scripts/release/Signer.swift` with `xcrun swiftc` to Signing/signer and invoke its `create` command once. Creation refuses an existing key or matching Keychain entry. If interrupted, preserve both and investigate before retrying.
 
 The encrypted backup at `Backup/release.p12` is on the same machine. The owner should secure an off-device copy and an independent protected Keychain recovery path. To test recovery, use `signer restore-test input.apk output.apk` with a fresh output path, then `SIGNED_APK=output.apk scripts/release/android.sh verify` from the same checkout. If the primary is missing, restore the authenticated backup to `Signing/release.p12` with mode 0600 in a 0700 directory and restore login Keychain access. Never overwrite a surviving store. Losing both the password and its recovery path prevents future updates under this identity.
 
