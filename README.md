@@ -476,7 +476,7 @@ Global flags (before or after any subcommand): `--auth-file <path>` (`SKYPHONE_A
 ### Authentication
 
 - **`skyphone login [--manual] [--force] [--status] [--import-codex [<path>]]`**
-  - Browser OAuth 2.0 PKCE against ChatGPT by default (clickable URL, local callback page on `localhost:1455/auth/callback`, and a plan notice if on Free or without an active paid subscription). `--manual` pastes the callback URL on SSH/headless hosts; `--force` signs in again even if valid credentials exist; `--status` prints plan/expiry/path and exits non-zero if signed out.
+  - Browser OAuth 2.0 PKCE against ChatGPT by default (clickable URL, local callback page on `localhost:1455/auth/callback`, and a plan notice if you are on the Free plan or do not have an active paid subscription). `--manual` pastes the callback URL on SSH/headless hosts; `--force` signs in again even if valid credentials exist; `--status` prints plan/expiry/path and exits non-zero if signed out.
 - **`skyphone logout`**
   - Removes saved credentials inside `~/.skyphone/`; refuses to delete external `--auth-file` paths.
 
