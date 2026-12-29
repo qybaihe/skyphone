@@ -117,6 +117,27 @@ class OAuthFlowTest {
         assertTrue(
             ChatGptOAuth.parseCallbackQuery("error=access_denied&state=wrong", state) is CallbackResult.StateMismatch,
         )
+        assertTrue(ChatGptOAuth.parseCallbackQuery("error=access_denied", state) is CallbackResult.Invalid)
+        assertTrue(ChatGptOAuth.parseCallbackQuery("error=access_denied&state=", state) is CallbackResult.Invalid)
+        assertTrue(
+            ChatGptOAuth.parseCallbackQuery("error=server_error&error_description=x", state) is CallbackResult.Invalid,
+        )
+    }
+
+    @Test fun manualErrorCallbackRequiresMatchingState() {
+        val expected = "state-123"
+        assertTrue(
+            ChatGptOAuth.parseManualCallback("http://localhost:1455/auth/callback?error=access_denied", expected)
+                is CallbackResult.Invalid,
+        )
+        assertTrue(
+            ChatGptOAuth.parseManualCallback("error=access_denied&state=wrong", expected)
+                is CallbackResult.StateMismatch,
+        )
+        assertEquals(
+            CallbackResult.Error("access_denied", null),
+            ChatGptOAuth.parseManualCallback("error=access_denied&state=$expected", expected),
+        )
     }
 
     @Test fun manualCallbackMatchesDesktopRulesAndValidatesState() {

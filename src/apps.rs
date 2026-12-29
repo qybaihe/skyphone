@@ -3,10 +3,47 @@ use serde::{Deserialize, Serialize};
 
 use crate::adb::Adb;
 
+pub const MAX_PACKAGE_NAME_LEN: usize = 255;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AppTarget {
     Package(String),
     Camera { package: String },
+}
+
+/// Returns true for a dotted Android package name: two or more `.`-separated
+/// segments, each starting with an ASCII letter followed by ASCII letters,
+/// digits, or `_`, with a total length of at most [`MAX_PACKAGE_NAME_LEN`].
+pub fn is_valid_package_name(pkg: &str) -> bool {
+    if pkg.is_empty() || pkg.len() > MAX_PACKAGE_NAME_LEN {
+        return false;
+    }
+    let mut segments = 0usize;
+    for segment in pkg.split('.') {
+        let bytes = segment.as_bytes();
+        if bytes.is_empty() || !bytes[0].is_ascii_alphabetic() {
+            return false;
+        }
+        if !bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            return false;
+        }
+        segments += 1;
+    }
+    segments >= 2
+}
+
+fn validate_package_name(query: &str, pkg: &str) -> Result<()> {
+    if !is_valid_package_name(pkg) {
+        bail!(
+            "invalid app name or package {query:?}: expected a known app alias or a dotted \
+             Android package name such as com.example.app (letters, digits, '_' and '.', \
+             each segment starting with a letter, at most {MAX_PACKAGE_NAME_LEN} bytes)"
+        );
+    }
+    Ok(())
 }
 
 fn brand_key(brand: &str) -> &'static str {
@@ -100,10 +137,9 @@ const CALENDAR_PACKAGES: &[(&str, &[&str])] = &[
     ("generic", &["com.google.android.calendar"]),
 ];
 
-/// Resolves common Chinese/English app aliases or raw package names into launch targets.
-pub fn resolve_app(query: &str, brand: &str) -> AppTarget {
-    let q = query.trim();
-    let lower = q.to_ascii_lowercase();
+/// Resolves a known Chinese/English app alias into a launch target, or `None` when `query` is not an alias.
+fn resolve_alias(query: &str, brand: &str) -> Option<AppTarget> {
+    let lower = query.trim().to_ascii_lowercase();
     let pkg = match lower.as_str() {
         "微信" | "wechat" | "weixin" => "com.tencent.mm".to_owned(),
         "支付宝" | "alipay" => "com.eg.android.AlipayGphone".to_owned(),
@@ -123,45 +159,62 @@ pub fn resolve_app(query: &str, brand: &str) -> AppTarget {
         "设置" | "settings" | "setting" => "com.android.settings".to_owned(),
         "浏览器" | "chrome" => "com.android.chrome".to_owned(),
         "文件" | "文件管理" | "files" | "filemanager" => {
-            return oem_candidates(brand, FILES_PACKAGES)
-                .into_iter()
-                .next()
-                .map(AppTarget::Package)
-                .unwrap_or_else(|| {
-                    AppTarget::Package("com.google.android.documentsui".to_owned())
-                });
+            return Some(
+                oem_candidates(brand, FILES_PACKAGES)
+                    .into_iter()
+                    .next()
+                    .map(AppTarget::Package)
+                    .unwrap_or_else(|| {
+                        AppTarget::Package("com.google.android.documentsui".to_owned())
+                    }),
+            );
         }
         "电话" | "拨号" | "phone" | "dialer" => "com.android.dialer".to_owned(),
         "短信" | "信息" | "messages" => "com.google.android.apps.messaging".to_owned(),
         "日历" | "calendar" => {
-            return oem_candidates(brand, CALENDAR_PACKAGES)
-                .into_iter()
-                .next()
-                .map(AppTarget::Package)
-                .unwrap_or_else(|| AppTarget::Package("com.google.android.calendar".to_owned()));
+            return Some(
+                oem_candidates(brand, CALENDAR_PACKAGES)
+                    .into_iter()
+                    .next()
+                    .map(AppTarget::Package)
+                    .unwrap_or_else(|| {
+                        AppTarget::Package("com.google.android.calendar".to_owned())
+                    }),
+            );
         }
         "时钟" | "闹钟" | "clock" | "alarm" => {
-            return oem_candidates(brand, CLOCK_PACKAGES)
-                .into_iter()
-                .next()
-                .map(AppTarget::Package)
-                .unwrap_or_else(|| AppTarget::Package("com.google.android.deskclock".to_owned()));
+            return Some(
+                oem_candidates(brand, CLOCK_PACKAGES)
+                    .into_iter()
+                    .next()
+                    .map(AppTarget::Package)
+                    .unwrap_or_else(|| {
+                        AppTarget::Package("com.google.android.deskclock".to_owned())
+                    }),
+            );
         }
         "计算器" | "calculator" | "calc" => {
-            return oem_candidates(brand, CALCULATOR_PACKAGES)
-                .into_iter()
-                .next()
-                .map(AppTarget::Package)
-                .unwrap_or_else(|| AppTarget::Package("com.android.calculator2".to_owned()));
+            return Some(
+                oem_candidates(brand, CALCULATOR_PACKAGES)
+                    .into_iter()
+                    .next()
+                    .map(AppTarget::Package)
+                    .unwrap_or_else(|| AppTarget::Package("com.android.calculator2".to_owned())),
+            );
         }
         "相机" | "拍照" | "camera" => {
-            return AppTarget::Camera {
+            return Some(AppTarget::Camera {
                 package: camera_package_for_brand(brand).to_owned(),
-            }
+            });
         }
-        _ => return AppTarget::Package(q.to_owned()),
+        _ => return None,
     };
-    AppTarget::Package(pkg)
+    Some(AppTarget::Package(pkg))
+}
+
+/// Resolves common Chinese/English app aliases or raw package names into launch targets.
+pub fn resolve_app(query: &str, brand: &str) -> AppTarget {
+    resolve_alias(query, brand).unwrap_or_else(|| AppTarget::Package(query.trim().to_owned()))
 }
 
 /// Ordered package candidates for aliases whose OEM system apps use different package names.
@@ -286,21 +339,28 @@ fn is_monkey_failure(out: &str) -> bool {
 }
 
 pub async fn launch_app(adb: &Adb, serial: &str, query: &str) -> Result<String> {
-    if query.trim().is_empty() {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
         bail!("app name or package must not be empty");
+    }
+    if resolve_alias(trimmed, "").is_none() {
+        validate_package_name(trimmed, trimmed)?;
     }
     let brand = adb
         .shell(serial, "getprop ro.product.brand")
         .await
         .unwrap_or_default();
     let brand = brand.trim();
-    let candidates = app_package_candidates(query, brand);
+    let candidates = app_package_candidates(trimmed, brand);
     if candidates.is_empty() {
-        let target = resolve_app(query, brand);
+        let target = resolve_app(trimmed, brand);
+        if let AppTarget::Camera { package } = &target {
+            validate_package_name(trimmed, package)?;
+        }
         let cmd = build_launch_command(&target);
         let out = adb.shell(serial, &cmd).await?;
         if is_monkey_failure(&out) {
-            bail!("could not launch '{query}': {}", out.trim());
+            bail!("could not launch '{trimmed}': {}", out.trim());
         }
         let label = match &target {
             AppTarget::Package(p) => p.clone(),
@@ -309,6 +369,9 @@ pub async fn launch_app(adb: &Adb, serial: &str, query: &str) -> Result<String> 
         return Ok(format!("Launched {label} on {serial}"));
     }
 
+    for pkg in &candidates {
+        validate_package_name(trimmed, pkg)?;
+    }
     let mut last_detail = String::new();
     for pkg in &candidates {
         let target = AppTarget::Package(pkg.clone());
@@ -344,7 +407,7 @@ pub async fn launch_app(adb: &Adb, serial: &str, query: &str) -> Result<String> 
         }
     }
     bail!(
-        "could not launch '{query}' on {serial} (tried {}): {}. \
+        "could not launch '{trimmed}' on {serial} (tried {}): {}. \
          If this app uses a different package on your ROM, run `skyphone open <package.name>`.",
         candidates.join(", "),
         if last_detail.is_empty() {
@@ -518,5 +581,232 @@ esac
             "{err}"
         );
         assert!(!err.contains("exit status: 252"), "{err}");
+    }
+
+    const ALL_ALIASES: &[&str] = &[
+        "微信",
+        "wechat",
+        "weixin",
+        "支付宝",
+        "alipay",
+        "qq",
+        "抖音",
+        "douyin",
+        "tiktok",
+        "淘宝",
+        "taobao",
+        "京东",
+        "jd",
+        "拼多多",
+        "pinduoduo",
+        "美团",
+        "meituan",
+        "高德地图",
+        "高德",
+        "amap",
+        "百度地图",
+        "baidumap",
+        "b站",
+        "哔哩哔哩",
+        "bilibili",
+        "小红书",
+        "xiaohongshu",
+        "rednote",
+        "微博",
+        "weibo",
+        "网易云音乐",
+        "netease",
+        "qq音乐",
+        "设置",
+        "settings",
+        "setting",
+        "浏览器",
+        "chrome",
+        "文件",
+        "文件管理",
+        "files",
+        "filemanager",
+        "电话",
+        "拨号",
+        "phone",
+        "dialer",
+        "短信",
+        "信息",
+        "messages",
+        "日历",
+        "calendar",
+        "时钟",
+        "闹钟",
+        "clock",
+        "alarm",
+        "计算器",
+        "calculator",
+        "calc",
+        "相机",
+        "拍照",
+        "camera",
+    ];
+
+    #[test]
+    fn validates_android_package_names_strictly() {
+        let max_len_pkg = format!(
+            "com.{}.app",
+            "a".repeat(MAX_PACKAGE_NAME_LEN - "com..app".len())
+        );
+        assert_eq!(max_len_pkg.len(), MAX_PACKAGE_NAME_LEN);
+        for valid in [
+            "com.example.app",
+            "com.example",
+            "com.eg.android.AlipayGphone",
+            "tv.danmaku.bili",
+            "me.ele",
+            "com.example.my_app2",
+            "a.b",
+            max_len_pkg.as_str(),
+        ] {
+            assert!(is_valid_package_name(valid), "should accept {valid:?}");
+        }
+
+        let overlong = format!("{max_len_pkg}x");
+        for invalid in [
+            "",
+            "   ",
+            "android",
+            "settings",
+            "com.example.app; bad",
+            "com.example.app;bad",
+            "com.example.app|bad",
+            "com.example.app&&bad",
+            "com.example.app$(bad)",
+            "com.example.app`bad`",
+            "com.example.app$HOME",
+            "com.example.app>out",
+            "com.example.app#comment",
+            "com.example.app'bad'",
+            "com.example.app\"bad\"",
+            "com.example.app\\bad",
+            "com.example.app bad",
+            "com.example.app\tbad",
+            "com.example.app\nbad",
+            "com.example.app\rbad",
+            "com.example.app/bad",
+            "com..example",
+            ".com.example",
+            "com.example.",
+            "com.1example",
+            "com.-example",
+            "com._example",
+            "com.exam-ple",
+            "com.example.应用",
+            overlong.as_str(),
+        ] {
+            assert!(!is_valid_package_name(invalid), "should reject {invalid:?}");
+        }
+    }
+
+    #[test]
+    fn every_alias_resolves_to_valid_package_names_for_all_brands() {
+        for brand in [
+            "OPPO", "OnePlus", "realme", "Xiaomi", "Redmi", "POCO", "vivo", "iQOO", "HUAWEI",
+            "Honor", "samsung", "Google", "",
+        ] {
+            for alias in ALL_ALIASES {
+                assert!(
+                    resolve_alias(alias, brand).is_some(),
+                    "{alias} should be a known alias"
+                );
+                match resolve_app(alias, brand) {
+                    AppTarget::Package(p) => assert!(is_valid_package_name(&p), "{alias} -> {p}"),
+                    AppTarget::Camera { package } => {
+                        assert!(is_valid_package_name(&package), "{alias} -> {package}")
+                    }
+                }
+                for candidate in app_package_candidates(alias, brand) {
+                    assert!(is_valid_package_name(&candidate), "{alias} -> {candidate}");
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn launch_app_rejects_invalid_input_without_calling_adb() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("calls.log");
+        let fake_adb = tmp.path().join("adb");
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> \"{}\"\necho \"OPPO\"\nexit 0\n",
+            log.display()
+        );
+        std::fs::write(&fake_adb, script).unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let adb = Adb::new(fake_adb);
+
+        let overlong = format!("com.{}.app", "a".repeat(MAX_PACKAGE_NAME_LEN));
+        for invalid in [
+            "   ",
+            "com.example.app; bad",
+            "com.example.app | bad",
+            "com.example.app $(bad)",
+            "com.example.app\nbad",
+            "com.example.app bad",
+            "notapackage",
+            "com..example",
+            overlong.as_str(),
+        ] {
+            let err = launch_app(&adb, "usb-device-1", invalid)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("must not be empty") || err.contains("invalid app name or package"),
+                "unexpected error for {invalid:?}: {err}"
+            );
+            assert!(!err.contains('\n'), "error must stay single-line: {err:?}");
+        }
+        assert!(
+            !log.exists(),
+            "adb must not be invoked at all for invalid input: {:?}",
+            std::fs::read_to_string(&log)
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn launch_app_still_launches_aliases_and_valid_packages() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("calls.log");
+        let fake_adb = tmp.path().join("adb");
+        let script = format!(
+            r#"#!/bin/sh
+echo "$4" >> "{log}"
+if [ "$4" = "getprop ro.product.brand" ]; then
+  echo "OPPO"
+  exit 0
+fi
+echo "Events injected: 1"
+exit 0
+"#,
+            log = log.display()
+        );
+        std::fs::write(&fake_adb, script).unwrap();
+        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let adb = Adb::new(fake_adb);
+
+        for (query, expected) in [
+            ("微信", "com.tencent.mm"),
+            (" 支付宝 ", "com.eg.android.AlipayGphone"),
+            ("camera", "camera (com.oplus.camera)"),
+            ("settings", "com.android.settings"),
+            ("calculator", "com.coloros.calculator"),
+            ("com.example.my_app2", "com.example.my_app2"),
+        ] {
+            let msg = launch_app(&adb, "usb-device-1", query).await.unwrap();
+            assert!(msg.contains(expected), "{query} -> {msg}");
+        }
     }
 }

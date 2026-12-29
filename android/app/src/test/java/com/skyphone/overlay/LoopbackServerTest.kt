@@ -104,6 +104,37 @@ class LoopbackServerTest {
         }
     }
 
+    @Test fun statelessOrMismatchedErrorCallbackIsRejectedWhileListenerStaysAlive() {
+        val delivered = LinkedBlockingQueue<CallbackResult>()
+        val server = LoopbackServer(expectedState = "expected", port = 0, onResult = { delivered.add(it) })
+        server.start()
+        try {
+            val port = server.localPort
+            val noState = httpRequest(port, "GET", "/auth/callback?error=access_denied", host = "127.0.0.1:$port")
+            assertTrue(noState.startsWith("HTTP/1.1 400"))
+            assertFalse(server.isClosed)
+            assertTrue(delivered.isEmpty())
+
+            val emptyState = httpRequest(port, "GET", "/auth/callback?error=server_error&state=")
+            assertTrue(emptyState.startsWith("HTTP/1.1 400"))
+            assertFalse(server.isClosed)
+            assertTrue(delivered.isEmpty())
+
+            val wrongState = httpRequest(port, "GET", "/auth/callback?error=access_denied&state=wrong")
+            assertTrue(wrongState.startsWith("HTTP/1.1 400"))
+            assertTrue(wrongState.contains("Sign-in state check failed"))
+            assertFalse(server.isClosed)
+            assertTrue(delivered.isEmpty())
+
+            val ok = httpRequest(port, "GET", "/auth/callback?code=real&state=expected")
+            assertTrue(ok.startsWith("HTTP/1.1 302"))
+            val result = delivered.poll(3, TimeUnit.SECONDS)!!
+            assertEquals("real", (result as CallbackResult.Code).value)
+        } finally {
+            server.close()
+        }
+    }
+
     @Test fun occupiedPortThrowsClearlyAndTimeoutStopsListener() {
         ServerSocket(0, 1, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { occupied ->
             assertThrows(IOException::class.java) {
