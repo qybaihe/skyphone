@@ -90,7 +90,8 @@ object ChatGptOAuth {
         if (error != null) {
             if (code != null) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_code_and_error))
             val state = single("state")
-            if (state != null && state != expectedState) {
+            if (state.isNullOrEmpty()) return CallbackResult.Invalid(LocalizedText(R.string.callback_error_missing_state))
+            if (state != expectedState) {
                 return CallbackResult.StateMismatch(LocalizedText(R.string.callback_error_state_not_ours))
             }
             return CallbackResult.Error(error, single("error_description")?.takeIf { it.isNotBlank() })

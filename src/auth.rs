@@ -1018,6 +1018,45 @@ async fn exchange_code_for_tokens(
     credentials_from_token_response(token_resp, None)
 }
 
+enum LoopbackCallback {
+    Code(String),
+    Denied(anyhow::Error),
+    Ignored(anyhow::Error),
+}
+
+/// Classifies a loopback callback for the current login attempt. Only a callback carrying
+/// the expected `state` may finish the attempt (with a code or an OAuth error); anything
+/// else is answered with an error page while the listener keeps waiting.
+fn classify_loopback_callback(params: CallbackParams, expected_state: &str) -> LoopbackCallback {
+    let state = params.state.as_deref().filter(|s| !s.is_empty());
+    let state_matches = state == Some(expected_state);
+    if let Some(err) = params.error.filter(|s| !s.is_empty()) {
+        let error = match params.error_description.filter(|s| !s.is_empty()) {
+            Some(desc) => anyhow::anyhow!("OAuth authorization failed: {err} ({desc})"),
+            None => anyhow::anyhow!("OAuth authorization failed: {err}"),
+        };
+        return if state_matches {
+            LoopbackCallback::Denied(error)
+        } else {
+            LoopbackCallback::Ignored(error)
+        };
+    }
+    if !state_matches {
+        let reason = if state.is_none() {
+            anyhow::anyhow!("OAuth callback is missing `state`")
+        } else {
+            anyhow::anyhow!(
+                "OAuth state mismatch: the callback does not belong to this login attempt."
+            )
+        };
+        return LoopbackCallback::Ignored(reason);
+    }
+    match params.code.filter(|s| !s.is_empty()) {
+        Some(code) => LoopbackCallback::Code(code),
+        None => LoopbackCallback::Ignored(anyhow::anyhow!("OAuth callback is missing `code`")),
+    }
+}
+
 async fn accept_callback(
     listener: &TcpListener,
     expected_state: &str,
@@ -1029,10 +1068,11 @@ async fn accept_callback(
             .await
             .context("timed out waiting for OAuth browser callback")??;
         let mut buf = vec![0u8; 8192];
-        let n = tokio::time::timeout_at(deadline, stream.read(&mut buf)).await??;
-        if n == 0 {
-            continue;
-        }
+        let n = match tokio::time::timeout_at(deadline, stream.read(&mut buf)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => continue,
+            Ok(Ok(n)) => n,
+            Err(_) => bail!("timed out waiting for OAuth browser callback"),
+        };
         let req = String::from_utf8_lossy(&buf[..n]);
         let first_line = req.lines().next().unwrap_or("");
         let mut parts = first_line.split_whitespace();
@@ -1058,20 +1098,25 @@ async fn accept_callback(
             continue;
         }
         let query = target.split_once('?').map(|(_, q)| q).unwrap_or("");
-        match validate_callback(parse_callback_query(query), expected_state) {
-            Ok(code) => return Ok((stream, code)),
-            Err(err) => {
+        match classify_loopback_callback(parse_callback_query(query), expected_state) {
+            LoopbackCallback::Code(code) => return Ok((stream, code)),
+            LoopbackCallback::Denied(err) => {
                 let reason = err.to_string();
-                let (title, detail) = if reason.contains("state mismatch") {
+                let _ = write_callback_html(&mut stream, 400, "Sign-in failed", &reason).await;
+                return Err(err);
+            }
+            LoopbackCallback::Ignored(err) => {
+                let reason = err.to_string();
+                let (title, detail) = if reason.contains("state") {
                     (
-                        "Sign-in failed: state mismatch",
-                        "Invalid OAuth state. Return to the terminal and run `skyphone login --force` to try again.",
+                        "Sign-in state check failed",
+                        "This callback does not belong to the current sign-in attempt. Skyphone is still waiting in the terminal; run `skyphone login --force` to start over.",
                     )
                 } else {
                     ("Sign-in failed", reason.as_str())
                 };
                 let _ = write_callback_html(&mut stream, 400, title, detail).await;
-                return Err(err);
+                continue;
             }
         }
     }
@@ -1389,11 +1434,44 @@ mod tests {
         assert!(!auth_file.exists());
     }
 
+    #[test]
+    fn classifies_loopback_callbacks_by_state_match() {
+        let expected = "expected-state";
+        assert!(matches!(
+            classify_loopback_callback(parse_callback_query("code=abc&state=expected-state"), expected),
+            LoopbackCallback::Code(c) if c == "abc"
+        ));
+        assert!(matches!(
+            classify_loopback_callback(
+                parse_callback_query("error=access_denied&state=expected-state"),
+                expected
+            ),
+            LoopbackCallback::Denied(_)
+        ));
+        for query in [
+            "",
+            "error=access_denied",
+            "error=access_denied&state=",
+            "error=access_denied&state=wrong",
+            "code=abc",
+            "code=abc&state=wrong",
+            "state=expected-state",
+        ] {
+            assert!(
+                matches!(
+                    classify_loopback_callback(parse_callback_query(query), expected),
+                    LoopbackCallback::Ignored(_)
+                ),
+                "query {query:?} must not finish the login attempt"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn oauth_callback_validates_state() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let waiter = tokio::spawn(async move {
+        let mut waiter = tokio::spawn(async move {
             wait_for_callback(&listener, "expected-state", Duration::from_secs(5)).await
         });
         let mut bad = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -1405,16 +1483,15 @@ mod tests {
         let mut resp = Vec::new();
         bad.read_to_end(&mut resp).await.unwrap();
         assert!(String::from_utf8_lossy(&resp).contains("400"));
-        assert!(waiter.await.unwrap().is_err());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !waiter.is_finished(),
+            "state mismatch must not end the pending login"
+        );
 
-        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr2 = listener2.local_addr().unwrap();
-        let waiter2 = tokio::spawn(async move {
-            wait_for_callback(&listener2, "good-state", Duration::from_secs(5)).await
-        });
-        let mut ok = tokio::net::TcpStream::connect(addr2).await.unwrap();
+        let mut ok = tokio::net::TcpStream::connect(addr).await.unwrap();
         ok.write_all(
-            b"GET /auth/callback?code=mycode&state=good-state HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            b"GET /auth/callback?code=mycode&state=expected-state HTTP/1.1\r\nHost: localhost\r\n\r\n",
         )
         .await
         .unwrap();
@@ -1425,7 +1502,11 @@ mod tests {
         assert!(body.contains(
             "Signed in to skyphone — you can close this tab and return to the terminal."
         ));
-        assert_eq!(waiter2.await.unwrap().unwrap(), "mycode");
+        assert_eq!(
+            (&mut waiter).await.unwrap().unwrap(),
+            "mycode",
+            "genuine callback after a rejected one must still succeed"
+        );
     }
 
     #[tokio::test]
@@ -1450,7 +1531,7 @@ mod tests {
         let mut denied = tokio::net::TcpStream::connect(addr).await.unwrap();
         denied
             .write_all(
-                b"GET /auth/callback?error=access_denied&error_description=User+cancelled+%3Cscript%3E HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                b"GET /auth/callback?error=access_denied&error_description=User+cancelled+%3Cscript%3E&state=expected-state HTTP/1.1\r\nHost: localhost\r\n\r\n",
             )
             .await
             .unwrap();
@@ -1464,6 +1545,73 @@ mod tests {
         let err = waiter.await.unwrap().unwrap_err().to_string();
         assert!(err.contains("access_denied"));
         assert!(err.contains("User cancelled <script>"));
+    }
+
+    #[tokio::test]
+    async fn oauth_loopback_ignores_unrelated_or_stateless_callbacks() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waiter = tokio::spawn(async move {
+            wait_for_callback(&listener, "expected-state", Duration::from_secs(5)).await
+        });
+
+        let dropped = tokio::net::TcpStream::connect(addr).await.unwrap();
+        drop(dropped);
+
+        for (request, status) in [
+            (
+                "GET /auth/callback?error=access_denied HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                "400",
+            ),
+            (
+                "GET /auth/callback?error=server_error&state=wrong HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                "400",
+            ),
+            (
+                "GET /auth/callback?code=forged&state=wrong HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                "400",
+            ),
+            (
+                "GET /auth/callback?code=forged HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                "400",
+            ),
+            (
+                "GET /auth/callback?state=expected-state HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                "400",
+            ),
+            (
+                "POST /auth/callback?code=forged&state=expected-state HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                "404",
+            ),
+            (
+                "GET /other?error=access_denied HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                "404",
+            ),
+        ] {
+            let mut conn = tokio::net::TcpStream::connect(addr).await.unwrap();
+            conn.write_all(request.as_bytes()).await.unwrap();
+            let mut resp = Vec::new();
+            conn.read_to_end(&mut resp).await.unwrap();
+            assert!(
+                String::from_utf8_lossy(&resp).contains(status),
+                "expected {status} for {request:?}"
+            );
+            assert!(
+                !waiter.is_finished(),
+                "login must keep waiting after {request:?}"
+            );
+        }
+
+        let mut ok = tokio::net::TcpStream::connect(addr).await.unwrap();
+        ok.write_all(
+            b"GET /auth/callback?code=real-code&state=expected-state HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let mut resp = Vec::new();
+        ok.read_to_end(&mut resp).await.unwrap();
+        assert!(String::from_utf8_lossy(&resp).contains("200 OK"));
+        assert_eq!(waiter.await.unwrap().unwrap(), "real-code");
     }
 
     #[test]
