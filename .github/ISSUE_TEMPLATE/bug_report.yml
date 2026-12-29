@@ -13,8 +13,8 @@ body:
     id: version
     attributes:
       label: skyphone version
-      description: Output of `skyphone --version` (e.g. `v0.3.4`) or the git commit SHA you built from.
-      placeholder: "skyphone 0.3.4"
+      description: Output of `skyphone --version` (e.g. `v0.3.5`) or the git commit SHA you built from.
+      placeholder: "skyphone 0.3.5"
     validations:
       required: true
 
