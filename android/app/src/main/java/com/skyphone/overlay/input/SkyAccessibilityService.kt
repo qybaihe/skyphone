@@ -196,6 +196,10 @@ class SkyAccessibilityService : AccessibilityService(), InputBackend {
         }
     }
 
+    override fun activeWindowPackage(): String? = runCatching {
+        rootInActiveWindow?.packageName?.toString()
+    }.getOrNull()
+
     override fun keyboardTop(): Float? = runCatching {
         inputMethodTop(windows.orEmpty().map { window ->
             val rect = Rect()

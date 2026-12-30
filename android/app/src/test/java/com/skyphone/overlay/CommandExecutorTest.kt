@@ -34,6 +34,9 @@ class CommandExecutorTest {
         var hotkeyStatus: String = InputStatus.IME_CONTEXT_MENU
         var tapTextStatus: String = InputStatus.NODE_ACTION_CLICK
         var keyboardTopPx: Float? = null
+        var activePackage: String? = null
+        var scrollCount = 0
+        val paths = mutableListOf<List<Pair<Float, Float>>>()
         var lastAvoid: ScreenBounds? = null
         val calls = mutableListOf<String>()
 
@@ -49,8 +52,15 @@ class CommandExecutorTest {
         }
 
         override fun keyboardTop(): Float? = keyboardTopPx
+        override fun activeWindowPackage(): String? = activePackage
+
+        override suspend fun scroll(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
+            scrollCount++
+            return super.scroll(points, durationMs)
+        }
 
         override suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
+            paths.add(points)
             calls.add("swipe(${points.size},$durationMs)")
             onSwipe()
             return swipeResult
@@ -108,6 +118,88 @@ class CommandExecutorTest {
     private fun picture(level: Byte) = ScrollFrame(
         geo.videoW, geo.videoH, geo.rotation, ByteArray(ScrollFrame.COLS * ScrollFrame.ROWS) { level },
     )
+
+    @Test
+    fun xiaomiHomeSwipesInBothDirectionsWithoutStationaryRelease() = runBlocking {
+        val backend = FakeBackend().apply { activePackage = "com.miui.home" }
+        val batch = newExecutor({ backend }).executeBatch(
+            listOf(
+                update("next", """{"type":"computer.scroll","dx":86.4}"""),
+                update("prev", """{"type":"computer.scroll","dx":-86.4}"""),
+            ), 0L,
+        )
+        assertEquals(2, batch.physicalActions)
+        assertEquals(0, backend.scrollCount)
+        assertEquals(listOf("swipe(2,175)", "swipe(2,175)"), backend.calls)
+        val (start, end) = backend.paths.first()
+        assertEquals(0.795f, start.first / geo.physW, 0.001f)
+        assertEquals(0.205f, end.first / geo.physW, 0.001f)
+        assertEquals(0.53f, start.second / geo.physH, 0.001f)
+        assertEquals(start.second, end.second)
+        assertEquals(listOf(end, start), backend.paths.last())
+    }
+
+    @Test
+    fun xiaomiPageSwipeRequiresAnUntargetedHorizontalScrollAndActiveLauncher() = runBlocking {
+        val backend = FakeBackend().apply { activePackage = "com.miui.home" }
+        val ex = newExecutor({ backend })
+        val horizontal = update("page", """{"type":"computer.scroll","dx":86}""")
+        ex.executeBatch(
+            listOf(
+                update("tiny", """{"type":"computer.scroll","dx":30}"""),
+                update("vertical", """{"type":"computer.scroll","dy":120}"""),
+                update("diagonal", """{"type":"computer.scroll","dx":86,"dy":70}"""),
+                update("widget", """{"type":"computer.scroll","dx":86,"x":250,"y":450}"""),
+            ), 0L,
+        )
+        backend.keyboardTopPx = 1900f
+        ex.executeBatch(listOf(horizontal), 0L)
+        backend.keyboardTopPx = null
+        backend.activePackage = "com.miui.gallery"
+        ex.executeBatch(listOf(horizontal), 0L)
+        backend.activePackage = null
+        ex.executeBatch(listOf(horizontal), 0L)
+        assertEquals(7, backend.scrollCount)
+        assertEquals(7, backend.calls.size)
+    }
+
+    @Test
+    fun xiaomiPageSwipeStillWorksAfterMovingTheCursorToTheEdge() = runBlocking {
+        val backend = FakeBackend().apply { activePackage = "com.miui.home" }
+        val ex = newExecutor({ backend })
+        ex.executeBatch(
+            listOf(
+                update("edge", """{"type":"computer.move","x":0,"y":100}"""),
+                update("page", """{"type":"computer.scroll","dx":86}"""),
+            ), 0L,
+        )
+        assertEquals(listOf("swipe(2,175)"), backend.calls)
+    }
+
+    @Test
+    fun xiaomiPageSwipeChecksItsActualStartAgainstTheOverlay() = runBlocking {
+        val backend = FakeBackend().apply { activePackage = "com.miui.home" }
+        val ex = newExecutor({ backend }, overlayBounds = { ScreenBounds(1100, 1600, 1200, 1700) })
+        ex.executeBatch(listOf(update("page", """{"type":"computer.scroll","dx":86}""")), 0L)
+        assertEquals(1L, ex.overlayClicksIgnored.get())
+        assertTrue(backend.calls.isEmpty())
+    }
+
+    @Test
+    fun unchangedXiaomiPageBlocksRepeatWithoutAShortRetry() = runBlocking {
+        val backend = FakeBackend().apply { activePackage = "com.miui.home" }
+        val still = picture(18)
+        var seq = 0L
+        val ex = newExecutor({ backend }, frame = { ScrollSample(++seq, still) })
+        val batch = ex.executeBatch(
+            listOf(
+                update("next", """{"type":"computer.scroll","dx":86}"""),
+                update("again", """{"type":"computer.scroll","dx":140}"""),
+            ), 0L,
+        )
+        assertEquals(listOf("failed", "failed"), batch.results.map { it.getString("status") })
+        assertEquals(listOf("swipe(2,175)"), backend.calls)
+    }
 
     @Test
     fun unchangedScrollRetriesOnceAndSuppressesLargerFollowUp() = runBlocking {
