@@ -31,6 +31,17 @@ final class OverlayWindowPolicy {
         return touchable ? BASE_FLAGS : BASE_FLAGS | LayoutParams.FLAG_NOT_TOUCHABLE;
     }
 
+    /**
+     * Flags for the temporary, snug text-command window only. It drops {@code FLAG_NOT_FOCUSABLE}
+     * so the IME can target it, stays non-modal so outside touches reach the app below, and is
+     * removed outright when editing ends; persistent overlay windows keep {@link #windowFlags}.
+     */
+    static int composerFlags() {
+        return LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | LayoutParams.FLAG_HARDWARE_ACCELERATED;
+    }
+
     static float alphaCap(float maxObscuringOpacity) {
         if (!Float.isFinite(maxObscuringOpacity) || maxObscuringOpacity < MIN_USABLE_OPACITY) {
             return 0f;

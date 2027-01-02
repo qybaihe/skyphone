@@ -23,6 +23,38 @@ class DockLayoutTest {
         assertTrue(DockRules.touch(DockMode.BUTTON, panel.copy(w = 0), caption).isEmpty())
     }
 
+    @Test fun typingIsExclusiveWithLockAndCaptionEditingAndOnlyTouchesTheButton() {
+        assertTrue(DockRules.canEnterText(DockMode.MENU))
+        assertTrue(DockRules.canEnterText(DockMode.BUTTON))
+        assertFalse(DockRules.canEnterText(DockMode.LOCKED))
+        assertFalse(DockRules.canEnterText(DockMode.EDIT))
+        // The composer lives in its own window; the caption stays pass-through while typing.
+        assertEquals(listOf(panel), DockRules.touch(DockMode.TEXT, panel, caption))
+        assertEquals(4_500L, DockRules.ECHO_MS)
+    }
+
+    @Test fun composerSitsCenteredAboveImeAndStepsAboveTheDockOnCollision() {
+        val area = DockArea(1260, 2800, bars, 0, 21)
+        val base = area.composer(600, 200, panel, 28)!!
+        assertEquals(area.x + (area.w - 600) / 2, base.x)
+        assertEquals(area.y + area.h, base.bottom)
+        assertFalse(base.intersects(panel, 28))
+
+        val lower = area.place(DockPoint.BOTTOM, 168, 168)
+        val moved = area.composer(600, 200, lower, 28)!!
+        assertFalse(moved.intersects(lower, 28))
+        assertEquals(lower.y - 28, moved.bottom)
+        assertEquals(base.x, moved.x)
+
+        // Showing the IME lifts the composer above it without rewriting any saved anchor.
+        val withIme = DockArea(1260, 2800, bars, 1080, 21).composer(600, 200, null, 28)!!
+        assertTrue(withIme.bottom <= 2800 - 1080 - 21)
+        assertNull(area.composer(area.w + 1, 100, null, 28))
+        assertNull(area.composer(100, area.h + 1, null, 28))
+        assertNull(area.composer(0, 100, null, 28))
+        assertTrue(OverlayGeometry.isBoundedRegion(1260, 2800, moved.x, moved.y, moved.right, moved.bottom))
+    }
+
     @Test fun captionsAndControlsHaveIndependentOrientationKeys() {
         val keys = listOf(true, false).flatMap { sub -> listOf(true, false).map { DockRules.preference(sub, it) } }
         assertEquals(4, keys.distinct().size)
@@ -105,7 +137,7 @@ class DockLayoutTest {
                     val box = a.place(p, 168, 168)
                     val sub = a.subtitle(DockPoint.BOTTOM, 300, 120, box, 14)
                     assertTrue(DockRules.touch(DockMode.LOCKED, box, sub).isEmpty())
-                    for (mode in listOf(DockMode.BUTTON, DockMode.MENU, DockMode.EDIT)) {
+                    for (mode in listOf(DockMode.BUTTON, DockMode.MENU, DockMode.EDIT, DockMode.TEXT)) {
                         for (b in DockRules.touch(mode, box, sub)) {
                             assertTrue(
                                 "w=$w h=$h ime=$ime mode=$mode box=$b",

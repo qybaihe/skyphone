@@ -41,7 +41,8 @@ internal class MarkWindow private constructor(
     val controls = commands?.let {
         SessionOverlay(
             ctx, it, ::activateControls, ::clear,
-            OverlayWindowPolicy::windowFlags, ::controlsPassThroughAlpha, ::onSeparateControlsChanged,
+            OverlayWindowPolicy::windowFlags, OverlayWindowPolicy::composerFlags,
+            ::controlsPassThroughAlpha, ::onSeparateControlsChanged,
         )
     }
     val annotationsEnabled get() = prefs.getBoolean("marks_text", true) || prefs.getBoolean("marks_shapes", true)

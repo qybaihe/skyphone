@@ -108,6 +108,9 @@ class OverlayService : Service() {
         internal val changes = session.asStateFlow()
         val status get() = session.value.status
 
+        /** Shared between the floating composer and Home so switching surfaces keeps the draft. */
+        internal val textDraft = MutableStateFlow("")
+
         fun accountReplaced() {
             accountRejected = false
         }
@@ -283,6 +286,32 @@ class OverlayService : Service() {
         setStatus(status)
     }
 
+    internal fun canSendText(): Boolean = TextCommand.canSend(status, rtcClient?.isChannelOpen == true)
+
+    fun setTextDraft(value: String) {
+        if (textDraft.value == value) return
+        textDraft.value = value
+        overlay?.setTextDraft(value)
+    }
+
+    /** Sends over the live DataChannel without touching audio, mute, projection or the peer. */
+    internal fun sendTextCommand(raw: String): TextCommand.Outcome {
+        when (TextCommand.check(raw)) {
+            TextCommand.Draft.EMPTY -> return TextCommand.Outcome.EMPTY
+            TextCommand.Draft.TOO_LONG -> return TextCommand.Outcome.TOO_LONG
+            TextCommand.Draft.OK -> Unit
+        }
+        if (!canSendText()) return TextCommand.Outcome.NOT_READY
+        val text = TextCommand.normalize(raw)
+        if (rtcClient?.sendInputText(text) != true) return TextCommand.Outcome.FAILED
+        OverlayLog.i("Sent typed command (chars=${text.length})")
+        setTextDraft("")
+        if (overlay?.echoTyped(text) != true) {
+            Toast.makeText(this, R.string.text_command_sent, Toast.LENGTH_SHORT).show()
+        }
+        return TextCommand.Outcome.SENT
+    }
+
     fun refreshOverlay() {
         val allowed = status.active && Settings.canDrawOverlays(this)
         val wasLocked = overlayLocked
@@ -301,9 +330,12 @@ class OverlayService : Service() {
                 stop = { stopSession("user_stop") }, microphone = ::setMicrophoneMuted,
                 speaker = ::setSpeakerSilent, lock = { setOverlayLocked(true) },
                 resumeVoice = ::resumeVoice,
+                canSendText = ::canSendText, sendText = ::sendTextCommand,
+                textDraft = { textDraft.value }, saveTextDraft = ::setTextDraft,
             ))
             overlay?.setMic(micState())
             overlay?.setSpeakerSilent(speakerSilent)
+            overlay?.setTextReady(canSendText())
             recovery.firstReadyAt?.let { overlay?.startTimer(it) }
             if (wasLocked) setStatus(status)
         }
@@ -366,6 +398,7 @@ class OverlayService : Service() {
     private fun setStatus(next: SessionStatus) {
         session.value = SessionState(next, muted, voicePaused)
         overlay?.setMic(micState())
+        overlay?.setTextReady(canSendText())
         val nm = getSystemService(NotificationManager::class.java)
         val label = when {
             voicePaused -> getString(R.string.step_voice_paused_title)
@@ -472,7 +505,7 @@ class OverlayService : Service() {
                 resetStatus = null
                 if (rtcClient === rtc && created && sampled) setStatus(SessionStatus.CONNECTED)
             },
-            canDispatchPhysical = { healthGuard.canDispatchPhysical && overlay?.editing != true },
+            canDispatchPhysical = { healthGuard.canDispatchPhysical && overlay?.editing != true && overlay?.typing != true },
             renderMark = { id, command -> marks?.ready(id, command) },
             frame = { cap.scrollFrame },
             annotationsEnabled = ::annotationsPreferred,
@@ -822,6 +855,7 @@ class OverlayService : Service() {
         executor = null
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         wakeLock = null
+        textDraft.value = ""
         session.value = SessionState(SessionStatus.DISCONNECTED)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

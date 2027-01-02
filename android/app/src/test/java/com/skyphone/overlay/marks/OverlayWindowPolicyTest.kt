@@ -23,6 +23,16 @@ class OverlayWindowPolicyTest {
         }
     }
 
+    @Test fun onlyTheTemporaryComposerWindowDropsNotFocusableAndStaysNonModal() {
+        val composer = OverlayWindowPolicy.composerFlags()
+        assertEquals(0, composer and LayoutParams.FLAG_NOT_FOCUSABLE)
+        assertEquals(0, composer and LayoutParams.FLAG_NOT_TOUCHABLE)
+        assertTrue(composer and LayoutParams.FLAG_NOT_TOUCH_MODAL != 0)
+        // Persistent windows never share the composer flag set, so removing it restores focus behavior.
+        assertNotEquals(composer, OverlayWindowPolicy.windowFlags(true))
+        assertTrue(OverlayWindowPolicy.windowFlags(true) and LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+    }
+
     @Test fun onlyInteractiveWindowsWithBoundedRegionAndVisibleAlphaBecomeTouchable() {
         for (hasControls in listOf(false, true)) {
             for (regionSupported in listOf(false, true)) {

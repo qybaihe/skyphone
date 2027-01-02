@@ -99,6 +99,35 @@ class SkydiveProtocolTest {
     }
 
     @Test
+    fun inputTextAppendMatchesDesktopWireSchema() {
+        val msg = SkydiveRtcClient.buildInputTextAppend(
+            text = "Open settings\nThen tap About",
+            eventId = "event_0123456789abcdef0123456789abcdef",
+            submissionId = "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+        )
+        assertEquals(5, msg.length())
+        assertEquals("input.text.append", msg.getString("type"))
+        assertEquals("event_0123456789abcdef0123456789abcdef", msg.getString("event_id"))
+        assertEquals("3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f", msg.getString("submission_id"))
+        assertEquals("Open settings\nThen tap About", msg.getString("text"))
+        assertEquals("typed", msg.get("source"))
+
+        val generated = SkydiveRtcClient.buildInputTextAppend("打开设置")
+        assertEquals("打开设置", generated.getString("text"))
+        assertEquals("typed", generated.getString("source"))
+        val eventId = generated.getString("event_id")
+        assertTrue("event_id=$eventId", Regex("^event_[0-9a-f]{32}$").matches(eventId))
+        val submissionId = generated.getString("submission_id")
+        assertTrue(
+            "submission_id=$submissionId",
+            Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").matches(submissionId),
+        )
+        val second = SkydiveRtcClient.buildInputTextAppend("打开设置")
+        assertFalse(eventId == second.getString("event_id"))
+        assertFalse(submissionId == second.getString("submission_id"))
+    }
+
+    @Test
     fun modifierNormalizationAndSymbolicHotkeysMatchProtocol() {
         assertEquals("shift", SkydiveRtcClient.normalizeModifier("LEFT_SHIFT"))
         assertEquals("shift", SkydiveRtcClient.normalizeModifier("right-shift"))

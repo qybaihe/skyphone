@@ -56,9 +56,18 @@ internal class DockArea(width: Int, height: Int, bars: SafeInsets, ime: Int, gap
         ).filter { it.x >= x && it.y >= y && it.right <= x + w && it.bottom <= y + h }
             .minByOrNull { abs(base.x - it.x) + abs(base.y - it.y) }
     }
+
+    /** Center the composer along the bottom of the IME-free area, stepping above the dock if needed. */
+    fun composer(vw: Int, vh: Int, avoid: DockBox?, gap: Int): DockBox? {
+        if (vw > w || vh > h || vw <= 0 || vh <= 0) return null
+        val base = DockBox(x + (w - vw) / 2, y + h - vh, vw, vh)
+        if (avoid == null || !base.intersects(avoid, gap)) return base
+        val above = base.copy(y = avoid.y - gap - vh)
+        return if (above.y >= y) above else base
+    }
 }
 
-internal enum class DockMode { BUTTON, MENU, EDIT, LOCKED }
+internal enum class DockMode { BUTTON, MENU, EDIT, TEXT, LOCKED }
 
 /** Preview is transactional. Even process death while previewing must leave
  * the last real session positions and mode untouched. */
@@ -84,13 +93,16 @@ internal class DockPositions(
 
 internal object DockRules {
     const val EDIT_MS = 12_000L
+    const val ECHO_MS = 4_500L
     fun alpha(transparency: Int) = (100 - transparency.coerceIn(0, 70)) / 100f
     fun diameter(dp: Int) = if (dp == 30 || dp == 42) dp else 36
     fun timeout(seconds: Int) = (if (seconds == 3 || seconds == 10) seconds else 5) * 1000L
+    /** Typing is mutually exclusive with touch-through lock and caption placement. */
+    fun canEnterText(mode: DockMode) = mode == DockMode.MENU || mode == DockMode.BUTTON
     fun touch(mode: DockMode, panel: DockBox, editor: DockBox?): List<DockBox> = when (mode) {
         DockMode.LOCKED -> emptyList()
         DockMode.EDIT -> listOfNotNull(panel, editor)
-        else -> listOf(panel)
+        DockMode.BUTTON, DockMode.MENU, DockMode.TEXT -> listOf(panel)
     }.filter { it.w > 0 && it.h > 0 }
 
     fun preference(caption: Boolean, landscape: Boolean) =

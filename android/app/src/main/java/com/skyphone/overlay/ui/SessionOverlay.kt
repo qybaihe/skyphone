@@ -24,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.isVisible
 import com.skyphone.overlay.R
+import com.skyphone.overlay.service.TextCommand
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -33,6 +34,10 @@ internal class DockCommands(
     val speaker: (silent: Boolean) -> Unit,
     val lock: () -> Unit,
     val resumeVoice: () -> Unit = {},
+    val canSendText: () -> Boolean = { false },
+    val sendText: (String) -> TextCommand.Outcome = { TextCommand.Outcome.NOT_READY },
+    val textDraft: () -> String = { "" },
+    val saveTextDraft: (String) -> Unit = {},
 )
 
 /**
@@ -45,6 +50,7 @@ internal class SessionOverlay(
     private val onTouchRegionReady: (Boolean) -> Boolean,
     private val onClear: () -> Unit,
     private val windowFlags: (Boolean) -> Int,
+    private val composerFlags: () -> Int,
     private val passThroughAlpha: () -> Float,
     private val onSeparateStateChanged: () -> Unit,
 ) : FrameLayout(context) {
@@ -70,6 +76,7 @@ internal class SessionOverlay(
     private var mode = DockMode.BUTTON
     val locked get() = mode == DockMode.LOCKED
     val editing get() = mode == DockMode.EDIT
+    val typing get() = mode == DockMode.TEXT
     private var captionMode = BOTTOM
     private var ink = DockStyle.ink(0)
     private var captionInk = ink
@@ -82,6 +89,8 @@ internal class SessionOverlay(
     private var captionsHidden = false
     private var layout: DockMenu? = null
     private var copy = ""
+    private var boardCopy = ""
+    private var echoing = false
     private var ime = 0
     private var wide: Boolean? = null
     private var anchor = DockPoint.START
@@ -90,10 +99,17 @@ internal class SessionOverlay(
     private var lastRegions: List<DockBox>? = null
     private var lastPanelBox: DockBox? = null
     private var lastSubBox: DockBox? = null
+    private var lastComposerBox: DockBox? = null
     private var lastSeparatePassThrough = -1
     private var regionRetries = 0
     private val retryRegion = Runnable { if (isAttachedToWindow) position() }
     private val idle = Runnable { change(DockMode.BUTTON) }
+    private val endEcho = Runnable {
+        echoing = false
+        applyCaption(boardCopy)
+    }
+    private val composerWindow = context.getSystemService(WindowManager::class.java)
+    private var composer: TextComposer? = null
     private val region = Region()
     private val button = DockIcon(context, DockSymbol.WAVE)
     private val timer = Chronometer(context).apply {
@@ -182,8 +198,12 @@ internal class SessionOverlay(
         context.getString(R.string.dock_clear_desc)) {
         if (safeToActivate()) {
             onClear()
-            setCaption("")
+            clearCaption()
         }
+    }
+    private val typer = Tool(DockSymbol.TYPE, context.getString(R.string.dock_type_short),
+        context.getString(R.string.dock_type_desc)) {
+        change(DockMode.TEXT)
     }
     private val lock = Tool(DockSymbol.LOCK, context.getString(R.string.dock_lock_short),
         context.getString(R.string.dock_lock_desc), commands.lock)
@@ -194,8 +214,9 @@ internal class SessionOverlay(
         if (safeToActivate()) commands.stop()
     }
     private val tools = mapOf(
-        DockAction.MIC to microphone, DockAction.SPEAKER to speaker, DockAction.LOCK to lock,
-        DockAction.MOVE to mover, DockAction.CAPTIONS to captions, DockAction.CLEAR to clear,
+        DockAction.MIC to microphone, DockAction.SPEAKER to speaker, DockAction.TEXT to typer,
+        DockAction.LOCK to lock, DockAction.MOVE to mover, DockAction.CAPTIONS to captions,
+        DockAction.CLEAR to clear,
     )
     private val menu = DockGrid(context)
     private fun loadMenu() {
@@ -222,7 +243,7 @@ internal class SessionOverlay(
         // the floating button and the caption never intercepts touches.
         if (separateWindow == null) addView(subtitle, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(panel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        button.action { change(if (editing) DockMode.BUTTON else DockMode.MENU) }
+        button.action { change(if (editing || typing) DockMode.BUTTON else DockMode.MENU) }
         subtitle.setOnClickListener { if (editing) change(DockMode.BUTTON) }
         drag(button, false)
         drag(handle, false)
@@ -244,11 +265,47 @@ internal class SessionOverlay(
     }
 
     fun setCaption(text: String) {
+        boardCopy = text
+        // Keep a just-sent command visible until the model replies or the echo expires.
+        if (echoing && text.isEmpty()) return
+        if (echoing) {
+            echoing = false
+            removeCallbacks(endEcho)
+        }
+        applyCaption(text)
+    }
+
+    private fun applyCaption(text: String) {
         if (copy == text) return
         val follow = copy.isEmpty() || !full.canScrollVertically(1)
         copy = text
         updateText()
         if (full.isVisible && follow) full.post { full.fullScroll(FOCUS_DOWN) }
+    }
+
+    /** Local-only echo in the caption area. Never enters MarkWindow.ready, so ReplyPolicy never reads it. */
+    fun echoTyped(text: String): Boolean {
+        if (locked || captionsHidden || !prefs.getBoolean("marks_text", true)) return false
+        removeCallbacks(endEcho)
+        echoing = true
+        applyCaption(context.getString(R.string.text_command_echo, text))
+        if (isAttachedToWindow) postDelayed(endEcho, DockRules.ECHO_MS)
+        return true
+    }
+
+    private fun clearCaption() {
+        removeCallbacks(endEcho)
+        echoing = false
+        boardCopy = ""
+        applyCaption("")
+    }
+
+    fun setTextReady(value: Boolean) {
+        composer?.setReady(value)
+    }
+
+    fun setTextDraft(value: String) {
+        composer?.setText(value)
     }
 
     fun setCaptionStyle(size: Int, alpha: Float, position: Int = BOTTOM) {
@@ -265,6 +322,7 @@ internal class SessionOverlay(
         loadMenu()
         wide = null
         if (editing) mode = DockMode.BUTTON
+        composer?.setInk(ink)
         paintState()
         scheduleIdle()
     }
@@ -272,9 +330,12 @@ internal class SessionOverlay(
     private fun message(s: String) = Toast.makeText(context, s, Toast.LENGTH_SHORT).show()
     private fun change(next: DockMode) {
         if (mode == next) return
+        if (next == DockMode.TEXT && !DockRules.canEnterText(mode)) return
+        if (typing) closeComposer()
         if (next == DockMode.MENU) openedAt = SystemClock.uptimeMillis()
         if (editing) wide = null // Cancel restores the last committed anchor.
         mode = next
+        if (next == DockMode.TEXT && !openComposer()) mode = DockMode.BUTTON
         paintState()
         scheduleIdle()
     }
@@ -302,15 +363,16 @@ internal class SessionOverlay(
         val voiceOff = mic.muted || mic.voicePaused
         button.symbol = when {
             locked -> DockSymbol.LOCK
-            editing -> DockSymbol.CANCEL
+            editing || typing -> DockSymbol.CANCEL
             voiceOff -> DockSymbol.MIC_OFF
             quiet -> DockSymbol.SILENT
             else -> DockSymbol.WAVE
         }
-        button.alert = voiceOff && !locked && !editing
+        button.alert = voiceOff && !locked && !editing && !typing
         button.contentDescription = when {
             locked -> null
             editing -> context.getString(R.string.dock_cancel_move)
+            typing -> context.getString(R.string.dock_cancel_type)
             else -> listOfNotNull(
                 context.getString(R.string.dock_button_desc),
                 if (quiet) context.getString(R.string.dock_button_desc_silent) else null,
@@ -372,7 +434,7 @@ internal class SessionOverlay(
         menu.isVisible = open
         button.isVisible = !open
         button.ink = ink
-        button.alpha = if (locked) minOf(.52f, buttonAlpha) else if (editing) 1f else buttonAlpha
+        button.alpha = if (locked) minOf(.52f, buttonAlpha) else if (editing || typing) 1f else buttonAlpha
         panel.background = if (open) ink.plate(context, 20, buttonAlpha) else null
         panel.importantForAccessibility = if (locked) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
         timer.setTextColor(ink.fg)
@@ -404,7 +466,7 @@ internal class SessionOverlay(
 
     private fun scheduleIdle() {
         removeCallbacks(idle)
-        if (!isAttachedToWindow) return
+        if (!isAttachedToWindow || typing) return
         if (editing) postDelayed(idle, DockRules.EDIT_MS)
         else if (mode == DockMode.MENU && !context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled) {
             postDelayed(idle, idleMs)
@@ -495,9 +557,7 @@ internal class SessionOverlay(
         val insets = separateWindow?.currentWindowMetrics?.windowInsets ?: rootWindowInsets
         val b = insets?.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val safe = if (b == null) SafeInsets.ZERO else SafeInsets(b.left, b.top, b.right, b.bottom)
-        val imeBottom = if (separateWindow != null) {
-            maxOf(ime, insets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0)
-        } else ime
+        val imeBottom = maxOf(ime, composer?.imeBottom ?: 0, insets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0)
         return DockArea(bounds?.width() ?: w, bounds?.height() ?: h, safe, imeBottom, context.dp(6))
     }
 
@@ -587,6 +647,7 @@ internal class SessionOverlay(
             subtitle.y = (sub?.y ?: -subtitle.height).toFloat()
         }
         publish(DockRules.touch(mode, box, sub))
+        positionComposer(box)
     }
 
     private fun positionSeparate() {
@@ -630,6 +691,7 @@ internal class SessionOverlay(
             lastRegions = null
             if (regionRetries++ < 3 && isAttachedToWindow) postOnAnimation(retryRegion)
         }
+        positionComposer(box)
     }
 
     private fun updateSeparateWindow(wm: WindowManager, view: View, x: Int, y: Int, touchable: Boolean): Boolean {
@@ -686,17 +748,118 @@ internal class SessionOverlay(
         }
     }
 
-    // Assistant hit-testing and OS touch regions agree. During manual caption editing the
+    // Assistant hit-testing and OS touch regions agree. During manual caption editing or typing the
     // command executor suspends physical dispatch, never excludes the rectangle between both.
     fun bounds(): Rect? {
         if (locked || !panel.isShown) return null
         val b = lastRegions?.firstOrNull() ?: return null
-        return Rect(b.x, b.y, b.right, b.bottom)
+        val rect = Rect(b.x, b.y, b.right, b.bottom)
+        val typed = lastComposerBox
+        if (typing && typed != null) rect.union(typed.x, typed.y, typed.right, typed.bottom)
+        return rect
+    }
+
+    /** The composer is a temporary snug window. Persistent windows never drop FLAG_NOT_FOCUSABLE. */
+    @SuppressLint("RtlHardcoded")
+    private fun openComposer(): Boolean {
+        if (composer != null) return true
+        val wm = composerWindow ?: return false
+        val view = TextComposer(
+            context,
+            onSend = ::sendTyped,
+            onCancel = { change(DockMode.BUTTON) },
+            onDraft = commands.saveTextDraft,
+            onInsetsChanged = { if (isAttachedToWindow) position() },
+        ).apply {
+            setInk(ink)
+            setReady(commands.canSendText())
+            setText(commands.textDraft())
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (composer === this && v.height != lastComposerBox?.h && isAttachedToWindow) position()
+            }
+        }
+        val safe = area()
+        val width = minOf(safe.w, context.dp(360)).coerceAtLeast(1)
+        val lp = WindowManager.LayoutParams(width, WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, composerFlags(),
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = safe.x
+            y = safe.y + safe.h
+            setFitInsetsTypes(0)
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            alpha = 1f
+            title = "Skyphone Text Command"
+        }
+        if (runCatching { wm.addView(view, lp) }.isFailure) {
+            message(context.getString(R.string.text_command_failed))
+            return false
+        }
+        composer = view
+        view.post { if (composer === view) view.requestKeyboard() }
+        return true
+    }
+
+    private fun closeComposer() {
+        val view = composer ?: return
+        composer = null
+        lastComposerBox = null
+        view.hideKeyboard()
+        if (view.parent != null) runCatching { composerWindow?.removeViewImmediate(view) }
+    }
+
+    private fun sendTyped(raw: String) {
+        when (commands.sendText(raw)) {
+            TextCommand.Outcome.SENT -> {
+                composer?.clearInput()
+                change(DockMode.BUTTON)
+            }
+            TextCommand.Outcome.EMPTY ->
+                composer?.setNotice(context.getString(R.string.text_command_empty))
+            TextCommand.Outcome.TOO_LONG -> composer?.setNotice(
+                resources.getQuantityString(R.plurals.text_command_too_long, TextCommand.MAX_CHARS, TextCommand.MAX_CHARS),
+            )
+            TextCommand.Outcome.NOT_READY -> {
+                composer?.setReady(false)
+                message(context.getString(R.string.text_command_not_ready))
+            }
+            TextCommand.Outcome.FAILED -> message(context.getString(R.string.text_command_failed))
+        }
+    }
+
+    private fun positionComposer(avoid: DockBox) {
+        val view = composer ?: return
+        if (view.parent == null) return
+        val safe = area()
+        val width = minOf(safe.w, context.dp(360))
+        val maxHeight = minOf(safe.h, context.dp(260))
+        if (width <= 0 || maxHeight <= 0) return
+        if (view.height <= 0 && view.measuredHeight <= 0) {
+            view.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST))
+        }
+        val height = view.height.takeIf { it > 0 } ?: view.measuredHeight
+        val box = safe.composer(width, height, avoid, context.dp(8)) ?: return
+        lastComposerBox = box
+        val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
+        if (lp.x == box.x && lp.y == box.y && lp.width == width) return
+        val updated = WindowManager.LayoutParams().apply {
+            copyFrom(lp)
+            x = box.x
+            y = box.y
+            this.width = width
+        }
+        runCatching { composerWindow?.updateViewLayout(view, updated) }
     }
 
     override fun onDetachedFromWindow() {
+        closeComposer()
         removeCallbacks(idle)
         removeCallbacks(retryRegion)
+        removeCallbacks(endEcho)
+        echoing = false
         regionRetries = 0
         timer.stop()
         lastRegions = null

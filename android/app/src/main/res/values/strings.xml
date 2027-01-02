@@ -256,6 +256,7 @@
     <!-- Floating dock menu, editor, preview, and overlay -->
     <string name="dock_action_mic">Microphone</string>
     <string name="dock_action_speaker">Assistant audio</string>
+    <string name="dock_action_text">Text command</string>
     <string name="dock_action_move">Move captions</string>
     <string name="dock_action_captions">Show or hide captions</string>
     <string name="dock_action_clear">Clear annotations</string>
@@ -311,6 +312,9 @@
     <string name="dock_stop_desc">Stop voice and screen sharing</string>
     <string name="toast_dock_locked">Touch-through is on. Unlock from Home or the notification.</string>
     <string name="dock_cancel_move">Cancel moving captions</string>
+    <string name="dock_type_short">Type</string>
+    <string name="dock_type_desc">Type a command without ending the session</string>
+    <string name="dock_cancel_type">Cancel text command</string>
     <string name="dock_button_desc">Expand session controls; drag to move</string>
     <string name="dock_button_desc_silent">assistant audio off</string>
     <string name="dock_button_desc_paused">audio in use, voice paused</string>
@@ -320,6 +324,22 @@
     <string name="dock_edit_hint">Hold and drag to move captions\nRelease to save · Tap to cancel</string>
     <string name="dock_edit_caption_desc">Drag captions, release to save, tap to cancel</string>
     <string name="toast_caption_position_saved">Caption position saved. Touches pass through.</string>
+
+    <!-- In-session text command -->
+    <string name="text_command_open">Type a command</string>
+    <string name="text_command_title">Text command</string>
+    <string name="text_command_hint">Type an instruction…</string>
+    <string name="text_command_field_desc">Command text</string>
+    <string name="text_command_send">Send</string>
+    <string name="text_command_sent">Command sent</string>
+    <string name="text_command_empty">Enter a command first.</string>
+    <plurals name="text_command_too_long">
+        <item quantity="one">Too long. Keep it within %1$d character.</item>
+        <item quantity="other">Too long. Keep it within %1$d characters.</item>
+    </plurals>
+    <string name="text_command_not_ready">Not connected yet. Wait until the session is ready.</string>
+    <string name="text_command_failed">Couldn\'t send the command. Please try again.</string>
+    <string name="text_command_echo">You: %1$s</string>
 
     <!-- Fastest tier -->
     <string name="fastest_notice">Requires ChatGPT Pro Max and may use up to about 10× quota</string>

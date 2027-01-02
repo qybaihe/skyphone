@@ -5,13 +5,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DockMenuTest {
-    @Test fun newAndExistingInstallsGetSeparateVoiceControlsByDefault() {
+    @Test fun textCommandIsAnOptInActionThatKeepsTheDefaultBarCompact() {
         val menu = DockMenu.decode(null)
         assertEquals(listOf(DockAction.MIC, DockAction.SPEAKER, DockAction.MOVE, DockAction.LOCK), menu.visible)
+        assertFalse(DockAction.TEXT in menu.enabled)
+        assertTrue(DockAction.TEXT in menu.order)
         assertTrue(menu.timer && menu.labels)
         assertEquals(4, menu.visible.size)
         assertEquals(2, DockMenu.MINIMAL.visible.size)
         assertEquals(DockAction.entries, DockMenu.ALL.visible)
+        assertTrue(DockAction.TEXT in DockMenu.ALL.enabled)
+
+        // A menu saved before the text action existed keeps its own items and order.
+        val legacy = "mic,speaker,move,lock,-captions,-clear"
+        val upgraded = DockMenu.decode(legacy)
+        assertEquals(listOf(DockAction.MIC, DockAction.SPEAKER, DockAction.MOVE, DockAction.LOCK), upgraded.visible)
+        assertEquals(DockAction.TEXT, upgraded.order.last())
+        val enabled = upgraded.select(DockAction.TEXT, true).move(DockAction.TEXT, -1)
+        assertEquals(
+            listOf(DockAction.MIC, DockAction.SPEAKER, DockAction.MOVE, DockAction.TEXT, DockAction.LOCK),
+            enabled.visible,
+        )
+        assertEquals(enabled, DockMenu.decode(enabled.encode()))
+        assertEquals("mic,speaker,move,text,-captions,-clear,lock", enabled.encode())
+        val hiddenAgain = enabled.select(DockAction.TEXT, false)
+        assertEquals(upgraded.visible, hiddenAgain.visible)
+        assertEquals(hiddenAgain, DockMenu.decode(hiddenAgain.encode()))
+        assertTrue(hiddenAgain.encode().contains("-text"))
     }
 
     @Test fun orderedVisibilityAndStyleRoundTripEvenIfAllActionsAreHidden() {
@@ -93,7 +113,7 @@ class DockMenuTest {
         assertEquals(1, compact.rows)
         assertEquals(296, compact.width)
         assertEquals(2, all.rows)
-        assertEquals(200, all.width)
+        assertEquals(248, all.width)
         assertEquals(104, DockGridPlan(2, 308, 48, 4).width)
     }
 }

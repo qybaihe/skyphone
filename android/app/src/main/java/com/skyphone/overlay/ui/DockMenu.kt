@@ -7,6 +7,7 @@ import com.skyphone.overlay.R
 internal enum class DockAction(val id: String, @get:StringRes val titleRes: Int) {
     MIC("mic", R.string.dock_action_mic),
     SPEAKER("speaker", R.string.dock_action_speaker),
+    TEXT("text", R.string.dock_action_text),
     MOVE("move", R.string.dock_action_move),
     LOCK("lock", R.string.action_lock_dock),
     CAPTIONS("captions", R.string.dock_action_captions),
