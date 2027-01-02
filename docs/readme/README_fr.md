@@ -8,7 +8,7 @@
 
 **Configurez votre ordinateur en une phrase — pilotez votre téléphone Android à la voix avec ChatGPT Skydive**
 
-**[🤖 Configuration en une phrase sur ordinateur](#one-sentence-setup)** · **[Télécharger pour Android (APK)](#android)** · v0.3.5
+**[🤖 Configuration en une phrase sur ordinateur](#one-sentence-setup)** · **[Télécharger pour Android (APK)](#android)** · v0.3.6
 
 À partir d’Android 11, l’application fonctionne sans ordinateur, USB ni ADB.
 
@@ -39,7 +39,7 @@ Vous préférez une interface graphique ou saisir les commandes vous-même ? Con
 
 ## Sur le téléphone seul
 
-**Android 11+** · [skyphone-v0.3.5-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone-v0.3.5-android.apk)
+**Android 11+** · [skyphone-v0.3.6-android.apk](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone-v0.3.6-android.apk)
 
 Sous Android 11 ou version ultérieure, l’APK signé fonctionne de façon autonome, sans ordinateur, USB ni ADB. **À partir de v0.3.1, vous pouvez vous connecter à ChatGPT directement dans le navigateur de votre téléphone, sans ordinateur** ; les appareils disposant déjà d’une session valide peuvent continuer à l’utiliser. Activez le service d’accessibilité, autorisez le micro et approuvez le partage d’écran à chaque session. La voix est activée par défaut et aucune autorisation de superposition n’est nécessaire. L’interface de l’application est disponible en anglais et en chinois simplifié et suit la langue du système ; sous Android 13 ou version ultérieure, vous pouvez aussi la changer dans Paramètres → Applications → Skyphone → Langue.
 
@@ -158,16 +158,16 @@ Au premier lancement, l’application de bureau affiche une animation de particu
 
 <a id="downloads"></a>
 
-## Téléchargements · v0.3.5
+## Téléchargements · v0.3.6
 
-- **Mac · Apple Silicon** [`skyphone_0.3.5_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone_0.3.5_aarch64.dmg) · [`skyphone_0.3.5_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone_0.3.5_aarch64.app.tar.gz)
-- **Mac · Intel** [`skyphone_0.3.5_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone_0.3.5_x64.dmg) · [`skyphone_0.3.5_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone_0.3.5_x64.app.tar.gz)
-- **Windows · x64** [`skyphone_0.3.5_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone_0.3.5_x64-setup.exe) · [`skyphone_0.3.5_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone_0.3.5_x64_en-US.msi)
-- **CLI · Mac** [`skyphone-v0.3.5-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone-v0.3.5-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.5-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone-v0.3.5-x86_64-apple-darwin.tar.gz)
-- **CLI · Windows** [`skyphone-v0.3.5-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone-v0.3.5-x86_64-pc-windows-msvc.zip)
-- **CLI · Linux** [`skyphone-v0.3.5-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/skyphone-v0.3.5-x86_64-unknown-linux-gnu.tar.gz)
+- **Mac · Apple Silicon** [`skyphone_0.3.6_aarch64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone_0.3.6_aarch64.dmg) · [`skyphone_0.3.6_aarch64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone_0.3.6_aarch64.app.tar.gz)
+- **Mac · Intel** [`skyphone_0.3.6_x64.dmg`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone_0.3.6_x64.dmg) · [`skyphone_0.3.6_x64.app.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone_0.3.6_x64.app.tar.gz)
+- **Windows · x64** [`skyphone_0.3.6_x64-setup.exe`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone_0.3.6_x64-setup.exe) · [`skyphone_0.3.6_x64_en-US.msi`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone_0.3.6_x64_en-US.msi)
+- **CLI · Mac** [`skyphone-v0.3.6-aarch64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone-v0.3.6-aarch64-apple-darwin.tar.gz) · [`skyphone-v0.3.6-x86_64-apple-darwin.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone-v0.3.6-x86_64-apple-darwin.tar.gz)
+- **CLI · Windows** [`skyphone-v0.3.6-x86_64-pc-windows-msvc.zip`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone-v0.3.6-x86_64-pc-windows-msvc.zip)
+- **CLI · Linux** [`skyphone-v0.3.6-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/skyphone-v0.3.6-x86_64-unknown-linux-gnu.tar.gz)
 
-[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.5) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.5/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+[GitHub Releases](https://github.com/qybaihe/skyphone/releases/tag/v0.3.6) · [SHA256SUMS.txt](https://github.com/qybaihe/skyphone/releases/download/v0.3.6/SHA256SUMS.txt) · [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)
 
 <details>
 <summary>🖥️ Application de bureau (macOS & Windows) · Node.js 22+</summary>

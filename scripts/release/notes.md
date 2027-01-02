@@ -20,24 +20,17 @@ Set up and start https://github.com/qybaihe/skyphone (install the CLI plus its A
 - **桌面与命令行下载：** 可在下方 **Desktop & CLI（桌面版与命令行）** 下载桌面 App（macOS Apple Silicon / Intel、Windows MSI / Setup）或各平台 CLI 压缩包。
 - **仅限授权使用：** 请仅用于本人或已授权的设备与账号，随时可用 `Ctrl+C` / `skyphone stop` 停止。
 
-> [!IMPORTANT]
-> **Security hardening in v0.3.5 — all users are encouraged to upgrade (#80)**
->
-> **English:** This release strengthens input validation for Android app package names and sign-in callbacks across the desktop app, CLI and standalone Android app. **All users are encouraged to upgrade to v0.3.5.**
->
-> **中文：** 本次更新加强了电脑端、命令行与安卓独立版对应用包名与登录回调的输入校验。**建议所有用户升级至 v0.3.5。**
-
 ## {apk}
 
 **Android 11 or newer** · Install the signed APK directly on your phone. Runs standalone — no computer, USB, ADB or desktop client is needed.
 
 Android signing certificate SHA-256: `{cert}`
 
-**New in v0.3.5:**
-- **Security hardening for sign-in callbacks (#80):** Strengthened input validation for login callbacks in the standalone Android app; requests that do not match the pending sign-in are ignored instead of interrupting it. All users are encouraged to upgrade.
-- **Fix annotation commands failing after disabling screen annotations mid-session (#76, refs #71):** Turning off every option under **Settings → Screen annotations** during a session previously caused subsequent annotation commands from the model to keep failing. Drawing capability is now renegotiated whenever annotations are toggled mid-session, so sessions continue smoothly.
+**New in v0.3.6:**
+- **Type commands during a live voice session (#87, refs #52):** Send typed instructions to Skydive without ending the current voice session — switch between voice and text anytime, even while the mic is muted or voice is paused. While a session is active, **Type a command** is always available on the Home screen, and you can also enable the optional **Text command** action under **Settings → Floating button and captions → Customize floating menu** (included in the **All** preset). Drafts stay in sync between both entry points, support multi-line text up to 2,000 characters, and sent commands are briefly echoed in captions (or a toast when captions are hidden).
+- **Fix horizontal page turns on Xiaomi Home (#85, thanks @Shmily0826):** On Xiaomi Home (HyperOS / MIUI), a horizontal scroll could report success while the launcher stayed on the same page. Untargeted horizontal page-turn scrolls on Xiaomi Home now use a swipe that reliably turns the page in both directions.
 
-Android updates in v0.3.5 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
+Android updates in v0.3.6 have passed unit tests and CI; real-device feedback is welcome in Issues and Discussions.
 
 **Fastest on Android and desktop** requires ChatGPT Pro Max and may use up to about 10 times as much of your usage allowance as the default speed.
 
@@ -49,11 +42,11 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 安卓签名证书 SHA-256：`{cert}`
 
-**v0.3.5 更新亮点：**
-- **安全加固：加强登录回调输入校验（#80）：** 安卓独立版加强了登录回调的输入校验，与当前登录不匹配的请求会被忽略，不再打断正在进行的登录；建议所有用户升级。
-- **修复会话中途关闭全部屏幕标注后模型标注持续失败（#76，关联 #71）：** 此前在会话进行中关闭「设置 → 屏幕标注」下的全部选项后，模型后续的标注指令会持续失败；现在会话中途切换屏幕标注时会重新协商绘制能力，会话可顺畅继续。
+**v0.3.6 更新亮点：**
+- **语音会话中直接打字下达指令（#87，关联 #52）：** 无需结束当前语音会话，即可随时打字向 Skydive 下达指令，语音与文字随时切换，关麦或语音暂停时也能发送。会话进行中首页常驻「文字指令」入口，也可在「设置 → 悬浮钮与字幕 → 自定义悬浮菜单」中开启可选的「文字指令」项（「全部」预设已包含）。两处入口草稿实时同步，支持多行输入（最多 2000 字），发送后会在字幕区短暂回显（字幕隐藏时以提示条显示）。
+- **修复小米桌面横向滑动不翻页（#85，感谢 @Shmily0826）：** 此前在小米桌面（HyperOS / MIUI）上横向滑动可能返回成功但桌面停留在原页；现在对小米桌面上未指定位置的横向翻页滑动改用可稳定双向翻页的手势。
 
-安卓端 v0.3.5 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
+安卓端 v0.3.6 更新已通过单元测试与 CI，欢迎通过 Issues 与 Discussions 反馈真机体验。
 
 **安卓和桌面 App 的 Fastest 模式**仅限 ChatGPT Pro Max 用户，用量最高可能约为默认速度的 10 倍。
 
@@ -65,13 +58,11 @@ The release app (`com.skyphone.overlay`) installs alongside the debug preview (`
 
 {downloads}
 
-**What's new for Desktop & CLI in v0.3.5:**
-- **Security hardening for app package names & sign-in callbacks (#80):** App launches now strictly validate Android package names before running, and desktop/CLI sign-in callbacks ignore requests that do not match the pending sign-in. **All users are encouraged to upgrade to v0.3.5.**
-- **Docs: punctuation & wording fixes (#78, #79, thanks @lunar-me):** Minor punctuation and wording corrections in the release and distribution notices documentation.
+**What's new for Desktop & CLI in v0.3.6:**
+- **Docs: English wording & punctuation fixes (#82, #83, #84, thanks @lunar-me):** Minor English wording and punctuation corrections in the README, iOS USB notes and release documentation.
 
-**桌面版与命令行 v0.3.5 更新：**
-- **安全加固：加强应用包名与登录回调输入校验（#80）：** 启动应用前会严格校验 Android 包名格式，电脑端与命令行登录回调会忽略与当前登录不匹配的请求。**建议所有用户升级至 v0.3.5。**
-- **文档：标点与措辞修正（#78、#79，感谢 @lunar-me）：** 修正发版清单与分发声明文档中的标点与措辞。
+**桌面版与命令行 v0.3.6 更新：**
+- **文档：英文措辞与标点修正（#82、#83、#84，感谢 @lunar-me）：** 修正 README、iOS USB 说明与发版文档中的英文措辞与标点。
 
 **Desktop preview & control:** Discover devices and preview locally before ChatGPT sign-in (no account quota used); sign in with a paid ChatGPT account with Skydive access for voice or text control. Only computer-based Android control requires ADB.
 
