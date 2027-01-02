@@ -1,7 +1,7 @@
 """Offline README checks. Run from any directory.
 
-python3 docs/readme/check.py 0.3.5
-python3 docs/readme/check.py 0.3.5 --released --assets release-assets
+python3 docs/readme/check.py 0.3.6
+python3 docs/readme/check.py 0.3.6 --released --assets release-assets
 
 Use a fresh directory containing only the files downloaded from the release
 to check publication completeness. A staging directory checks staging only.
