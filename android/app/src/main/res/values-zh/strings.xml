@@ -253,6 +253,7 @@
     <!-- 悬浮菜单、编辑器、预览与悬浮层 -->
     <string name="dock_action_mic">麦克风</string>
     <string name="dock_action_speaker">助手声音</string>
+    <string name="dock_action_text">文字指令</string>
     <string name="dock_action_move">移动字幕</string>
     <string name="dock_action_captions">显隐字幕</string>
     <string name="dock_action_clear">清除标注</string>
@@ -307,6 +308,9 @@
     <string name="dock_stop_desc">停止语音与屏幕共享</string>
     <string name="toast_dock_locked">已穿透，回首页或从通知解锁</string>
     <string name="dock_cancel_move">取消移动字幕</string>
+    <string name="dock_type_short">打字</string>
+    <string name="dock_type_desc">打字下达指令，不结束当前会话</string>
+    <string name="dock_cancel_type">取消文字指令</string>
     <string name="dock_button_desc">展开会话控制，拖动可移位</string>
     <string name="dock_button_desc_silent">助手声音已关</string>
     <string name="dock_button_desc_paused">音频被占用，语音已暂停</string>
@@ -316,6 +320,21 @@
     <string name="dock_edit_hint">按住这里拖动字幕\n松手保存位置 · 轻点取消</string>
     <string name="dock_edit_caption_desc">拖动字幕，松手保存，轻点取消</string>
     <string name="toast_caption_position_saved">已保存字幕位置，点击可穿透</string>
+
+    <!-- 会话内文字指令 -->
+    <string name="text_command_open">文字指令</string>
+    <string name="text_command_title">文字指令</string>
+    <string name="text_command_hint">输入指令…</string>
+    <string name="text_command_field_desc">指令内容</string>
+    <string name="text_command_send">发送</string>
+    <string name="text_command_sent">指令已发送</string>
+    <string name="text_command_empty">请先输入指令</string>
+    <plurals name="text_command_too_long">
+        <item quantity="other">内容过长，请控制在 %1$d 字以内</item>
+    </plurals>
+    <string name="text_command_not_ready">尚未连接就绪，请稍候再发送</string>
+    <string name="text_command_failed">指令发送失败，请重试</string>
+    <string name="text_command_echo">你：%1$s</string>
 
     <!-- Fastest 档位 -->
     <string name="fastest_notice">仅支持 ChatGPT Pro Max，可能消耗最高约 10 倍额度</string>

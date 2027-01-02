@@ -88,6 +88,8 @@ internal enum class DockSymbol(data: String) {
     LOCK("M7 10V7a5 5 0 0 1 10 0v3 M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2Z M12 14v3"),
     STOP("M7 5h10q2 0 2 2v10q0 2 -2 2H7q-2 0-2-2V7q0-2 2-2Z"),
     MIC_OFF("M3 3l18 18 M9 4a3 3 0 0 1 6 2v4 M5 11a7 7 0 0 0 11 6 M12 18v3"),
+    TYPE("M4 6h16q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2Z M6.5 10.5h1 M11 10.5h2 M17 10.5h.5 M7 14h10"),
+    SEND(Glyph.SEND.data),
     CANCEL("M5 5l14 14M5 19L19 5");
     val path = PathParser.createPathFromPathData(data)
 }

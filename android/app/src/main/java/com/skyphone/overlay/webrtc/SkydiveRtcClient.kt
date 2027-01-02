@@ -172,6 +172,18 @@ class SkydiveRtcClient(
                 .put("type", "session.close")
                 .put("event_id", eventId)
 
+        /** Same wire shape as the desktop `build_input_text_append` in `src/skydive/events.rs`. */
+        fun buildInputTextAppend(
+            text: String,
+            eventId: String = "event_" + UUID.randomUUID().toString().replace("-", ""),
+            submissionId: String = UUID.randomUUID().toString(),
+        ): JSONObject = JSONObject()
+            .put("type", "input.text.append")
+            .put("event_id", eventId)
+            .put("submission_id", submissionId)
+            .put("text", text)
+            .put("source", "typed")
+
         fun buildCommandResultsPayload(
             results: List<JSONObject>,
             heldModifiers: List<String>,
@@ -485,6 +497,11 @@ class SkydiveRtcClient(
         val dc = dataChannel ?: return false
         if (dc.state() != DataChannel.State.OPEN) return false
         return sendDcText(buildSessionClose().toString())
+    }
+
+    fun sendInputText(text: String): Boolean {
+        if (text.isEmpty()) return false
+        return sendDcText(buildInputTextAppend(text).toString())
     }
 
     private fun sendDcText(payload: String): Boolean {

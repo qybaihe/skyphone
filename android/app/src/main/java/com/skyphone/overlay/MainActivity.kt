@@ -12,11 +12,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
+import android.view.inputmethod.EditorInfo
 import android.widget.*
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import androidx.core.view.isVisible
 import com.skyphone.overlay.input.ROOT_MODE
 import com.skyphone.overlay.input.RootInputConnection
 import com.skyphone.overlay.input.RootInputException
@@ -27,6 +32,7 @@ import com.skyphone.overlay.net.FastestAccess
 import com.skyphone.overlay.net.RefreshOutcome
 import com.skyphone.overlay.net.SignIn
 import com.skyphone.overlay.service.OverlayService
+import com.skyphone.overlay.service.TextCommand
 import com.skyphone.overlay.ui.*
 import com.skyphone.overlay.webrtc.SkydiveRtcClient
 import kotlinx.coroutines.*
@@ -47,6 +53,8 @@ class MainActivity : Activity() {
     private lateinit var frame: FrameLayout
     private var page = Page.HOME
     internal var dockDialog: android.app.Dialog? = null
+    private var textDialog: AlertDialog? = null
+    private var refreshTextDialog: (() -> Unit)? = null
     private var replay = false
     private var accountFromHome = false
     val signIn by lazy { SignIn.get(this) }
@@ -115,6 +123,7 @@ class MainActivity : Activity() {
         // Let a local mute tap update its labels in place before checking for a redraw.
         scope.launch(Dispatchers.Main) {
             OverlayService.changes.collect {
+                if (!it.status.active) textDialog?.dismiss() else refreshTextDialog?.invoke()
                 if (resumed && page == Page.HOME && rendered != step()) show(Page.HOME)
                 if (resumed && page == Page.SETTINGS && !it.status.active) show(Page.SETTINGS)
             }
@@ -285,6 +294,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         prefs.unregisterOnSharedPreferenceChangeListener(dockPrefs)
         dockDialog?.dismiss()
+        textDialog?.dismiss()
         signIn.onResult = null
         signIn.onStateChanged = null
         if (fastest.checking) {
@@ -469,6 +479,9 @@ class MainActivity : Activity() {
                     put(soundButton, w = 0, weight = 1f)
                 }, 8)
             }
+            if (sessionControls) {
+                put(button(getString(R.string.text_command_open)) { showTextCommand() }, 8)
+            }
             val checking = fastest.checking && !status.active
             val refreshing = signIn.refreshing && !status.active
             val action = when {
@@ -639,6 +652,117 @@ class MainActivity : Activity() {
     }
 
     fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    /** Home entry for the same in-session typed command as the floating dock. */
+    private fun showTextCommand() {
+        if (textDialog != null) return
+        val service = OverlayService.instance?.takeIf { status.active } ?: return
+        val input = EditText(this).apply {
+            hint = getString(R.string.text_command_hint)
+            contentDescription = getString(R.string.text_command_field_desc)
+            setTextColor(ink)
+            setHintTextColor(muted)
+            textSize = 16f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            isSaveEnabled = false
+            setSingleLine(false)
+            minLines = 2
+            maxLines = 5
+            gravity = Gravity.TOP or Gravity.START
+            minimumHeight = dp(56)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = shape(soft, 16)
+            setText(OverlayService.textDraft.value)
+            setSelection(text.length)
+        }
+        val note = label("", 14, muted).apply {
+            gravity = Gravity.START
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val body = stack().apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            put(input)
+            put(note, 8)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.text_command_title)
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.text_command_send, null)
+            .create()
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                service.setTextDraft(s?.toString().orEmpty())
+                refreshTextDialog?.invoke()
+            }
+        }
+        fun refresh() {
+            val ready = service.canSendText()
+            val draft = TextCommand.check(input.text?.toString())
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = ready && draft == TextCommand.Draft.OK
+            val message = when {
+                !ready -> getString(R.string.text_command_not_ready)
+                draft == TextCommand.Draft.TOO_LONG -> resources.getQuantityString(
+                    R.plurals.text_command_too_long, TextCommand.MAX_CHARS, TextCommand.MAX_CHARS,
+                )
+                else -> ""
+            }
+            note.text = message
+            note.isVisible = message.isNotEmpty()
+        }
+        fun submit() {
+            when (service.sendTextCommand(input.text?.toString().orEmpty())) {
+                TextCommand.Outcome.SENT -> dialog.dismiss()
+                TextCommand.Outcome.EMPTY -> toast(getString(R.string.text_command_empty))
+                TextCommand.Outcome.TOO_LONG -> toast(
+                    resources.getQuantityString(R.plurals.text_command_too_long, TextCommand.MAX_CHARS, TextCommand.MAX_CHARS),
+                )
+                TextCommand.Outcome.NOT_READY -> {
+                    refresh()
+                    toast(getString(R.string.text_command_not_ready))
+                }
+                TextCommand.Outcome.FAILED -> toast(getString(R.string.text_command_failed))
+            }
+        }
+        refreshTextDialog = ::refresh
+        val sync = scope.launch {
+            OverlayService.textDraft.collect { value ->
+                if (input.text?.toString() != value) {
+                    input.setText(value)
+                    input.setSelection(value.length)
+                }
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit() }
+            input.setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    if (dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled) submit()
+                    true
+                } else {
+                    false
+                }
+            }
+            input.addTextChangedListener(watcher)
+            refresh()
+            input.requestFocus()
+        }
+        dialog.setOnDismissListener {
+            sync.cancel()
+            input.removeTextChangedListener(watcher)
+            refreshTextDialog = null
+            textDialog = null
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        textDialog = dialog
+        dialog.show()
+    }
 
     private fun askOverlayPermission() {
         prompt(Step.READY)
