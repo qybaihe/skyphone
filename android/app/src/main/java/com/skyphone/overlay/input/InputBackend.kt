@@ -41,6 +41,7 @@ interface InputBackend {
     suspend fun tap(x: Float, y: Float, durationMs: Long = 60L): Boolean
     suspend fun tapText(query: String, avoid: ScreenBounds? = null): String = InputStatus.UNHANDLED
     fun keyboardTop(): Float? = null
+    fun activeWindowPackage(): String? = null
     suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long): Boolean
     suspend fun scroll(points: List<Pair<Float, Float>>, durationMs: Long): Boolean =
         swipe(points, durationMs)

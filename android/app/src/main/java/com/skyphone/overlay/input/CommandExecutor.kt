@@ -414,16 +414,25 @@ class CommandExecutor internal constructor(
                 val rawDy = coordValue(cmd.opt("dy")) ?: 0.0
                 val dx = (rawDx * geo.physW / geo.videoW).toFloat()
                 val dy = (rawDy * geo.physH / geo.videoH).toFloat()
-                val plan = ScrollPlan.create(geo, sx, sy, dx, dy, avoidBottom = service.keyboardTop())
-                    ?: return Outcome(true, detail = "scroll_noop")
+                val keyboardTop = service.keyboardTop()
+                // Keep explicit targets (e.g. a widget) and small adjustments at the requested location.
+                val page = cmd.isNull("x") && cmd.isNull("y") && keyboardTop == null &&
+                    dx.isFinite() && abs(dx) >= geo.physW * 0.12f && abs(dx) >= 2f * abs(dy) &&
+                    service.activeWindowPackage() == "com.miui.home"
+                val plan = if (page) {
+                    ScrollPlan.xiaomiPage(geo, dx)
+                } else {
+                    ScrollPlan.create(geo, sx, sy, dx, dy, avoidBottom = keyboardTop)
+                        ?: return Outcome(true, detail = "scroll_noop")
+                }
                 if (isOnOverlay(plan.start.first, plan.start.second)) return ignoredOverlay("ignored_overlay_scroll")
                 val before = frame()
                 if (feedback.suppress(plan.direction, before)) {
                     return Outcome(false, "execution_failed", "scroll_blocked")
                 }
-                if (!service.scroll(listOf(plan.start, plan.end), plan.durationMs)) {
-                    return Outcome(false, "gesture_cancelled")
-                }
+                val points = listOf(plan.start, plan.end)
+                val ok = if (page) service.swipe(points, plan.durationMs) else service.scroll(points, plan.durationMs)
+                if (!ok) return Outcome(false, "gesture_cancelled")
                 val progress = settle(before)
                 val current = frame()
                 if (progress == Progress.INTERRUPTED) {
@@ -437,6 +446,11 @@ class CommandExecutor internal constructor(
                     current.sameDisplay(before) && !current.changed(before) &&
                     maxOf(abs(dx) / geo.physW, abs(dy) / geo.physH) >= 0.12f &&
                     !scrollInterrupted && canDispatchPhysical() && geometryProvider() == geo && backendProvider() === service) {
+                    // Do not follow a page swipe with a second gesture at the old cursor.
+                    if (page) {
+                        feedback.block(plan.direction, current)
+                        return Outcome(false, "execution_failed", "scroll_blocked", true)
+                    }
                     val retry = ScrollPlan.create(geo, sx, sy, dx, dy, retry = true, avoidBottom = service.keyboardTop())
                         ?: return Outcome(false, "gesture_cancelled")
                     // The panel can move or expand while waiting for scroll feedback.

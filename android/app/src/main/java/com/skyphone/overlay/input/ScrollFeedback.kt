@@ -57,6 +57,15 @@ internal data class ScrollPlan(
     val direction: Int,
 ) {
     companion object {
+        // A short scroll with a stationary release can snap back on Xiaomi Home.
+        // Cross the middle of the page and lift while the finger is still moving.
+        fun xiaomiPage(geo: ScreenGeometry, dx: Float): ScrollPlan {
+            val y = geo.physH * 0.53f
+            val left = geo.physW * 0.205f to y
+            val right = geo.physW * 0.795f to y
+            return if (dx > 0) ScrollPlan(right, left, 175L, 1) else ScrollPlan(left, right, 175L, -1)
+        }
+
         fun create(
             geo: ScreenGeometry, x: Float, y: Float, dx: Float, dy: Float,
             retry: Boolean = false,
